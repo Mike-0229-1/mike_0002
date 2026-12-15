@@ -43,18 +43,11 @@ Agent Builder 學生專案範本。`README.md` 是你自己專案的說明，這
 密碼只放在程式的記憶體裡，不會存檔。程式重新啟動後，右邊的對話框會請你再輸入一次密碼。
 Base URL、Email、Space ID、App ID 會存到 `.env`。`.env` 不會進 git。
 
-## 安裝 vcstage skill
+## vcstage skill（已內建，不用另外裝）
 
 vcstage skill 告訴兩種 Agent 這個專案的規則：先讀 `README.md`、怎麼讀寫資料庫、怎麼新增 Migration（資料表改動檔）。
 
-1. 在這個資料夾打開終端機。
-2. 執行：
-
-   ```powershell
-   npx skills add mz038197/vanscoding-skills/Teacher/vcstage --agent codex claude-code --copy -y
-   ```
-
-這個指令把 skill 複製到 `.agents/skills/vcstage/` 和 `.claude/skills/vcstage/`。它也會寫一個 `skills-lock.json`，記錄裝了哪個 skill。把這兩個資料夾和 `skills-lock.json` 都 commit 到 git。這樣換一台電腦，skill 也在。
+這個專案已經有 vcstage skill，不用另外安裝。它在 `.claude/skills/vcstage/` 和 `.agents/skills/vcstage/`，兩份內容一樣。不要刪掉這兩個資料夾。
 
 Remote Agent 的 skill 由老師裝在平台上。
 

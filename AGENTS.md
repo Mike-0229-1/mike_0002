@@ -22,3 +22,16 @@ Five canonical labels, each string equal to its role name. See `docs/agents/tria
 ### Domain docs
 
 Single-context: one root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
+
+## The vcstage skill
+
+The vcstage skill tells the Remote Agent and the Coding Agent the rules of this project.
+This repo holds its source code. The skill is not in `vanscoding-skills` any more.
+
+- The skill has two copies: `.claude/skills/vcstage/SKILL.md` and `.agents/skills/vcstage/SKILL.md`.
+  Keep the two copies identical.
+- Students get the skill in the download zip. Do not add these folders to `.gitattributes`.
+- When a change in this repo changes a rule in the skill, change the skill in the same PR.
+  Then increase `version` and set `updated` in the front matter of both copies.
+- The Agent Builder platform uses the skill for the Remote Agent. To update it there, package
+  `.claude/skills/vcstage/` from `origin/master` and upload it again.
