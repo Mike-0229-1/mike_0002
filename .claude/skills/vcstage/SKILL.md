@@ -1,0 +1,115 @@
+---
+name: vcstage
+description: >-
+  Project rules for a VCStage student project: the built-in database
+  (stage/db/app.db, db.js, uv run --no-sync db), Migrations, and how to change the back end.
+  Use in a folder with stage/ and shell/, or when the user asks to save,
+  read, add, change or delete data, or to add a table or a column.
+version: "1.1.0"
+updated: "2026-12-07"
+---
+
+# VCStage 專案規則
+
+VCStage 是學生的專案範本。學生在舞台（`stage/`）做自己的網頁，後端程式在 `shell/`。學生不寫程式，也不寫 SQL：需求交給兩種 Agent。這份 skill 給兩種 Agent 用：
+
+- **Remote Agent**：學生在 Agent Builder 做的 agent。它在平台上執行，只能用 VansPod 的 Local Tool 操作學生的電腦：`local_status`、`bash`，讀檔案時用 `read_file`。
+- **Coding Agent**：學生電腦上寫舞台程式的 agent，例如 Claude Code。
+
+## 1. 開始工作前
+
+1. Remote Agent：先呼叫 `local_status`。確認 Project Folder 是 VCStage 資料夾：裡面有 `stage/`、`shell/` 和 `pyproject.toml`。如果不是，停下來，請學生在 VansPod 把 Project Folder 設成 VCStage 資料夾。Coding Agent 跳過這一步。
+2. 讀 `README.md`。它說明這個專案做什麼、使用者會怎麼請你幫忙，和這個專案自己的規則。照這些規則做事。
+3. 讀 `stage/db/migrations/` 裡全部的 Migration（資料表改動檔），照編號順序。全部合起來，就是現在的資料表和欄位。沒有其他的資料表說明。
+
+完成條件：你知道專案在做什麼，也知道每一個資料表的名稱和欄位。
+
+## 2. 資料的流向
+
+```
+網頁 → stage/db.js → 後端（shell/）→ stage/db/app.db
+Agent → uv run --no-sync db → 後端（shell/）→ stage/db/app.db
+```
+
+`stage/db/app.db` 是這個專案唯一的資料庫。它在 git 裡，所以學生換一台電腦，資料也在。所有要保存的資料都存進 `app.db` 的資料表。
+
+不可以使用 `localStorage`，也不可以另外建一個資料庫、JSON 資料檔或自己的後端。這些資料不會跟著 git 走，Agent 也讀不到。
+
+### 網頁：db.js
+
+網頁只用 `db.js` 讀寫資料。頁面用 `<script src="db.js"></script>` 載入它，再呼叫：
+
+- `db.sql(sql, params)`：讀取時回傳 rows（每一筆是「欄位名稱 → 值」的物件）。修改時回傳 `{changes, lastId}`。失敗時丟出 `Error`，`message` 是中文說明。把這個說明顯示在網頁上。
+- `db.watch(callback)`：資料改變時（也包括 Agent 改的）呼叫 `callback`。在 `callback` 裡重新讀資料，再重畫畫面。
+
+先看 `db.js` 開頭的說明，再照舞台第一頁 notes 範例的寫法做。值一律用 `?` 和 `params` 傳入。
+
+### Agent：uv run --no-sync db
+
+在 Project Folder 執行：
+
+```
+uv run --no-sync db "SQL" 參數1 參數2 ...
+```
+
+例子：
+
+```
+uv run --no-sync db "SELECT * FROM notes"
+uv run --no-sync db "INSERT INTO notes (text) VALUES (?)" "下午三點交作業"
+```
+
+- 一次只執行一句 SQL。值用 `?` 和參數傳入，參數照順序填進 `?`。SQL 用雙引號包起來；Remote Agent 的 `bash` 是 Git Bash。
+- 參數用 `/` 開頭時（例如 `"/notes"`），在指令前面加 `MSYS_NO_PATHCONV=1`：`MSYS_NO_PATHCONV=1 uv run --no-sync db "INSERT INTO pages (path) VALUES (?)" "/notes"`。沒有它，Git Bash 會把 `/notes` 改成 `C:/Program Files/Git/notes`。
+- 讀取：每一筆印一行 JSON，最多 200 筆，最後一行是 `共 N 筆`。超過 200 筆時，用 `LIMIT` 和 `OFFSET` 分次讀。
+- 修改：印出 `{"changes": 1, "lastId": 3}`。
+- 錯誤：中文說明印在 stderr，結束碼是 1。照說明修正，再執行一次。
+- 一定要加 `--no-sync`。`uv run app` 執行中時，沒有 `--no-sync` 的 `uv run db` 在 Windows 上可能失敗。
+- 如果找不到 `db` 指令，請學生先執行一次 `uv run app`，再試一次。
+- 執行時只能用 `SELECT`、`INSERT`、`UPDATE`、`DELETE`。其他的句子會被擋下，訊息是「要改資料表，請新增 Migration」。照第 3 節做。
+- 只用 `uv run --no-sync db` 開 `app.db`。不要用 `sqlite3` 指令或自己的 Python 程式開它，因為那樣會跳過後端的規則。
+
+## 3. 改資料表：新增一個 Migration
+
+新增資料表、新增欄位，或加入專案一開始就需要的資料（例如點心菜單），都用一個新的 Migration。
+
+1. 列出 `stage/db/migrations/` 裡的檔案，找出最大的編號。
+2. 新增一個檔案，檔名是「下一個編號_英文短名.sql」，編號用三位數，例如 `002_orders.sql`。
+3. 在第一行寫一行 `--` 註解，說明這個 Migration 做什麼。
+4. 寫 SQL，例如 `CREATE TABLE`、`ALTER TABLE ... ADD COLUMN`，和一開始就需要的 `INSERT`。
+5. 執行 `uv run --no-sync db "SELECT * FROM 新的資料表"`。後端在這句 SQL 之前，自動套用新的 Migration。
+6. 如果出現錯誤，錯誤會說出 Migration 的檔名和原因。修正你新增的這個檔案，再執行第 5 步。
+
+完成條件：第 5 步的查詢成功，看得到新的資料表或欄位。
+
+規則：
+
+- 不可以修改已經套用的 Migration。已經套用的 Migration 不會再執行，所以修改不會改到資料庫，只會讓資料庫和 Migration 不一樣。要再改資料表，就再新增一個 Migration。
+- 保留學生的資料。新增欄位用 `ALTER TABLE ... ADD COLUMN`。如果要重建資料表，先把舊的資料複製到新的資料表。
+- 如果錯誤說兩個 Migration 的編號一樣，告訴學生。把還沒套用的那一個改成下一個編號。
+
+`uv run app --reset-db` 會刪除全部的資料，再用 Migration 重新建立資料庫。只有在資料庫壞掉時，才告訴學生有這個指令。由學生決定要不要執行。git 可以找回舊的 `app.db`。
+
+## 4. 刪除和大量修改前，先問使用者
+
+執行 `DELETE`，或沒有 `WHERE` 的 `UPDATE` 之前：
+
+1. 用相同的條件執行 `SELECT COUNT(*)`，查出會影響幾筆。
+2. 告訴使用者筆數和條件，問使用者要不要執行。
+3. 等使用者同意，再執行。
+
+## 5. 改後端和 db.js
+
+學生可以自由客製整個專案，包括後端（`shell/`）和 `stage/db.js`。使用者要的功能需要改它們時，就改：
+
+1. 告訴使用者要改哪些檔案，以及為什麼。
+2. 改完以後，請學生停掉 `uv run app`，再執行一次。`shell/` 的改動要重新啟動才會生效。舞台的檔案（`stage/`）不用。
+3. 如果 app 開不起來，或舞台壞了，用 `git diff shell/ stage/db.js` 找出改動。改不好時，用 `git checkout -- shell/ stage/db.js` 還原到上一次 commit。
+
+改了 `shell/db.py` 時，本文件的資料庫規則可能也跟著變了，例如可以執行的 SQL 種類。以程式為準。
+
+## 6. 不可以做的事
+
+- 不可以修改已經套用的 Migration。
+- 不可以用 `localStorage`、另外的資料庫或 JSON 資料檔存資料。
+- 指令裡不要寫到 `.env` 這個名字。寫到它的指令不會自動執行，要等學生核准。
