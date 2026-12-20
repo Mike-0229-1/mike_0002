@@ -41,6 +41,10 @@ _Avoid_: 授權 (that is one tool, not the platform)
 One MCP server in the student's Space that the agent can use. The platform calls it "MCP Server".
 _Avoid_: MCP Server
 
+**我的工具** (my tool):
+One tool that the student owns in this project: one Python function that does one job, such as 登記點心. The Remote Agent and the Coding Agent can both use it, and it runs only on the student's computer.
+_Avoid_: MCP 工具 (that is a whole MCP server on the platform), Local Tool (that is a tool of VansPod), 外掛, plugin
+
 **Remote Agent**:
 An agent the student builds in Agent Builder. One project can use several. It runs on the platform, and it reaches the student's computer only through the Local Tools of vans-mcp-server and VansPod.
 _Avoid_: 平台 agent, App Agent, 你的 agent, AI ①
@@ -58,7 +62,7 @@ One question from the student's page to one Remote Agent. The agent remembers no
 _Avoid_: 網頁聊天, 對話, chat
 
 **Coding Agent**:
-The AI coding tool on the student's computer, such as Claude Code, that writes the stage code for the student.
+The AI coding tool on the student's computer that writes the stage code for the student.
 _Avoid_: AI 寫程式工具, AI ②, Remote Agent
 
 **Migration** (資料表改動檔):

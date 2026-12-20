@@ -27,6 +27,7 @@ from pydantic import BaseModel
 from . import db
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
+from .this_computer import ThisComputerOnly
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
@@ -183,7 +184,9 @@ async def lifespan(_app):
     task.cancel()
 
 
-app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+# Each entry below accepts only this computer, except the open list in this_computer.py (docs/adr/0007).
+app.add_middleware(ThisComputerOnly)
 
 
 class NoCacheStatic(StaticFiles):
@@ -536,6 +539,16 @@ def reset_database() -> None:
     print("  完成：已經依照 Migration 重建 stage/db/app.db。執行 uv run app 開始使用。\n")
 
 
+def start_tool_port():
+    """Open the tool port of 我的工具 (docs/adr/0006). When it cannot start, say why; the stage opens anyway."""
+    try:
+        from . import tool_port   # here, so that a missing package does not stop the stage
+        return tool_port.start(ROOT)
+    except Exception as error:
+        print(f"\n  「我的工具」沒有啟動：{error}\n  舞台和對話照常能用。")
+        return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="VCStage：Agent Builder 學生專案")
     parser.add_argument("--host", default="127.0.0.1")
@@ -547,12 +560,17 @@ def main() -> None:
     if args.reset_db:
         reset_database()
         return
+    tools = start_tool_port()
     url = f"http://127.0.0.1:{args.port}/"
     print(f"\n  打開瀏覽器：{url}" + ("   （模擬模式）" if MOCK else "") + "\n  按 Ctrl+C 結束\n")
     if not args.no_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning",
-                timeout_graceful_shutdown=1)
+    try:
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning",
+                    timeout_graceful_shutdown=1)
+    finally:
+        if tools is not None:
+            tools.stop()
 
 
 if __name__ == "__main__":

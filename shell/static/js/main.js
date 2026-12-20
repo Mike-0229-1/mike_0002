@@ -184,9 +184,10 @@ async function boot(){
   await loadPages(); showPage();
   window.addEventListener("hashchange", showPage);
   // Check the 連線狀態 again now and then. When the local program stopped, see if it is back.
-  setInterval(() => { if (!document.hidden) STATUS ? checkPlatform() : loadStatus(); }, PLATFORM_EVERY_MS);
+  // On another computer the answer stays the same: do not ask again.
+  setInterval(() => { if (!document.hidden && !LOCAL_URL) STATUS ? checkPlatform() : loadStatus(); }, PLATFORM_EVERY_MS);
   await loadStatus();
-  if (!STATUS){ syncConn(); return; }   // the chip says "連不到本機程式"
+  if (!STATUS){ syncConn(); return; }   // the chip says "連不到本機程式" or "不能在這台電腦聊天"
   document.body.classList.toggle("mock", !!STATUS.mock);
   loadSessions(true);   // F5 or a restart: open the newest Session again
   // First run: open the agent settings. After a restart (only the password is gone)

@@ -23,8 +23,10 @@ let SETTINGS_OPEN = false;
 // or the App is gone. "unknown": the App's health check gave no clear answer; chat may still work.
 // "relogin": everything is set, only the password is gone (or the token expired).
 // "setup": first run, or Space/App not chosen yet. "offline": the local program did not answer.
+// "elsewhere": the page is not open at the local address of the computer that runs VCStage (docs/adr/0007).
 const PLATFORM_CONN = {ok: "ok", unreachable: "unreachable", agent_broken: "agent", app_missing: "agent", unknown: "unknown"};
 function connState(){
+  if (LOCAL_URL) return "elsewhere";
   if (!STATUS) return "offline";
   if (isConfigured()) return PLATFORM_CONN[PLATFORM] || "checking";
   if (!STATUS.logged_in && STATUS.email && STATUS.space_id && STATUS.app_id) return "relogin";
@@ -32,11 +34,12 @@ function connState(){
 }
 const CONN_TEXT = {ok: "已連線", checking: "檢查連線中…", unreachable: "連不到 Agent Builder",
                    agent: "agent 有問題", unknown: "無法確認 agent", relogin: "需要登入",
-                   setup: "尚未設定", offline: "連不到本機程式"};
+                   setup: "尚未設定", offline: "連不到本機程式", elsewhere: "不能在這台電腦聊天"};
 
 // loadStatus() calls this after every STATUS change; the dock calls it when its view changes.
 function syncConn(){
   const s = connState();
+  if (s === "elsewhere") showElsewhere();
   for (const id of ["conn-dot", "conn-dot2"]) document.getElementById(id).className = "dot " + s;
   document.getElementById("conn-dot2").title = CONN_TEXT[s];
   document.getElementById("conn-text").textContent = CONN_TEXT[s];
@@ -44,6 +47,18 @@ function syncConn(){
   const needsLogin = s === "relogin" && !SETTINGS_OPEN;
   document.body.classList.toggle("needs-login", needsLogin);
   renderRelogin(needsLogin);
+}
+
+// Another computer, or the network address of this one: one clear text in place of the chat and the settings.
+function showElsewhere(){
+  SETTINGS_OPEN = false;
+  document.body.classList.remove("settings-open");
+  document.body.classList.add("elsewhere");
+  const chip = document.getElementById("conn-chip");
+  chip.disabled = true; chip.title = "";
+  document.getElementById("elsewhere").innerHTML =
+    `<p>只有開這個專案的電腦可以聊天。你可以看作品，也可以用舞台上的功能。</p>
+     <p>如果這就是那台電腦，請改開 ${esc(LOCAL_URL)}。</p>`;
 }
 
 // ---------- settings inside the dock

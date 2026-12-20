@@ -1,8 +1,8 @@
 # Entries that use the student's account accept only this computer
 
-Status: draft (VC-370, VC-368). Number 0006 belongs to 我的工具 (VC-333). The details are in `docs/design/this-computer.md`.
+Status: accepted on 2026-12-20 (VC-370, VC-368). Number 0006 belongs to 我的工具 (VC-333). The details are in `docs/design/this-computer.md`.
 
-A student can show the project to classmates with `uv run app --host 0.0.0.0`. The classmates can use the stage, but the chat, the 網頁提問 and the agent settings use the student's account on Agent Builder. So these entries accept only the browser of the computer that runs VCStage.
+A student can show the project to classmates with `uv run app --host 0.0.0.0`. The classmates can use the stage, but the chat, the 網頁提問 and the agent settings use the student's account on Agent Builder. So these entries accept only requests from the computer that runs VCStage.
 
 ## The decision
 

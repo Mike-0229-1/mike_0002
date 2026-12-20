@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "my-tools": {
+      "command": "uv",
+      "args": ["run", "--no-sync", "python", "-m", "shell.my_tools_stdio"]
+    }
+  }
+}
