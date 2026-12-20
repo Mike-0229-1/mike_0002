@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from shell import server
+from shell.stage_version import StageVersion
 
 
 @pytest.fixture
@@ -20,6 +21,8 @@ def stage(tmp_path, monkeypatch):
         "CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL);", encoding="utf-8")
     (tmp_path / "index.html").write_text("<p>舞台</p>", encoding="utf-8")
     monkeypatch.setattr(server, "STAGE", tmp_path)
+    # A 網頁提問 in an earlier test can still hold the version for 3 seconds.
+    monkeypatch.setattr(server, "STAGE_VERSION", StageVersion())
     return tmp_path
 
 
