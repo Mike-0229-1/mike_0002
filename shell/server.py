@@ -527,7 +527,8 @@ def reset_database() -> None:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
     print("\n  注意：資料庫裡的資料會全部清空，只留下 Migration 裡的資料。"
-          "\n  要救回舊資料：git checkout -- stage/db/app.db（在 commit 之前）。\n")
+          "\n  git 只找得回 commit 過的資料：在下一次 commit 之前，執行 git checkout HEAD -- stage/db/app.db。"
+          "\n  上一次 commit 以後新增或修改的資料，git 找不回來，只能用你重建前複製的 stage/db/ 資料夾。\n")
     try:
         db.reset()
     except db.DbError as error:
