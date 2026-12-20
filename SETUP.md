@@ -5,12 +5,14 @@ Agent Builder 學生專案範本。`README.md` 是你自己專案的說明，這
 這是一個在你自己電腦上執行的網頁程式。
 
 - 左邊：選單。之後放你專案的頁面。
-- 中間：舞台。它顯示 `stage/index.html`。之後你會用 Coding Agent，把舞台改成你自己的專案。
+- 中間：舞台。它顯示選單上選的頁面，第一頁是 `stage/index.html`。之後你會用 Coding Agent，把舞台改成你自己的專案。
 - 右邊：和你在 Agent Builder（神通）平台做的 Remote Agent 對話。Agent 的設定也在這裡：按對話框右上角的狀態按鈕。
 
 你的 Remote Agent 可以透過 MCP 修改 `stage/` 裡的檔案。檔案一改，舞台會自動重新載入。
 
-對話都存在平台上，不存在你的電腦裡。對話框上方的清單列出你在這個 App 的所有對話：
+你的專案可以用好幾個 agent。右邊的對話框用其中一個，叫做「預設 agent」。
+
+對話都存在平台上，不存在你的電腦裡。對話框上方的清單只列出你和預設 agent 的對話。從網頁問 agent 時，清單不會多出東西。你可以：
 
 - 選一個舊的對話，就可以接著聊。Agent 記得那個對話前面的內容。
 - 「+ 新對話」：開始新的對話。第一句話會變成這個對話的名稱。
@@ -36,12 +38,40 @@ Agent Builder 學生專案範本。`README.md` 是你自己專案的說明，這
 
 3. 第一次打開時，右邊會自動顯示「Agent 設定」。完成 4 個步驟：
    1. 登入 Agent Builder（Base URL、Email、密碼）。
-   2. 選擇 Space 和 App（你的 Remote Agent）。
+   2. 選擇這個專案的 agent，再按「儲存」。做法見「挑選 agent」。
    3. 授權 MCP 工具和 API 工具：點每一個「授權」或「重新授權」，授權完按「重新檢查」。每一項都顯示「正常」就好了。顯示「工具故障」時，請告訴老師。要換一個帳號授權時，先按「撤銷授權」，再按「確定撤銷？」，然後重新授權。
-   4. 送出測試訊息，看到回覆就完成了。
+   4. 送出測試訊息，看到預設 agent 的回覆就完成了。
 
 密碼只放在程式的記憶體裡，不會存檔。程式重新啟動後，右邊的對話框會請你再輸入一次密碼。
-Base URL、Email、Space ID、App ID 會存到 `.env`。`.env` 不會進 git。
+Base URL 和 Email 會存到 `.env`。`.env` 不會進 git。
+Space 和選好的 agent 會存到 `agents.json`。請把它 commit 進 git，換電腦時 agent 名單也在。裡面沒有 Email 和密碼。
+
+## 挑選 agent
+
+在「Agent 設定」第 2 步挑選。按對話框右上角的狀態按鈕，隨時可以回來改。
+
+1. 選一個 Space。一個專案只用一個 Space。
+2. 勾選這個專案要用的 App。每一個 App 是你在 Agent Builder 做的一個 agent。
+3. 幫每一個 agent 填名字和用途。名字一開始是 App 的名字，可以改成中文，例如「海盜店長」。用途寫它會做什麼，Coding Agent 會看用途選 agent。
+4. 選一個預設 agent。右邊的對話框用它。網頁沒有指定名字時，也問它。
+5. 按「儲存」。
+
+改了 agent 的名字後，請 Coding Agent 把網頁裡的舊名字一起改。
+
+有問題時，也在第 2 步修好：
+
+- 用別人的專案時，你的帳號可能不能用裡面的 agent。第 2 步會標出「你的帳號不能用」或「找不到這個 App」。選一個自己的 App 代替，名字和用途不用改。整個 Space 都不能用時，先選自己的 Space，再幫每個 agent 選 App。
+- `agents.json` 壞掉時，對話和網頁問 agent 都會停用，舞台和資料照常能用。修好檔案後按「重新讀取」，或按「重新建立名單」重選一次。重選並儲存後，壞的檔案會改名成 `agents.json.bak` 留著。已經有這個檔案時，名字後面會加編號。
+
+舊專案的 `.env` 裡有 Space 和 App，而且還沒有 `agents.json` 時，照常能用。第一次儲存名單後，就只看 `agents.json`。
+
+## 讓網頁問 agent
+
+左邊選單的「問 agent 範例」是一間小點心店：算總價用一般程式，按「請店長推薦」才問 agent。想在自己的網頁問 agent 時，請 Coding Agent 照 `stage/agent-example.html` 做。
+
+- 使用者按了按鈕才問。一次只能問一個，最多等 3 分鐘。
+- 離開或重新整理網頁時，提問就停止。agent 可能已經做了一部分。
+- agent 不記得上一次的問題，也看不到網頁。需要的資料要寫在問題裡。
 
 ## vcstage skill（已內建，不用另外裝）
 
@@ -165,6 +195,7 @@ git 看不出 `app.db` 裡改了什麼，所以不能合併兩邊的資料。`ap
    ```json
    [
      {"title": "舞台", "file": "index.html", "icon": "home"},
+     {"title": "問 agent 範例", "file": "agent-example.html", "icon": "chat"},
      {"title": "關於", "file": "about.html", "icon": "info"}
    ]
    ```
@@ -190,11 +221,17 @@ git 看不出 `app.db` 裡改了什麼，所以不能合併兩邊的資料。`ap
 ```
 README.md       你的專案說明（Agent 先讀這個檔）
 SETUP.md        這個檔案：範本的設定和使用說明
+agents.json     agent 名單：在「Agent 設定」第 2 步儲存後才有
 shell/          後端（殼層）：可以改，改完重新執行 uv run app
+  agent_list.py             讀寫和檢查 agent 名單
+  page_question.py          網頁問 agent 的流程
+  page_question_cleanup.py  登入後，清掉網頁問 agent 留下來的臨時 Session
 tools/          我的工具：一個檔案一個工具，寫法在 tools/README.md
 stage/          你的區域
   index.html    舞台頁面
+  agent-example.html  「問 agent 範例」頁
   pages.json    左邊選單的頁面清單
+  agent.js      網頁問 agent 用的程式
   db.js         網頁讀寫資料庫用的程式
   db/app.db     內建資料庫
   db/migrations/  Migration（資料表改動檔）

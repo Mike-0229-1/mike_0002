@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>問 agent 範例</title>
+<style>
+  /* 顏色和舞台第一頁（index.html）一樣。 */
+  :root{
+    --bg:#f7f7f6; --card:#ffffff; --line:#e5e5e3; --ink:#21201d; --ink2:#6f6e69; --ink3:#a3a29d;
+    --green:#047857; --green-bright:#10b981; --green-soft:#e3f5ec; --bad:#b3261e;
+  }
+  @media (prefers-color-scheme:dark){:root{
+    --bg:#1a1a1d; --card:#232327; --line:#333338; --ink:#ececea; --ink2:#a1a1a8; --ink3:#66666e;
+    --green:#34d399; --green-bright:#10b981; --green-soft:#0f2a22; --bad:#f08b82;
+  }}
+  *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+  body{margin:0;font:15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft JhengHei',sans-serif;
+       color:var(--ink);background:var(--bg)}
+  main{max-width:640px;margin:0 auto;padding:48px 24px 40px}
+
+  /* 開頭 */
+  .tag{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--green);
+       background:var(--green-soft);padding:4px 10px;border-radius:99px;white-space:nowrap}
+  .tag::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--green-bright)}
+  h1{font-size:30px;line-height:1.25;margin:14px 0 8px;letter-spacing:-.01em}
+  h1 span{color:var(--green)}
+  .lead{color:var(--ink2);margin:0 0 28px}
+
+  /* 兩張卡片：一般程式、問 agent */
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:16px;
+         box-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(4,120,87,.06)}
+  .head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
+  .head h2{font-size:17px;margin:0}
+  .why{font-size:13px;color:var(--ink2);margin:0 0 12px}
+
+  /* 點心和數量 */
+  ul{list-style:none;padding:0;margin:0}
+  li{display:flex;align-items:center;gap:12px;padding:11px 4px;border-top:1px solid var(--line)}
+  li:first-child{border-top:0}
+  .name{flex:1;min-width:0}
+  .price{font-size:13px;color:var(--ink2);white-space:nowrap}
+  .amount{display:flex;align-items:center;gap:4px}
+  .amount output{min-width:28px;text-align:center;font-variant-numeric:tabular-nums}
+  .amount button{width:32px;height:32px;font:inherit;line-height:1;color:var(--green);background:var(--green-soft);
+                 border:0;border-radius:10px;cursor:pointer}
+  .amount button:disabled{color:var(--ink3);background:var(--bg);cursor:default}
+  .total{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:14px 4px 0;font-weight:600}
+
+  /* 請店長推薦 */
+  #ask{font:inherit;font-weight:600;padding:10px 18px;border:0;border-radius:10px;background:#047857;color:#fff;cursor:pointer}
+  #ask:hover{background:#065f46}
+  #ask:disabled{background:var(--line);color:var(--ink2);cursor:default}
+  button:focus-visible{outline:2px solid var(--green-bright);outline-offset:2px}
+  .answer{margin-top:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+  .error{color:var(--bad);font-size:13px;margin-top:10px;overflow-wrap:anywhere}
+  .answer:empty,.error:empty{margin:0}
+  code{font-family:ui-monospace,Consolas,monospace;font-size:.92em;background:var(--green-soft);color:var(--green);
+       padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+<main>
+  <span class="tag">問 agent 範例</span>
+  <h1>小小<span>點心店</span></h1>
+  <p class="lead">有固定答案的事，用一般程式。要看懂人說的話，或要想新內容時，才問 agent。</p>
+
+  <section class="panel">
+    <div class="head"><h2>選點心</h2><span class="tag">一般程式</span></div>
+    <p class="why">算總價有固定答案，所以用一般程式：馬上算好，每次都一樣。</p>
+    <ul id="snacks"></ul>
+    <div class="total"><span>總價</span><output id="total"></output></div>
+  </section>
+
+  <section class="panel">
+    <div class="head"><h2>請店長推薦</h2><span class="tag">問 agent</span></div>
+    <p class="why">推薦要想新內容，所以按了按鈕才用 <code>agent.ask</code> 問 agent。可能要等一兩分鐘。</p>
+    <button type="button" id="ask">請店長推薦</button>
+    <div id="error" class="error" role="alert"></div>
+    <div id="answer" class="answer" role="status"></div>
+  </section>
+</main>
+
+<script src="agent.js"></script>
+<script>
+  const snacks = [
+    { name: "司康", price: 45, amount: 0 },
+    { name: "檸檬塔", price: 60, amount: 0 },
+    { name: "可可餅乾", price: 30, amount: 0 },
+  ];
+
+  // ---------- 一般程式：選數量、算總價。這裡沒有問 agent。
+  const total = document.getElementById("total");
+
+  function showTotal() {
+    const money = snacks.reduce((sum, snack) => sum + snack.price * snack.amount, 0);
+    total.textContent = `${money} 元`;
+  }
+
+  function amountButton(text, title) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = text;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    return button;
+  }
+
+  function snackItem(snack) {
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = snack.name;
+
+    const price = document.createElement("span");
+    price.className = "price";
+    price.textContent = `${snack.price} 元`;
+
+    const less = amountButton("−", `${snack.name}少一個`);
+    const number = document.createElement("output");
+    const more = amountButton("+", `${snack.name}多一個`);
+
+    function change(step) {
+      snack.amount += step;
+      number.textContent = snack.amount;
+      less.disabled = snack.amount === 0;
+      showTotal();
+    }
+    less.onclick = () => change(-1);
+    more.onclick = () => change(1);
+    change(0);   // 顯示一開始的數量
+
+    const amount = document.createElement("div");
+    amount.className = "amount";
+    amount.append(less, number, more);
+
+    const li = document.createElement("li");
+    li.append(name, price, amount);
+    return li;
+  }
+
+  document.getElementById("snacks").append(...snacks.map(snackItem));
+
+  // ---------- 問 agent：使用者按了按鈕才問。規則寫在 agent.js 的開頭。
+  const askButton = document.getElementById("ask");
+  const answer = document.getElementById("answer");
+  const error = document.getElementById("error");
+
+  askButton.onclick = async () => {
+    answer.textContent = "";
+    error.textContent = "";
+    const chosen = snacks.filter(snack => snack.amount > 0);
+    if (!chosen.length) {
+      error.textContent = "請先選點心，店長才知道要推薦什麼。";
+      return;
+    }
+
+    // agent 看不到這一頁，也不記得上一次。所以需要的資料都要寫在問題裡。
+    const menu = snacks.map(snack => snack.name).join("、");
+    const order = chosen.map(snack => `${snack.name} ${snack.amount} 個`).join("、");
+    const question = `你是點心店的店長。店裡有：${menu}。客人選了：${order}。`
+      + "請用兩三句話，推薦客人還可以搭配什麼，並說明原因。";
+
+    askButton.disabled = true;   // 一次只問一個，所以等待時不能再按
+    answer.textContent = "店長正在想…";
+    try {
+      // 沒有寫名字，所以問預設 agent。要指定 agent 時，寫「Agent 設定」第 2 步取的名字：
+      //   await agent.ask(question, { agent: "海盜店長" })
+      answer.textContent = await agent.ask(question);   // 只當成文字顯示，不可以用 innerHTML
+      // 重新整理網頁後，回答會消失。要留下來的回答，一收到就用 db.sql 存進 app.db。
+    } catch (e) {
+      answer.textContent = "";
+      error.textContent = e.message;   // 不要自動再問：agent 可能已經做了一部分
+    } finally {
+      askButton.disabled = false;
+    }
+  };
+</script>
+</body>
+</html>
