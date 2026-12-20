@@ -78,8 +78,8 @@ class MockClient:
     def session_history(self, space_id: int, app_id: int, session_id: str) -> list[dict]:
         return chat_history(self.sessions.get(session_id, {}).get("events", []))
 
-    def create_session(self, space_id: int, app_id: int, name: str) -> str:
-        sid = f"mock-{uuid.uuid4().hex[:8]}"
+    def create_session(self, space_id: int, app_id: int, name: str, session_id: str | None = None) -> str:
+        sid = session_id or f"mock-{uuid.uuid4().hex[:8]}"
         self.sessions[sid] = {"id": sid, "sessionName": name, "lastUpdateTime": time.time(), "events": []}
         return sid
 
