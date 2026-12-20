@@ -34,7 +34,7 @@ Whether one authorization works now. One of: 正常, 未授權 (no authorization
 _Avoid_: 已授權 (it does not tell if the authorization works)
 
 **連線狀態** (connection state):
-Whether the student can chat with the Remote Agent now. The chip at the top of the chat shows it. One of: 已連線, 檢查連線中, 連不到 Agent Builder, agent 有問題, 無法確認 agent, 需要登入, 尚未設定, 連不到本機程式. Only 已連線 means that the platform and the chosen App answered.
+Whether the student can chat with the Remote Agent now. The chip at the top of the chat shows it. One of: 已連線, 檢查連線中, 連不到 Agent Builder, agent 有問題, 無法確認 agent, 需要登入, 尚未設定, 連不到本機程式, 不能在這台電腦聊天 (the browser did not open VCStage at the local address of its own computer). Only 已連線 means that the platform and the chosen App answered.
 _Avoid_: 授權 (that is one tool, not the platform)
 
 **MCP 工具** (MCP tool):
