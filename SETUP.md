@@ -177,6 +177,7 @@ git 看不出 `app.db` 裡改了什麼，所以不能合併兩邊的資料。`ap
 README.md       你的專案說明（Agent 先讀這個檔）
 SETUP.md        這個檔案：範本的設定和使用說明
 shell/          後端（殼層）：可以改，改完重新執行 uv run app
+tools/          我的工具：一個檔案一個工具，寫法在 tools/README.md
 stage/          你的區域
   index.html    舞台頁面
   pages.json    左邊選單的頁面清單

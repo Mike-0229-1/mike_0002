@@ -1,0 +1,367 @@
+"""我的工具: the tools of the student in tools/, one Python function in one file (docs/adr/0006).
+
+This module holds the rules, and it knows nothing about HTTP or MCP. The doors are thin adapters on it.
+The list and the check read the text of each file and never run it, so a broken tool cannot stop the others.
+Only use_my_tool runs a tool, each time in a new process (shell/my_tool_process.py).
+"""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+from . import process_tree
+from .my_tool_process import clean
+
+ROOT = Path(__file__).resolve().parent.parent
+RUN_SECONDS = 30
+TYPES = {"str": "text", "int": "integer", "float": "decimal", "bool": "yes_no"}
+NO_TOOLS = ("這個專案還沒有「我的工具」。請使用者在自己的電腦上對 Coding Agent（例如 Claude Code）說："
+            "「先讀 tools/README.md，再幫我做一個工具：（想讓工具做的事）」。")
+
+# How the student sees each type in an error text
+TYPE_NAMES = {"text": "文字", "integer": "整數", "decimal": "小數", "yes_no": "是或否（true 或 false）"}
+INVALID_REQUEST = ("要求的格式不對。請給 tool_name（工具的英文名字，是文字）和 values（要填的值，是物件），"
+                   "例如 {\"tool_name\": \"add_note\", \"values\": {\"text\": \"買牛奶\"}}。")
+
+
+class Broken(Exception):
+    """A tool file that cannot be used, with the line and the Chinese reason."""
+
+    def __init__(self, line: int | None, reason: str):
+        super().__init__(reason)
+        self.line = line or 1   # some Python errors have no line
+        self.reason = reason
+
+
+@dataclass
+class Value:
+    """One value that the user of a tool fills in: one parameter of the function."""
+
+    name: str
+    label: str   # the Chinese label from the docstring, or the name
+    type: str    # one of TYPES.values()
+    required: bool
+
+
+@dataclass
+class MyTool:
+    """One tool file, as its text describes it."""
+
+    path: Path
+    title: str   # the Chinese name from @tool, or the tool_name
+    purpose: str = ""
+    values: list[Value] = field(default_factory=list)
+    line: int = 1   # of the function
+    broken: Broken | None = None
+
+    @property
+    def tool_name(self) -> str:
+        return self.path.stem
+
+    @property
+    def names(self) -> str:
+        return both_names(self.title, self.tool_name)
+
+
+def both_names(chinese: str, english: str) -> str:
+    """登記點心（order_snack）, or only the English name when there is no Chinese one."""
+    return english if chinese == english else f"{chinese}（{english}）"
+
+
+def list_my_tools(root: Path = ROOT) -> dict:
+    """The answer of the shared tool list_my_tools."""
+    tools = [describe(tool) for tool in find_tools(root)]
+    return {"ok": True, "tools": tools} if tools else {"ok": True, "tools": [], "message": NO_TOOLS}
+
+
+def check_my_tool(tool_name, values=None, root: Path = ROOT) -> dict:
+    """Can use_my_tool run this call? The answer of /check. It runs nothing."""
+    return check(tool_name, values, root)[1]
+
+
+def use_my_tool(tool_name, values=None, root: Path = ROOT) -> dict:
+    """The answer of the shared tool use_my_tool. It runs the tool only when the check passes."""
+    tool, answer = check(tool_name, values, root)
+    if not answer["ok"]:
+        return answer
+    return run(tool, {value["name"]: value["value"] for value in answer["values"]}, root)
+
+
+def check(tool_name, values, root: Path) -> tuple[MyTool | None, dict]:
+    """(the tool, the answer of /check). The order of the rules is a part of the interface (VC-358)."""
+    if values is None:
+        values = {}
+    if not (isinstance(tool_name, str) and tool_name and isinstance(values, dict) and is_json([tool_name, values])):
+        return None, invalid_request()
+    tools = find_tools(root)
+    tool = next((tool for tool in tools if tool.tool_name == tool_name), None)   # only the exact English name
+    if tool is None:
+        message = (f"沒有名字是 {tool_name} 的工具，所以沒有執行。tool_name 要填工具的英文名字。"
+                   f"現有的工具：{'、'.join(found.names for found in tools)}。") if tools else NO_TOOLS
+        return None, refuse("tool_not_found", message,
+                            tools=[{"tool_name": found.tool_name, "title": found.title} for found in tools])
+    if tool.broken:
+        file = f"tools/{tool.path.name}"
+        return tool, refuse("tool_broken", f"工具「{tool.names}」現在不能用。{file} 第 {tool.broken.line} 行："
+                                           f"{tool.broken.reason}請使用者把這段話告訴 Coding Agent，請它修好。",
+                            tool, file=file, line=tool.broken.line, reason=tool.broken.reason)
+    filled = {name: value for name, value in values.items() if not is_blank(value)}
+    missing = [value for value in tool.values if value.required and value.name not in filled]
+    if missing:
+        return tool, refuse("missing_values", f"缺少：{join_names(missing)}。請問使用者，不要自己填", tool,
+                            missing=[{"name": value.name, "label": value.label} for value in missing])
+    unknown = [name for name in values if name not in {value.name for value in tool.values}]
+    if unknown:
+        allowed = f"只能填：{join_names(tool.values)}。" if tool.values else "這個工具不用填值。"
+        return tool, refuse("unknown_values", f"工具「{tool.names}」沒有這些值：{'、'.join(unknown)}。{allowed}",
+                            tool, unknown=unknown)
+    wrong = [value for value in tool.values if value.name in filled and not has_type(filled[value.name], value.type)]
+    if wrong:
+        expected = "、".join(f"{both_names(value.label, value.name)}要是{TYPE_NAMES[value.type]}" for value in wrong)
+        return tool, refuse("wrong_type", f"值的型別不對：{expected}。請改成正確的型別再試。", tool,
+                            wrong=[{"name": value.name, "label": value.label, "expected": value.type}
+                                   for value in wrong])
+    return tool, {"ok": True, "tool_name": tool.tool_name, "title": tool.title,
+                  "values": [{"name": value.name, "label": value.label, "value": filled[value.name]}
+                             for value in tool.values if value.name in filled]}
+
+
+def refuse(error: str, message: str, tool: MyTool | None = None, **more) -> dict:
+    known = {"tool_name": tool.tool_name, "title": tool.title} if tool else {}
+    return {"ok": False, "error": error, "message": message, **known, **more}
+
+
+def invalid_request() -> dict:
+    return refuse("invalid_request", INVALID_REQUEST)
+
+
+def is_json(value) -> bool:
+    """False for NaN and for half a character: Python reads them, but an answer cannot repeat them."""
+    try:
+        json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
+        return True
+    except (ValueError, RecursionError):
+        return False
+
+
+def is_blank(value) -> bool:
+    return value is None or isinstance(value, str) and not value.strip()
+
+
+def join_names(values: list[Value]) -> str:
+    return "、".join(both_names(value.label, value.name) for value in values)
+
+
+def has_type(value, expected: str) -> bool:
+    """No conversion: "3" is not an integer. Only an integer is also a decimal. In Python, True is an int too."""
+    if isinstance(value, bool):
+        return expected == "yes_no"
+    return isinstance(value, {"text": str, "integer": int, "decimal": (int, float), "yes_no": bool}[expected])
+
+
+def run(tool: MyTool, values: dict, root: Path) -> dict:
+    """Call the function in a new process, so a loop or a crash cannot stop VCStage."""
+    with tempfile.TemporaryDirectory(prefix="my-tool-", ignore_cleanup_errors=True) as name:
+        folder = Path(name)
+        (folder / "request.json").write_text(json.dumps({"file": str(tool.path.resolve()), "values": values}),
+                                             encoding="utf-8")
+        try:
+            # -B: no cached copy of shared code. -X utf8: a tool can print Chinese on each computer.
+            code = process_tree.run([sys.executable, "-B", "-X", "utf8", "-m", "shell.my_tool_process", name],
+                                    seconds=RUN_SECONDS, cwd=root, env=environment(root))
+        except subprocess.TimeoutExpired:
+            return refuse("timed_out", f"工具「{tool.names}」超過 {RUN_SECONDS} 秒還沒做完，所以已經停止。"
+                                       "它可能已經做了一部分。不要自己再試一次，請先告訴使用者，並檢查結果。", tool)
+        except OSError as error:
+            return failed(tool, f"開不了新的程序：{error.strerror or error}")
+        try:
+            result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return failed(tool, f"程式突然結束，沒有回答（結束代碼 {code}）。")
+    if "result" in result:
+        return {"ok": True, "tool_name": tool.tool_name, "title": tool.title, "result": result["result"]}
+    return failed(tool, result["reason"], result["file"], result["line"])
+
+
+def failed(tool: MyTool, reason: str, file: str | None = None, line: int | None = None) -> dict:
+    if file is None:
+        file, line = f"tools/{tool.path.name}", tool.line
+    return refuse("tool_failed", f"工具「{tool.names}」執行時出錯。{file} 第 {line} 行：{reason}\n"
+                                 "它可能已經做了一部分。不要自己再試一次，請先告訴使用者。", tool, file=file, line=line)
+
+
+def environment(root: Path) -> dict[str, str]:
+    """The environment of this process without the settings of the platform, which VCStage loads from .env."""
+    file = root / ".env"
+    text = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else ""
+    secret = {name.upper() for name in dotenv_values(stream=io.StringIO(text), interpolate=False)}
+    return {name: value for name, value in os.environ.items()
+            if name.upper() not in secret and not name.upper().startswith("MITAC_")}   # .env can change after the load
+
+
+def describe(tool: MyTool) -> dict:
+    found = {
+        "tool_name": tool.tool_name,
+        "title": tool.title,
+        "purpose": tool.purpose,
+        "values": [asdict(value) for value in tool.values],
+        "usable": tool.broken is None,
+    }
+    if tool.broken:
+        found.update(file=f"tools/{tool.path.name}", line=tool.broken.line, reason=tool.broken.reason)
+    return found
+
+
+def find_tools(root: Path = ROOT) -> list[MyTool]:
+    """Every tool in tools/, in the order of the names, also the broken ones. A file that starts with _ is no tool."""
+    return [read_tool(path) for path in sorted((root / "tools").glob("*.py"))
+            if path.is_file() and not path.name.startswith("_")]
+
+
+def read_tool(path: Path) -> MyTool:
+    tool = MyTool(path, title=path.stem)
+    try:
+        function = find_function(parse(path), path.stem)
+        tool.line = function.lineno
+        tool.title = read_title(function) or tool.title
+        tool.purpose, labels = read_docstring(function)
+        tool.values = read_values(function, labels)
+    except Broken as broken:
+        tool.broken = broken
+    except (ValueError, RecursionError, MemoryError) as error:   # one file must not stop the list
+        tool.broken = Broken(1, f"Python 讀不懂這個檔案。Python 的訊息：{error}")
+    return tool
+
+
+def parse(path: Path) -> ast.Module:
+    """The syntax tree of the file. compile() also finds the errors that the tree does not show. Nothing runs."""
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise Broken(1, f"讀不到這個檔案：{error.strerror}") from error
+    try:
+        tree = ast.parse(data.decode("utf-8-sig"))
+        compile(tree, path.name, "exec", dont_inherit=True)
+        return tree
+    except UnicodeDecodeError as error:
+        raise Broken(data.count(b"\n", 0, error.start) + 1, "這個檔案不是 UTF-8 編碼。請用 UTF-8 重新存檔。") from error
+    except SyntaxError as error:
+        raise Broken(error.lineno, f"Python 語法錯誤：{in_chinese(error)}") from error
+
+
+def in_chinese(error: SyntaxError) -> str:
+    for pattern, text in SYNTAX_ERRORS:
+        if re.search(pattern, error.msg):
+            return text
+    return f"這一行的寫法不對。Python 的訊息：{error.msg}"
+
+
+# (pattern of the Python message, Chinese text)
+SYNTAX_ERRORS = [
+    (r"indent", "縮排不對。請檢查這一行前面的空格。"),
+    (r"was never closed", "這一行的括號沒有關起來。"),
+    (r"unmatched|does not match opening", "這一行的括號沒有成對。"),
+    (r"unterminated", "這一行的引號沒有關起來。"),
+    (r"expected ':'", "這一行少了冒號（:）。"),
+]
+
+
+def find_function(tree: ast.Module, name: str) -> ast.FunctionDef:
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
+        raise Broken(1, f"檔名 {name}.py 不能用。檔名要用英文，只能有英文字母、數字和底線，例如 add_note.py。")
+    functions = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    same_name = [node for node in functions if node.name == name]
+    if not same_name:
+        raise Broken(functions[0].lineno if functions else 1,
+                     f"找不到名字是 {name} 的函式。函式的名字要和檔名相同：def {name}(...)。")
+    function = same_name[-1]   # Python also uses the last one
+    if isinstance(function, ast.AsyncFunctionDef):
+        raise Broken(function.lineno, "工具不能用 async def。請改成 def。")
+    found = find_yield(function)
+    if found:
+        raise Broken(found.lineno, "工具不能用 yield，因為這樣不會執行裡面的程式。請改用 return。")
+    return function
+
+
+def find_yield(function: ast.FunctionDef) -> ast.expr | None:
+    """The first yield that belongs to this function. The body of a function inside it has its own."""
+    found, todo = [], list(function.body)
+    while todo:   # no recursion: a very long sum is a very deep tree
+        node = todo.pop()
+        if isinstance(node, (ast.Yield, ast.YieldFrom)):
+            found.append(node)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            todo += [node.args, *getattr(node, "decorator_list", []), *filter(None, [getattr(node, "returns", None)])]
+        else:
+            todo += ast.iter_child_nodes(node)
+    return min(found, key=lambda node: (node.lineno, node.col_offset), default=None)
+
+
+def read_title(function: ast.FunctionDef) -> str | None:
+    """The Chinese name from @tool("登記點心"), or None when the function has no @tool."""
+    for decorator in function.decorator_list:
+        called = isinstance(decorator, ast.Call)
+        name = decorator.func if called else decorator
+        if getattr(name, "id", getattr(name, "attr", None)) != "tool":   # tool, or shell.tool
+            continue
+        if called and len(decorator.args) == 1 and not decorator.keywords:
+            text = decorator.args[0]
+            if isinstance(text, ast.Constant) and isinstance(text.value, str) and text.value.strip():
+                return clean(text.value.strip())
+        raise Broken(decorator.lineno, "@tool 裡只能有一段用引號包起來的文字，例如 @tool(\"登記點心\")。"
+                                       "不能用變數或 f-string，也不能空白。")
+    return None
+
+
+def parameters(function: ast.FunctionDef) -> list[tuple[ast.arg, bool]]:
+    """Each parameter that a value can fill, with True when it has no default."""
+    args = function.args
+    with_default = len(args.defaults)
+    required = [True] * (len(args.args) - with_default) + [False] * with_default
+    return list(zip(args.args, required)) + [
+        (arg, default is None) for arg, default in zip(args.kwonlyargs, args.kw_defaults)]
+
+
+def read_values(function: ast.FunctionDef, labels: dict[str, str]) -> list[Value]:
+    args = function.args
+    for stars, arg in (("*", args.vararg), ("**", args.kwarg)):
+        if arg:
+            raise Broken(arg.lineno, f"工具不能用 {stars}{arg.arg}。請把每一個值分開寫。")
+    if args.posonlyargs:
+        raise Broken(args.posonlyargs[0].lineno, "工具的括號裡不能用 /。請刪掉它。")
+    return [Value(arg.arg, labels.get(arg.arg, arg.arg), read_type(arg), required)
+            for arg, required in parameters(function)]
+
+
+def read_type(arg: ast.arg) -> str:
+    if arg.annotation is None:
+        return "text"
+    written = ast.unparse(arg.annotation)
+    if written not in TYPES:
+        raise Broken(arg.lineno, f"值 {arg.arg} 的型別 {written} 不能用。"
+                                 "只能用 str（文字）、int（整數）、float（小數）或 bool（是或否）。")
+    return TYPES[written]
+
+
+def read_docstring(function: ast.FunctionDef) -> tuple[str, dict[str, str]]:
+    """(purpose, labels). A line `name: 名字` is the label of the value name. The purpose is the text before them."""
+    names = {arg.arg for arg, _ in parameters(function)}
+    purpose, labels = [], {}
+    for line in clean(ast.get_docstring(function) or "").splitlines():
+        label = re.match(r"\s*(\w+)\s*[:：]\s*(\S.*)", line)
+        if label and label[1] in names:
+            labels.setdefault(label[1], label[2].strip())
+        elif not labels:
+            purpose.append(line)
+    return "\n".join(purpose).strip(), labels

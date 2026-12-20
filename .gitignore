@@ -6,3 +6,5 @@ __pycache__/
 *.db-journal
 *.db-wal
 *.db-shm
+# The connection note of 我的工具 holds a secret code (docs/adr/0006).
+.vcstage/
