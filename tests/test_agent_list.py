@@ -1,12 +1,15 @@
 """The agent 名單 in agents.json, and the 預設 agent that the chat uses (docs/design/page-question.md, sections 4 and 5)."""
 
 import json
+import threading
+import time
+from pathlib import Path
 
 import pytest
 from clients import another_computer, this_computer
 from dotenv import dotenv_values
 
-from shell import server
+from shell import agent_list, server
 
 PIRATE = {"name": "海盜店長", "purpose": "用海盜的口氣和客人聊天", "app_id": 76, "app_name": "pirate_shop"}
 TEACHER = {"name": "出題老師", "purpose": "", "app_id": 81, "app_name": "quiz_teacher"}
@@ -354,6 +357,70 @@ def test_a_save_does_not_write_over_a_broken_list(project):
 
     project.write(a_list(TEACHER, default="出題老師"))
     assert project.save(PIRATE).status_code == 200
+
+
+# --- a read and a save at the same time (on Windows, an open file cannot be replaced)
+
+
+def test_a_read_during_a_save_sees_a_good_list_and_the_save_works(project):
+    project.save(PIRATE)
+    problems, stop = [], threading.Event()
+
+    def read():
+        while not stop.is_set():
+            try:
+                agent_list.load(project.agents)
+            except agent_list.BadList as error:
+                problems.append(str(error))
+
+    readers = [threading.Thread(target=read) for _ in range(4)]
+    for reader in readers:
+        reader.start()
+    try:
+        saved = {project.save(PIRATE, TEACHER).status_code for _ in range(60)}
+    finally:
+        stop.set()
+        for reader in readers:
+            reader.join()
+    assert (saved, problems) == ({200}, [])
+
+
+def test_a_save_waits_a_moment_for_another_program_that_reads_the_file(project):
+    project.save(PIRATE)
+    file = project.agents.open("rb")
+    threading.Timer(0.1, file.close).start()
+    assert project.save(TEACHER).status_code == 200
+    assert project.read()["default"] == "出題老師"
+
+
+@pytest.fixture
+def locked(project, monkeypatch):
+    """Another program locks agents.json for the next locked.reads reads."""
+    class Locked:
+        reads = 0
+    read_bytes = Path.read_bytes
+
+    def read(path):
+        if path == project.agents and Locked.reads > 0:
+            Locked.reads -= 1
+            raise PermissionError(13, "Permission denied")
+        return read_bytes(path)
+    monkeypatch.setattr(Path, "read_bytes", read)
+    return Locked
+
+
+def test_a_read_waits_a_moment_for_another_program_that_locks_the_file(project, locked):
+    project.save(PIRATE)
+    locked.reads = 2
+    assert project.status()["list_error"] is None
+
+
+def test_a_file_that_cannot_be_read_still_says_so(project, locked):
+    project.save(PIRATE)
+    locked.reads = 1000
+    started = time.monotonic()
+    assert "讀不到檔案（Permission denied）" in project.status()["list_error"]
+    assert time.monotonic() - started < 1
 
 
 # --- mock mode

@@ -218,6 +218,32 @@ def test_an_open_session_also_says_that_the_account_lost_the_agent(other):
     assert answer["code"] == "config" and "你的帳號不能用「海盜店長」" in answer["error"]
 
 
+def test_an_open_session_that_is_not_found_gives_both_reasons(other):
+    """The platform gives the same 404 when the App is deleted and when only the Session is gone."""
+    other.write(a_list({**PIRATE, "app_id": 90}))
+    other.chat()
+
+    def gone(*_, **__):
+        raise NotFoundError("找不到（404）。")
+    other.platform.run_sse = gone
+    [answer] = other.chat()
+    assert answer["code"] == "config"
+    for part in ("找不到這個對話", "App", "新對話", "Agent 設定"):
+        assert part in answer["error"]
+    [answer] = other.chat(test=True)   # the Session of the settings test is new, so only the App can be gone
+    assert "找不到「海盜店長」的 App" in answer["error"] and "新對話" not in answer["error"]
+
+
+def test_the_authorization_step_names_step_2_as_it_is_now(other):
+    other.write(a_list(PIRATE))
+
+    def gone(*_):
+        raise NotFoundError("找不到（404）。")
+    other.platform.list_connectable = gone
+    answer = this_computer().get("/api/oauth_links")
+    assert answer.status_code == 404 and "Space 和 agent" in answer.json()["error"]
+
+
 def test_an_old_project_with_no_list_says_why_its_app_does_not_work(other):
     [answer] = other.chat()   # App 74 of .env
     assert answer["code"] == "config" and "找不到現在的 App" in answer["error"]

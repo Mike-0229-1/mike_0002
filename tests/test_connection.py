@@ -55,7 +55,8 @@ class FakeClient:
 
 
 @pytest.fixture
-def chosen_app(monkeypatch):
+def chosen_app(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "AGENTS_FILE", tmp_path / "agents.json")   # no agent 名單
     monkeypatch.setenv("MITAC_SPACE_ID", "2")
     monkeypatch.setenv("MITAC_APP_ID", "74")
     yield
