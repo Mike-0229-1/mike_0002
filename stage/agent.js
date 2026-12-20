@@ -1,0 +1,50 @@
+// agent.js：舞台問 Remote Agent 的唯一入口。
+// 它只是一個 fetch：把問題送到殼層的 POST /api/agent/ask。登入由殼層處理，網頁裡沒有密碼和 key。
+// 提問的規則都在殼層（shell/page_question.py）。要改這個檔案，也要一起看那裡。
+//
+// 用法：
+//   const answer = await agent.ask("推薦一個配紅茶的點心");   // 問預設 agent：回傳回答的文字
+//   const answer = await agent.ask("推薦一個配紅茶的點心", { agent: "海盜店長" });   // 用名字指定 agent
+// 失敗時丟出 Error：message 是可以直接給學生看的中文說明，code 給程式判斷（例如 "busy"）。
+//
+// 規則：
+//   - 只在使用者按了以後才問。不可以在打開網頁時或用計時器自動問。
+//   - 一次只問一個。上一個還沒回答時，code 是 "busy"。
+//   - 等待時讓按鈕不能按，並顯示正在想。回答可能要等一兩分鐘，而且一次全部出現。
+//   - 失敗時不可以自動再問：agent 可能已經做了一部分。
+//   - 回答用 textContent 顯示。不可以用 innerHTML，也不可以當成程式執行。
+//   - agent 不記得上一次的問題，也看不到網頁。需要的資料要寫在問題裡。
+//
+// 例子：
+//   button.onclick = async () => {
+//     button.disabled = true;
+//     output.textContent = "店長正在想…";
+//     try {
+//       output.textContent = await agent.ask("推薦一個配紅茶的點心");
+//     } catch (e) {
+//       output.textContent = e.message;
+//     } finally {
+//       button.disabled = false;
+//     }
+//   };
+
+const agent = {
+  async ask(question, { agent: name } = {}) {
+    const fail = (message, code) => Object.assign(new Error(message), { code });
+    let response;
+    try {
+      response = await fetch("/api/agent/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: String(question ?? ""), agent: name }),   // no name: JSON leaves agent out
+      });
+    } catch {   // VCStage does not run, or it stopped during the question
+      throw fail("連不到本機程式，請確認終端機裡的程式還在執行。agent 可能已經做了一部分。", "network");
+    }
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || typeof result.answer !== "string") {   // the shell's Chinese text is in error
+      throw fail(result.error || `問 agent 失敗（HTTP ${response.status}）。`, result.code || "agent_error");
+    }
+    return result.answer;
+  },
+};

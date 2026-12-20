@@ -79,6 +79,14 @@ class NotFoundError(MitacError):
     """404：找不到，例如 Space 已經刪掉。"""
 
 
+class TooManyError(MitacError):
+    """429：太多人同時用。seconds 是平台說要等的秒數，沒有說時是 None。"""
+
+    def __init__(self, message: str, seconds: int | None = None):
+        super().__init__(message)
+        self.seconds = seconds
+
+
 class NetworkError(MitacError):
     """連不到伺服器。"""
 
@@ -262,7 +270,11 @@ class MitacClient:
         if resp.status_code == 404:
             raise NotFoundError("找不到（404）。")
         if resp.status_code >= 400:
-            raise MitacError(f"伺服器回傳錯誤 {resp.status_code}：{resp.text[:200]}")
+            message = f"伺服器回傳錯誤 {resp.status_code}：{resp.text[:200]}"
+            if resp.status_code == 429:
+                wait = resp.headers.get("Retry-After", "")   # 秒數，或一個日期。日期不用
+                raise TooManyError(message, int(wait) if wait.isdecimal() else None)
+            raise MitacError(message)
 
     # --- Ch.3
     def login(self, email: str, password: str) -> str:
@@ -331,10 +343,11 @@ class MitacClient:
         data = self._request("GET", f"{self._sessions_path(space_id, app_id)}/{session_id}/events").json()
         return chat_history(data.get("events") or [])
 
-    def create_session(self, space_id: int, app_id: int, name: str) -> str:
+    def create_session(self, space_id: int, app_id: int, name: str, session_id: str | None = None) -> str:
+        """session_id：自己指定 ID。網頁提問用 page- 開頭的 ID（docs/adr/0008）。"""
         resp = self._request(
             "POST", self._sessions_path(space_id, app_id),
-            json={"session_id": f"stage-{uuid.uuid4().hex[:12]}", "session_name": name},
+            json={"session_id": session_id or f"stage-{uuid.uuid4().hex[:12]}", "session_name": name},
         )
         return resp.json()["id"]
 
