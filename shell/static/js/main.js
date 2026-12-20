@@ -102,7 +102,7 @@ function styleStageScrollbars(){
 }
 
 // --- stage: reload the iframe when any file in stage/ changes
-let STAGE_SEEN = 0;   // the last stage version this page has shown
+let STAGE_SEEN = null;   // the last stage version this page has shown; null before the first hello
 
 function reloadStage(){
   const f = document.getElementById("stage");
@@ -125,7 +125,12 @@ async function checkStage(){
 
 function watchStage(){
   const es = new EventSource("/api/stage/events");
-  es.addEventListener("hello", e => { STAGE_SEEN = Number(e.data); });
+  es.addEventListener("hello", e => {
+    const v = Number(e.data);
+    // a reconnect: the version may have changed while there was no connection
+    if (STAGE_SEEN !== null && v > STAGE_SEEN) applyStageVersion(v);
+    else STAGE_SEEN = v;   // the first connect, or a restarted server that counts from 0 again
+  });
   es.addEventListener("change", e => applyStageVersion(Number(e.data)));
   // EventSource reconnects by itself after a server restart ("retry: 2000").
 }

@@ -62,9 +62,9 @@ class Clock:
 
 @pytest.fixture(autouse=True)
 def clock(monkeypatch):
-    found = Clock()
-    monkeypatch.setattr(server, "STAGE_VERSION", StageVersion(found))
-    return found
+    clock = Clock()
+    monkeypatch.setattr(server, "STAGE_VERSION", StageVersion(clock))
+    return clock
 
 
 @pytest.fixture(autouse=True)
@@ -399,8 +399,7 @@ def test_a_page_that_leaves_also_waits(stage, platform, browser, clock):
     change_page(stage)
     clock.now += 60
     page.close()
-    wait_for(lambda: not page_question.IN_PROGRESS.locked())
-    time.sleep(0.2)   # the empty response for nobody ends a moment later
+    wait_for(lambda: server.STAGE_VERSION._questions == 0)   # nobody gets the response, so no entry shows its end
     clock.now += 2.9
     assert version() == before
     clock.now += 0.1

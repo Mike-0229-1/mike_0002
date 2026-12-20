@@ -41,11 +41,11 @@ class StageVersion:
             if now < self._wait_until:
                 self._wait_until = min(max(self._wait_until, now + AFTER_SAVE), self._wait_end)
 
-    def _question_started(self) -> None:
+    def question_started(self) -> None:
         with self._lock:
             self._questions += 1
 
-    def _answer_sent(self) -> None:
+    def answer_sent(self) -> None:
         with self._lock:
             self._questions -= 1
             now = self._clock()
@@ -60,9 +60,9 @@ class QuestionHold:
 
     def start(self) -> None:
         self._started = True
-        self._stage._question_started()
+        self._stage.question_started()
 
     def answer_sent(self) -> None:
         """要求結束時一定要呼叫，失敗或網頁離開時也一樣。"""
         if self._started:
-            self._stage._answer_sent()
+            self._stage.answer_sent()
