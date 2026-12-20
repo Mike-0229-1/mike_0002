@@ -45,6 +45,11 @@ def event(parts, partial=False, mode="display", author="root_agent"):
     return [f"event: {mode}", "data: " + json.dumps(data, ensure_ascii=False), ""]
 
 
+@pytest.fixture(autouse=True)
+def no_agent_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "AGENTS_FILE", tmp_path / "agents.json")
+
+
 @pytest.fixture
 def platform(monkeypatch):
     """Log in with the real platform client. Set platform.lines to the SSE lines of the next reply."""

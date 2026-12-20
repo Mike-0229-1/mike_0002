@@ -61,6 +61,7 @@ class FakeClient:
 def platform(tmp_path, monkeypatch):
     """A student who is logged in, chose App 74 and has the Session stage-1 open."""
     monkeypatch.setattr(server, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(server, "AGENTS_FILE", tmp_path / "agents.json")   # no agent 名單
     monkeypatch.setenv("MITAC_SPACE_ID", "2")
     monkeypatch.setenv("MITAC_APP_ID", "74")
     fake = FakeClient()
