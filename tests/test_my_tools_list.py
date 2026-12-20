@@ -183,6 +183,19 @@ def test_a_file_that_is_hard_to_read_does_not_stop_the_list(project, text):
     assert tools[0]["usable"]
 
 
+def test_a_type_that_python_cannot_read_makes_the_tool_unusable(project):
+    tool, = project(t=f"def t(a: 0x{'f' * 6000}): pass\n")["tools"]
+    assert not tool["usable"]
+    assert "讀不懂" in tool["reason"]
+
+
+@pytest.mark.parametrize("text", ["@tool('甲\\ud800')\ndef t(): pass\n", "def t():\n    '乙\\ud800'\n"],
+                         ids=["in @tool", "in the docstring"])
+def test_half_a_character_does_not_stop_the_list(project, text):
+    tools = project(good="def good(): pass\n", t=text)["tools"]
+    assert [tool["tool_name"] for tool in tools] == ["good", "t"]
+
+
 def test_a_file_that_is_not_utf8_is_broken(project):
     (project.root / "tools" / "t.py").write_bytes("@tool('登記')\ndef t(): pass\n".encode("big5"))
     tool, = project()["tools"]

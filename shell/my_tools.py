@@ -21,6 +21,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from . import process_tree
+from .my_tool_process import clean
 
 ROOT = Path(__file__).resolve().parent.parent
 RUN_SECONDS = 30
@@ -317,7 +318,7 @@ def read_title(function: ast.FunctionDef) -> str | None:
         if called and len(decorator.args) == 1 and not decorator.keywords:
             text = decorator.args[0]
             if isinstance(text, ast.Constant) and isinstance(text.value, str) and text.value.strip():
-                return text.value.strip()
+                return clean(text.value.strip())
         raise Broken(decorator.lineno, "@tool 裡只能有一段用引號包起來的文字，例如 @tool(\"登記點心\")。"
                                        "不能用變數或 f-string，也不能空白。")
     return None
@@ -357,7 +358,7 @@ def read_docstring(function: ast.FunctionDef) -> tuple[str, dict[str, str]]:
     """(purpose, labels). A line `name: 名字` is the label of the value name. The purpose is the text before them."""
     names = {arg.arg for arg, _ in parameters(function)}
     purpose, labels = [], {}
-    for line in (ast.get_docstring(function) or "").splitlines():
+    for line in clean(ast.get_docstring(function) or "").splitlines():
         label = re.match(r"\s*(\w+)\s*[:：]\s*(\S.*)", line)
         if label and label[1] in names:
             labels.setdefault(label[1], label[2].strip())
