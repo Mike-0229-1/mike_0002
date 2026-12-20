@@ -245,6 +245,7 @@ def test_a_default_agent_with_no_app_cannot_chat(project):
     [answer] = project.chat()
     assert answer["code"] == "config" and "「海盜店長」還沒有選 App" in answer["error"]
     assert (project.status()["space_id"], project.status()["app_id"]) == ("2", "")
+    assert project.status()["agent"] == "海盜店長"   # the chat says which agent has no App
     assert this_computer().get("/api/connection").json() == {"state": "setup"}
     assert project.platform.calls == []
 

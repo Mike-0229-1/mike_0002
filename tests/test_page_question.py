@@ -327,6 +327,8 @@ def http(monkeypatch):
         def __init__(self):
             self.requests, self.deleted = [], threading.Event()
             self.created = self.apps = None   # another body of the create call, and of the App list
+            self.may_delete = threading.Event()   # clear it to hold the delete call
+            self.may_delete.set()
             self.reply = FakeResponse(
                 lines=['data: {"author": "a", "content": {"parts": [{"text": "你好"}]}}', ""])
 
@@ -335,6 +337,7 @@ def http(monkeypatch):
     def request(method, url, json=None, **kw):
         http.requests.append((method, url, json))
         if method == "DELETE":
+            http.may_delete.wait(5)
             http.deleted.set()
             return FakeResponse(204)
         body = http.apps if method == "GET" else http.created or {"id": json["session_id"]}
@@ -370,7 +373,16 @@ def test_a_session_answer_that_cannot_be_read_is_an_error_and_leaves_no_session(
     assert (method, url.rsplit("/", 1)[1]) == ("DELETE", created["session_id"])
 
 
-BAD_APPS = [NOT_JSON, ["x"], {"detail": "x"}, {"apps": None}, {"apps": ["x"]}, {"apps": [{"name": "x"}]}]
+def test_the_student_does_not_wait_for_that_delete(http):
+    http.created = NOT_JSON
+    http.may_delete.clear()
+    assert error(ask())[1] == "agent_error" and not http.deleted.is_set()
+    http.may_delete.set()
+    assert http.deleted.wait(5)
+
+
+BAD_APPS = [NOT_JSON, ["x"], {"detail": "x"}, {"apps": None}, {"apps": ["x"]}, {"apps": [{"name": "x"}]},
+            {"apps": [{"id": 76}]}]
 
 
 @pytest.mark.parametrize("body", BAD_APPS, ids=str)

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import socket
+import threading
 import uuid
 from typing import Callable, Iterator
 
@@ -325,7 +326,7 @@ class MitacClient:
     def list_apps(self, space_id: int) -> list[dict]:
         data = json_body(self._request("GET", f"/api/v1/spaces/{space_id}/apps"))
         apps = data.get("apps") if isinstance(data, dict) else None
-        if not isinstance(apps, list) or not all(isinstance(app, dict) and "id" in app for app in apps):
+        if not isinstance(apps, list) or not all(isinstance(app, dict) and {"id", "name"} <= app.keys() for app in apps):
             raise MitacError("平台回傳的 App 清單格式不對。")
         return apps
 
@@ -362,10 +363,13 @@ class MitacClient:
         ))
         made = data.get("id") if isinstance(data, dict) else None
         if not isinstance(made, str) or not made:
-            try:
-                self.delete_session(space_id, app_id, wanted)   # the platform may have made it
-            except MitacError:
-                pass   # the error below is the one that counts
+            def delete() -> None:
+                try:
+                    self.delete_session(space_id, app_id, wanted)
+                except MitacError:
+                    pass   # the error below is the one that counts
+            # The platform may have made it. In the background: the student does not wait for the delete.
+            threading.Thread(target=delete, daemon=True).start()
             raise MitacError("平台回傳的 Session 格式不對。")
         return made
 

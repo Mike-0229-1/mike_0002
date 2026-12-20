@@ -295,9 +295,10 @@ def index():
 # --- status / settings
 @app.get("/api/status")
 def status():
-    c, list_error = STATE.client, None
+    c, list_error, agent = STATE.client, None, ""
     try:
         agents = read_agents()
+        agent = agents["default"] if agents else ""
         space, app_id = ((agents["space_id"], agent_list.default_agent(agents)["app_id"]) if agents
                          else (env("MITAC_SPACE_ID"), env("MITAC_APP_ID")))
     except HTTPException as e:
@@ -309,6 +310,7 @@ def status():
         "email": env("MITAC_EMAIL"),
         "space_id": str(space),   # of the 預設 agent
         "app_id": "" if app_id is None else str(app_id),
+        "agent": agent,   # the name of the 預設 agent, "" without an agent 名單
         "list_error": list_error,   # why agents.json cannot be used, or None
     }
 
