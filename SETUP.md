@@ -5,7 +5,7 @@ Agent Builder 學生專案範本。`README.md` 是你自己專案的說明，這
 這是一個在你自己電腦上執行的網頁程式。
 
 - 左邊：選單。之後放你專案的頁面。
-- 中間：舞台。它顯示 `stage/index.html`。之後你會用 Coding Agent，把舞台改成你自己的專案。
+- 中間：舞台。它顯示選單上選的頁面，第一頁是 `stage/index.html`。之後你會用 Coding Agent，把舞台改成你自己的專案。
 - 右邊：和你在 Agent Builder（神通）平台做的 Remote Agent 對話。Agent 的設定也在這裡：按對話框右上角的狀態按鈕。
 
 你的 Remote Agent 可以透過 MCP 修改 `stage/` 裡的檔案。檔案一改，舞台會自動重新載入。
@@ -60,8 +60,8 @@ Space 和選好的 agent 會存到 `agents.json`。請把它 commit 進 git，�
 
 有問題時，也在第 2 步修好：
 
-- 用別人的專案時，你的帳號可能不能用裡面的 agent。第 2 步會標出「你的帳號不能用」或「找不到這個 App」。選一個自己的 App 代替，名字和用途不用改。
-- `agents.json` 壞掉時，對話和網頁問 agent 都會停用，舞台和資料照常能用。修好檔案後按「重新讀取」，或按「重新建立名單」重選一次。重選並儲存後，壞的檔案會改名成 `agents.json.bak` 留著。
+- 用別人的專案時，你的帳號可能不能用裡面的 agent。第 2 步會標出「你的帳號不能用」或「找不到這個 App」。選一個自己的 App 代替，名字和用途不用改。整個 Space 都不能用時，先選自己的 Space，再幫每個 agent 選 App。
+- `agents.json` 壞掉時，對話和網頁問 agent 都會停用，舞台和資料照常能用。修好檔案後按「重新讀取」，或按「重新建立名單」重選一次。重選並儲存後，壞的檔案會改名成 `agents.json.bak` 留著。已經有這個檔案時，名字後面會加編號。
 
 舊專案的 `.env` 裡有 Space 和 App，而且還沒有 `agents.json` 時，照常能用。第一次儲存名單後，就只看 `agents.json`。
 
@@ -225,7 +225,7 @@ agents.json     agent 名單：在「Agent 設定」第 2 步儲存後才有
 shell/          後端（殼層）：可以改，改完重新執行 uv run app
   agent_list.py             讀寫和檢查 agent 名單
   page_question.py          網頁問 agent 的流程
-  page_question_cleanup.py  登入後，清掉網頁問 agent 留下來的臨時對話
+  page_question_cleanup.py  登入後，清掉網頁問 agent 留下來的臨時 Session
 tools/          我的工具：一個檔案一個工具，寫法在 tools/README.md
 stage/          你的區域
   index.html    舞台頁面
