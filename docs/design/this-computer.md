@@ -1,6 +1,6 @@
 # 只有這台電腦：共用的檢查
 
-狀態：草稿（VC-370）。VC-368 用同一套檢查，VC-359 只共用 `Host` 的函式。決定和理由在 `docs/adr/0007-the-account-of-the-student-only-from-this-computer.md`。
+狀態：已同意（VC-370，2026-12-20）。VC-368 用同一套檢查，VC-359 只共用 `Host` 的函式。決定和理由在 `docs/adr/0007-the-account-of-the-student-only-from-this-computer.md`。
 
 「這台電腦」是執行 `uv run app` 的電腦。這份文件只寫規則和受保護的入口。
 
