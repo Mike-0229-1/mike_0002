@@ -333,7 +333,7 @@ def http(monkeypatch):
         return FakeResponse(data={"id": json["session_id"]})
 
     monkeypatch.setattr(mitac.requests, "request", request)
-    monkeypatch.setattr(mitac.requests, "post", lambda url, **kw: http.reply)
+    monkeypatch.setattr(mitac.requests.Session, "post", lambda _http, url, **kw: http.reply)
     client = mitac.MitacClient("http://platform.test")
     client.token, client.user_id = "token", "7"
     monkeypatch.setattr(server.STATE, "client", client)
