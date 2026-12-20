@@ -1,6 +1,6 @@
 # A SQLite database that travels in git, changed only through Migrations
 
-Status: accepted.
+Status: accepted. ADR 0006 (draft) amends it: 我的工具 are a second way for the Remote Agent to reach the database, with two new tools in vans-mcp-server and VansPod. The SQL inside such a tool does not show in the Remote Agent Log.
 
 VCStage has one built-in database, so that the student's stage can keep data with no setup. Students do not write code or SQL: they tell the Coding Agent or the Remote Agent what they want, and the agent writes it. So the design gives the agents one clear path and puts the hard parts in the shell, where the agents cannot change them.
 

@@ -1,0 +1,86 @@
+# 我的工具: one Python function in one file, run by VCStage on the student's computer
+
+Status: draft (VC-333). Amends ADR 0004: the Remote Agent now has a second way to the database. VansPod ADR 0019 and vans-mcp-server ADR 0007 record the other two parts of the path.
+
+Students want an agent that does real work in their own project, but it is hard for them to host an MCP server or an API. So VCStage holds the student's tools and runs them. The Coding Agent writes a tool, the student can read it as one Python function, and the Remote Agent uses it:
+
+Agent Builder → vans-mcp-server → VansPod → VCStage → `tools/order_snack.py`
+
+## The decision
+
+### The tool files
+
+- **`tools/` at the top level, one tool in one file.** The tool is the function with the same name as the file. A file that starts with `_` holds shared code and is not a tool.
+- **English names in the code, a Chinese name in `@tool`.** Vans chose this on 2026-12-20. The example and the Coding Agent write a tool like this, in `tools/order_snack.py`:
+
+  ```python
+  from shell import db, tool
+
+
+  @tool("登記點心")
+  def order_snack(name: str, snack: str) -> str:
+      """幫一位同學登記一份點心。
+
+      name: 名字
+      snack: 點心
+      """
+      db.run("INSERT INTO orders (name, snack) VALUES (?, ?)", [name, snack])
+      return f"已登記：{name}，{snack}"
+  ```
+
+- **The file name is English, the same as the function name.** Then one name finds both the file and the function, and two tools cannot have the same name.
+- **`@tool` gives only the Chinese name.** It comes from `shell`, next to `db`, so one import line is enough. It does not change the function. The list reads text only, so `@tool` takes exactly one text in quotes. A variable, an f-string or an `@tool` with no text makes the tool 不能用, with the line number. A function with no `@tool` is still a tool, and its English name takes the place of the Chinese name.
+- **The docstring holds the Chinese text.** The first part is the purpose. A line `name: 名字` is the Chinese label of the value `name`. A value with no such line shows its English name.
+- **The template has one example tool, `add_note` (新增筆記).** It adds a row to the `notes` table, which the template already has and the first stage page already shows. 登記點心 needs a table that other projects do not need, so it is only in the test project.
+- **A tool reads and writes data with `db.run(sql, [values])` from `shell/db.py`.** So the rules of ADR 0004 also apply to it, and the stage updates by itself. A tool has no full path of this computer in it, so it can move to a website later. The first version adds no new packages.
+
+### The two shared tools
+
+- **VCStage offers only `list_my_tools` and `use_my_tool`.** `use_my_tool` takes `tool_name` and `values`. The student's tools are data in these two calls, so the platform needs no different tool list for each student.
+- **`list_my_tools`** gives the English name, the Chinese name, the purpose and the values of each tool. Each value has its English name, its Chinese label, its type and if it is required. An empty list says how to ask the Coding Agent for a first tool.
+- **`use_my_tool` finds a tool only by its function name, and never guesses.** With another name, also the Chinese name in `@tool`, it runs nothing and answers with the English and Chinese names of the tools that exist. So two tools with the same Chinese name both work. The texts for the student show both names, for example 登記點心（order_snack）.
+- **VCStage checks the values before it runs the tool.** The types are text, integer, decimal and yes/no. A parameter with no type is text. A parameter with no default is required. A missing or blank value gives "缺少：名字（name）。請問使用者，不要自己填". An unknown value name is refused.
+- **Each answer says if it worked.** It is an object with `ok`. When `ok` is false, it also has `error` and a Chinese `message`. This is the same for `list_my_tools`, `use_my_tool` and `/check`.
+- **VansPod can ask for this check first.** The tool port has one more entry, `/check`. It is not an MCP tool, so agents do not see it. It has the same protection as the two tools. It gets the tool name and the values and runs nothing. It answers with the error, or with the Chinese names that VansPod shows to the student. So only VCStage reads the tool files, and the student gets no question for a call that cannot run.
+- **The agent 動態 gets the Chinese name from VCStage itself.** We expect `order_snack` in the event of the platform, as the `tool_name` of `use_my_tool`. The platform documents do not show this, so we must see a real event first. VCStage runs in the same project, so it looks up the Chinese name in `tools/` and shows 正在使用：登記點心. With no match it shows the English name. This is work for part 2.
+
+### How a tool runs
+
+- **The list reads the text of each file and does not run it.** A file with an error is in the list as 不能用, with its file name, line and reason in Chinese. The other tools still work.
+- **Each use starts a new process and ends after 30 seconds at most.** An endless loop or a crash cannot stop the stage or the chat. A changed tool works at the next use, with no restart. After a time-out, the answer says that the tool may have done half of its work.
+- **If the tool part cannot start, VCStage still starts.** The terminal shows the reason.
+
+### Who can connect
+
+- **A separate port for tools, always on `127.0.0.1`.** `--host 0.0.0.0` opens the stage to the network, but not this port. The computer picks a new port number at each start.
+- **A connection note in the project folder.** VCStage writes the port and a random code to `.vcstage/connection.key`, as JSON: `{"port": 51234, "code": "..."}`. VansPod reads it from its Project Folder, so the agent of one project cannot use the tools of another project. Each start makes a new code. A request with no code or a wrong code is refused.
+- **The code stays secret.** It goes in the HTTP header `X-VCStage-Code`, never in a URL. A wrong code gets HTTP 401. It is in no log, no error text and no answer to an agent. The name ends with `.key`, so the Secret File rule of VansPod already covers it. `.vcstage/` is not in git.
+- **Other websites cannot call the tools.** The port refuses each request that has an `Origin` header, and each `Host` that is not `127.0.0.1` or `localhost`.
+- **The same folder opened twice.** The first VCStage holds a file lock and gives the tools. The second one has no tool port and leaves the note alone. Its terminal says that the first one gives the tools. It does not take over later. The system frees the lock when the first one ends, also after a crash.
+- **Claude Code uses a stdio command.** The project has a `.mcp.json` with `uv run --no-sync my-tools`. It uses the same code for the two shared tools, but it needs no port, no code and no running VCStage. This is the pattern of ADR 0004: one module, two doors. Claude Code asks the student before it uses a server from `.mcp.json`. How often it asks is not checked yet. The command exists only after the first `uv run app`, also in an older project that gets this feature.
+
+## Considered options
+
+- **Chinese names for the function and its parameters,** such as `def 登記點心(名字: str, 點心: str)`. Python accepts them, and one name would be the same everywhere. Rejected: Vans chose English on 2026-12-20.
+- **A Chinese file name, or a Chinese name in `use_my_tool`.** Rejected: the Chinese name is free text and can repeat. The English name cannot.
+- **The Chinese labels in `@tool` or in the type of each parameter.** Rejected: more Python for the student to read. The docstring already explains the tool.
+- **The address of the student's computer in Agent Builder, or a tunnel.** Rejected: the cloud cannot reach `localhost`, and a leaked public address lets other people use the tools (VansPod ADR 0013).
+- **Each student sees their own tools in the platform's list.** Rejected for now: the platform documents do not say when it reads the list again, or for which student. Look at this again if the agent often picks the wrong tool.
+- **Tools in `stage/tools/`.** Rejected: VCStage serves all of `stage/` as web pages, so other people could read the code with `--host`. Each change would also reload the stage.
+- **All tools in one `tools.py`.** Rejected: one typing error would stop every tool.
+- **Tools on the web port 8790.** Rejected: VansPod could reach the wrong project, and `--host` would open the tools too.
+- **Run the tool inside the VCStage process.** Rejected: Python has no safe way to stop an endless loop in a thread. We measured on one Windows 11 computer on 2026-12-20, and did not keep the script. Such a loop made other work take almost twice as long (413 ms and 769 ms). A new process cost 0.13 to 0.32 seconds.
+- **A stdio command that reads the note and passes the call on.** Rejected: one more part that handles the code, and it needs a running VCStage.
+
+## Consequences
+
+- **This does not bring back the wrapped tools that ADR 0004 rejected.** Those tools, such as `db_add`, only wrapped SQL, and the agents already write SQL well. 我的工具 belong to the student: the student chooses the job, and reads the function to learn Python.
+- **A tool can do all that the student can do on this computer.** It is Python, so it can delete files and use the network. The protection is the question before each use, which Vans chose on 2026-12-20 (VansPod ADR 0019). During Auto Approval, VansPod does not ask. Claude Code does not go through VansPod, so there its own permission question applies.
+- **VCStage cannot stop a tool that opens `.env`.** VCStage loads `.env` into its own environment, so it must remove those values before it starts the tool process. But the tool can still open the file. `tools/README.md` says that a tool must not read `.env`. That is a rule, not a lock.
+- **Other programs on the computer can read the note and connect.** They can already change the project files, so this adds no new risk.
+- **A `bash` command such as `cat .vcstage/*` can show the code to the agent.** VansPod does not recognise it (VansPod ADR 0014). The harm is small: only this computer can reach the port, and the next start makes a new code.
+- **The program cannot see a value that the agent made up.** If the agent asks for a missing name must be tested with the real agent.
+- **`uv run --no-sync db` stays.** Use a tool for a job that the project does often, and `db` for other questions.
+- **`my-tools.exe` can lock the environment on Windows.** Claude Code keeps it open, so a `uv run app` that must install the project again can fail, as ADR 0004 describes for `app.exe`. This is not tested yet.
+- **The vcstage skill must change before students use this.** Today it tells the Remote Agent to use only `local_status`, `bash` and `read_file`, and to open `app.db` only with `uv run --no-sync db`. VC-332 changes the skill first, and then VC-333.
+- **The rules for how to write a tool are in `tools/README.md` for now,** because VC-332 also changes the vcstage skill. The description of the MCP server of VCStage points to that file.
