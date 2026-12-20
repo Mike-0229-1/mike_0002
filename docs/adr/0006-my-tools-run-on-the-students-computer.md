@@ -1,6 +1,6 @@
 # 我的工具: one Python function in one file, run by VCStage on the student's computer
 
-Status: draft (VC-333). Amends ADR 0004: the Remote Agent now has a second way to the database. VansPod ADR 0019 and vans-mcp-server ADR 0007 record the other two parts of the path.
+Status: accepted on 2026-12-20. Vans agreed to the design in a comment on VC-333. Amends ADR 0004: the Remote Agent now has a second way to the database. VansPod ADR 0019 and vans-mcp-server ADR 0007 record the other two parts of the path.
 
 Students want an agent that does real work in their own project, but it is hard for them to host an MCP server or an API. So VCStage holds the student's tools and runs them. The Coding Agent writes a tool, the student can read it as one Python function, and the Remote Agent uses it:
 
@@ -32,14 +32,14 @@ Agent Builder → vans-mcp-server → VansPod → VCStage → `tools/order_snack
 - **`@tool` gives only the Chinese name.** It comes from `shell`, next to `db`, so one import line is enough. It does not change the function. The list reads text only, so `@tool` takes exactly one text in quotes. A variable, an f-string or an `@tool` with no text makes the tool 不能用, with the line number. A function with no `@tool` is still a tool, and its English name takes the place of the Chinese name.
 - **The docstring holds the Chinese text.** The first part is the purpose. A line `name: 名字` is the Chinese label of the value `name`. A value with no such line shows its English name.
 - **The template has one example tool, `add_note` (新增筆記).** It adds a row to the `notes` table, which the template already has and the first stage page already shows. 登記點心 needs a table that other projects do not need, so it is only in the test project.
-- **A tool reads and writes data with `db.run(sql, [values])` from `shell/db.py`.** So the rules of ADR 0004 also apply to it, and the stage updates by itself. A tool has no full path of this computer in it, so it can move to a website later. The first version adds no new packages.
+- **A tool reads and writes data with `db.run(sql, [values])` from `shell/db.py`.** So the rules of ADR 0004 also apply to it, and the stage updates by itself. A tool has no full path of this computer in it, so it can move to a website later. A tool of the first version needs no new packages. VCStage itself adds `mcp` for the tool port and the stdio command.
 
 ### The two shared tools
 
 - **VCStage offers only `list_my_tools` and `use_my_tool`.** `use_my_tool` takes `tool_name` and `values`. The student's tools are data in these two calls, so the platform needs no different tool list for each student.
 - **`list_my_tools`** gives the English name, the Chinese name, the purpose and the values of each tool. Each value has its English name, its Chinese label, its type and if it is required. An empty list says how to ask the Coding Agent for a first tool.
 - **`use_my_tool` finds a tool only by its function name, and never guesses.** With another name, also the Chinese name in `@tool`, it runs nothing and answers with the English and Chinese names of the tools that exist. So two tools with the same Chinese name both work. The texts for the student show both names, for example 登記點心（order_snack）.
-- **VCStage checks the values before it runs the tool.** The types are text, integer, decimal and yes/no. A parameter with no type is text. A parameter with no default is required. A missing or blank value gives "缺少：名字（name）。請問使用者，不要自己填". An unknown value name is refused.
+- **VCStage checks the values before it runs the tool.** The types are text, integer, decimal and yes/no. A parameter with no type is text. A parameter with no default is required. A missing or blank required value gives "缺少：名字（name）。請問使用者，不要自己填". An unknown value name is refused.
 - **Each answer says if it worked.** It is an object with `ok`. When `ok` is false, it also has `error` and a Chinese `message`. This is the same for `list_my_tools`, `use_my_tool` and `/check`.
 - **VansPod can ask for this check first.** The tool port has one more entry, `/check`. It is not an MCP tool, so agents do not see it. It has the same protection as the two tools. It gets the tool name and the values and runs nothing. It answers with the error, or with the Chinese names that VansPod shows to the student. So only VCStage reads the tool files, and the student gets no question for a call that cannot run.
 - **The agent 動態 gets the Chinese name from VCStage itself.** We expect `order_snack` in the event of the platform, as the `tool_name` of `use_my_tool`. The platform documents do not show this, so we must see a real event first. VCStage runs in the same project, so it looks up the Chinese name in `tools/` and shows 正在使用：登記點心. With no match it shows the English name. This is work for part 2.
