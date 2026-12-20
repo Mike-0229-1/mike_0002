@@ -7,6 +7,7 @@ The file is in git. It never holds an Email, a password, a token or the address 
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import threading
@@ -47,14 +48,22 @@ def load(path: Path) -> dict | None:
         raise BrokenFile(str(error))
 
 
-def save(path: Path, space_id: int, default: str, agents: list[dict]) -> dict:
+def save(path: Path, space_id: int, default: str, agents: list[dict], rebuild: bool = False) -> Path | None:
     """Check the new agent 名單 and write it. The fields that VCStage does not know stay.
 
     Each agent can have old_name, its name in the file now. So a new name does not lose the other fields.
-    A broken file raises BrokenFile and stays as it is.
+    A broken file raises BrokenFile and stays as it is. Only with rebuild, when the student chose 重新建立名單,
+    the new list takes its place. Then the broken file stays as a .bak file, and save returns the path of that file.
     """
     with SAVE_LOCK:
-        old = load(path) or {}
+        try:
+            old, broken = load(path) or {}, False
+        except BrokenFile:
+            if not rebuild:
+                raise
+            old, broken = {}, True
+        if rebuild and old:   # for example, a git pull repaired the file after the student pressed the button
+            raise BadList("agents.json 現在可以用了，不用重新建立。請按「取消」，看現在的名單")
         before = {agent["name"]: agent for agent in old.get("agents", [])}
         merged = []
         for agent in agents:
@@ -65,13 +74,35 @@ def save(path: Path, space_id: int, default: str, agents: list[dict]) -> dict:
             default = merged[0].get("name")   # the only agent is the default
         new = check({**old, "space_id": space_id, "default": default, "agents": merged})
         # Write a second file first: a crash in the middle must not leave half a list.
-        part = path.with_name(path.name + ".tmp")
+        part, backup = path.with_name(path.name + ".tmp"), None
         try:
             part.write_text(json.dumps(new, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+            if broken:
+                backup = keep_broken(path)
             os.replace(part, path)
+        except OSError:
+            if backup is not None:   # the broken file is still in its place
+                backup.unlink(missing_ok=True)
+            raise
         finally:
             part.unlink(missing_ok=True)
-        return new
+        return backup
+
+
+def keep_broken(path: Path) -> Path:
+    """Copy the broken file to the first free name: agents.json.bak, agents.json.bak.2, and so on.
+
+    A copy, not a rename: agents.json must not be missing for a moment, because then the App in .env counts.
+    """
+    content = path.read_bytes()
+    for number in itertools.count(1):
+        backup = path.with_name(path.name + (".bak" if number == 1 else f".bak.{number}"))
+        try:
+            with backup.open("xb") as file:   # x: never write over an older one
+                file.write(content)
+            return backup
+        except FileExistsError:
+            pass
 
 
 def default_agent(agents: dict) -> dict:
