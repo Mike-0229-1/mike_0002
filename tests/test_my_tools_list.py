@@ -172,8 +172,13 @@ def test_a_broken_tool_is_listed_with_its_file_line_and_reason(project, text, li
     assert project(t=allowed)["tools"][1]["usable"]
 
 
-def test_a_very_long_sum_does_not_stop_the_list(project):
-    tools = project(good="def good(): pass\n", t=f"def t():\n    return {'+'.join('1' * 1100)}\n")["tools"]
+LONG_SUM = "+".join("1" * 1100)
+
+
+@pytest.mark.parametrize("text", [f"def t():\n    return {LONG_SUM}\n", f"def t(a: {LONG_SUM}): pass\n",
+                                  f"def t(a: 0x{'f' * 6000}): pass\n"], ids=["a long sum", "as a type", "a long number"])
+def test_a_file_that_is_hard_to_read_does_not_stop_the_list(project, text):
+    tools = project(good="def good(): pass\n", t=text)["tools"]
     assert [tool["tool_name"] for tool in tools] == ["good", "t"]
     assert tools[0]["usable"]
 

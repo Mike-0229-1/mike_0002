@@ -238,6 +238,8 @@ def read_tool(path: Path) -> MyTool:
         tool.values = read_values(function, labels)
     except Broken as broken:
         tool.broken = broken
+    except (ValueError, RecursionError, MemoryError) as error:   # one file must not stop the list
+        tool.broken = Broken(1, f"Python 讀不懂這個檔案。Python 的訊息：{error}")
     return tool
 
 
@@ -255,8 +257,6 @@ def parse(path: Path) -> ast.Module:
         raise Broken(data.count(b"\n", 0, error.start) + 1, "這個檔案不是 UTF-8 編碼。請用 UTF-8 重新存檔。") from error
     except SyntaxError as error:
         raise Broken(error.lineno, f"Python 語法錯誤：{in_chinese(error)}") from error
-    except (ValueError, RecursionError, MemoryError) as error:
-        raise Broken(1, f"Python 讀不懂這個檔案。Python 的訊息：{error}") from error
 
 
 def in_chinese(error: SyntaxError) -> str:
@@ -301,7 +301,7 @@ def find_yield(function: ast.FunctionDef) -> ast.expr | None:
         if isinstance(node, (ast.Yield, ast.YieldFrom)):
             found.append(node)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            todo += getattr(node, "decorator_list", []) + node.args.defaults + list(filter(None, node.args.kw_defaults))
+            todo += [node.args, *getattr(node, "decorator_list", []), *filter(None, [getattr(node, "returns", None)])]
         else:
             todo += ast.iter_child_nodes(node)
     return min(found, key=lambda node: (node.lineno, node.col_offset), default=None)
