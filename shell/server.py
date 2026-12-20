@@ -552,16 +552,28 @@ class AskBody(BaseModel):
     agent: str | None = None
 
 
-def agent_for_question(name: str | None) -> tuple[str | None, int, int]:
-    """這次要問的 Remote Agent：(名字, Space, App)。
-    現在還沒有 agent 名單，所以只能問右邊聊天用的 App。網頁寫了名字時不可以偷偷換成它。"""
-    if name is not None:
-        raise PageQuestionError("no_list")
+def agents_for_question() -> dict | None:
     try:
-        space, app_id = require_ids()
-    except HTTPException:
-        raise PageQuestionError("no_list")
-    return None, space, app_id
+        return read_agents()
+    except HTTPException as e:
+        raise PageQuestionError("list_broken", e.detail)
+
+
+def agent_for_question(client, agents: dict | None, name: str | None) -> tuple[str | None, int, int]:
+    """這次要問的 Remote Agent：(名字, Space, App)。沒寫名字時是預設 agent。不可以偷偷換成別的。"""
+    if agents is None:   # 舊專案：只有 .env 的 App，它沒有名字，所以不可以用它代替網頁寫的名字
+        if name is not None:
+            raise PageQuestionError("no_list")
+        try:
+            return None, *require_ids()
+        except HTTPException:
+            raise PageQuestionError("no_list")
+    agent = agent_list.default_agent(agents) if name is None else agent_list.find(agents, name)
+    if agent is None:
+        raise page_question.agent_not_found(client, agents, name.strip())
+    if agent["app_id"] is None:
+        raise PageQuestionError("agent_no_app", f"「{agent['name']}」還沒有選 App，請到「Agent 設定」選一個。")
+    return agent["name"], agents["space_id"], agent["app_id"]
 
 
 @app.post("/api/agent/ask")
@@ -571,12 +583,17 @@ def agent_ask(body: AskBody):
     c = STATE.client
     if not c or not c.token:
         raise PageQuestionError("not_logged_in")
-    name, space, app_id = agent_for_question(body.agent)
+    agents = agents_for_question()
+    name, space, app_id = agent_for_question(c, agents, body.agent)
     try:
         answer = page_question.ask(c, space, app_id, body.question)
     except PageQuestionError as e:
         if e.code == "not_logged_in" and STATE.client is c:   # 等回答時，學生可能已經重新登入
             STATE.client, STATE.chat_session = None, None
+        if name is not None and e.code == "agent_no_access":
+            raise PageQuestionError(e.code, f"你的帳號不能用「{name}」，請到「Agent 設定」換成自己的 App。") from e
+        if name is not None and e.code == "agent_not_found":
+            raise page_question.agent_not_found(c, agents, name, app_id) from e
         raise
     return {"answer": answer, "agent": name}
 

@@ -79,6 +79,11 @@ def default_agent(agents: dict) -> dict:
     return next(agent for agent in agents["agents"] if agent["name"] == agents["default"])
 
 
+def find(agents: dict, name: str) -> dict | None:
+    """The agent with this name in a loaded agent 名單, or None. Spaces around the name do not count."""
+    return next((agent for agent in agents["agents"] if agent["name"] == name.strip()), None)
+
+
 def check(data) -> dict:
     """The agent 名單 with no spaces around the names. BadList when one part is missing or wrong."""
     if not isinstance(data, dict):
