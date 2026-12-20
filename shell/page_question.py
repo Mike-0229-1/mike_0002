@@ -80,11 +80,14 @@ class WaitingPage:
             task.cancel()
 
 
-async def ask(client, space: int, app_id: int, question: str, page: WaitingPage) -> str:
-    """問一次，回傳回答的文字。已經有一個提問時，馬上丟 busy。不會自動重試，因為工具可能會重做。"""
+async def ask(client, space: int, app_id: int, question: str, page: WaitingPage,
+              on_start: Callable[[], None]) -> str:
+    """問一次，回傳回答的文字。已經有一個提問時，馬上丟 busy。不會自動重試，因為工具可能會重做。
+    佔到「進行中」的位置時呼叫 on_start，所以 busy 時不會呼叫。"""
     if not IN_PROGRESS.acquire(blocking=False):
         raise PageQuestionError("busy")
     try:
+        on_start()
         running = PageQuestion(client, space, app_id, question)
         try:
             while not await asyncio.to_thread(running.finished.wait, CHECK_SECONDS):
