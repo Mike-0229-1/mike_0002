@@ -17,12 +17,15 @@ import time
 from pathlib import Path
 from typing import IO
 
+import anyio.to_thread
 import uvicorn
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.datastructures import Headers
+from starlette.requests import Request
 from starlette.responses import JSONResponse
+from starlette.routing import Route
 
-from . import my_tools_mcp
+from . import my_tools, my_tools_mcp
 
 HOST = "127.0.0.1"   # never the --host of the stage
 START_SECONDS = 10
@@ -41,7 +44,7 @@ class ToolPort:
         self._socket = socket.create_server((HOST, 0))   # 0: the computer picks a free port
         self.number = self._socket.getsockname()[1]
         app = my_tools_mcp.make_server(root).streamable_http_app(
-            stateless_http=True, json_response=True,
+            stateless_http=True, json_response=True, custom_starlette_routes=[check_route(root)],
             # Guard has the rules for Host and Origin, so they are the same for each path
             transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
         self._server = uvicorn.Server(uvicorn.Config(Guard(app, self.code), log_level="warning", access_log=False,
@@ -81,6 +84,21 @@ def start(root: Path) -> ToolPort:
             port.stop()
         lock.close()
         raise
+
+
+def check_route(root: Path) -> Route:
+    """POST /check: VansPod asks if a call can run, before it asks the student. It is not an MCP tool."""
+    async def check(request: Request) -> JSONResponse:
+        try:
+            given = json.loads(await request.body())
+        except (ValueError, RecursionError):
+            given = None
+        if not isinstance(given, dict):
+            return JSONResponse(my_tools.invalid_request())
+        return JSONResponse(await anyio.to_thread.run_sync(
+            my_tools.check_my_tool, given.get("tool_name"), given.get("values"), root))
+
+    return Route("/check", check, methods=["POST"])
 
 
 def take_lock(path: Path) -> IO:

@@ -22,15 +22,35 @@ LIST_MY_TOOLS = types.Tool(
     annotations=types.ToolAnnotations(title="看我的工具清單", read_only_hint=True),
 )
 
+USE_MY_TOOL = types.Tool(
+    name="use_my_tool",
+    description="執行使用者的一個「我的工具」。先用 list_my_tools 看有哪些工具。缺少值的時候問使用者，不要自己填。"
+                "回答裡的 ok 是 false 時，表示沒有做完：把 message 告訴使用者，不要自己重試。",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "tool_name": {"type": "string", "description": "工具的英文名字，也就是清單裡的 tool_name，例如 add_note"},
+            "values": {"type": "object", "additionalProperties": True,
+                       "description": "要填的值：英文名字和值，例如 {\"text\": \"買牛奶\"}。不用填值時給 {}"},
+        },
+        "required": ["tool_name"],
+    },
+    annotations=types.ToolAnnotations(title="使用我的工具", read_only_hint=False),
+)
+
 
 def make_server(root: Path) -> Server:
     async def list_tools(_context, _params) -> types.ListToolsResult:
-        return types.ListToolsResult(tools=[LIST_MY_TOOLS])
+        return types.ListToolsResult(tools=[LIST_MY_TOOLS, USE_MY_TOOL])
 
     async def call_tool(_context, params: types.CallToolRequestParams) -> types.CallToolResult:
-        if params.name != LIST_MY_TOOLS.name:
-            raise MCPError(types.INVALID_PARAMS, f"Unknown tool: {params.name}")
-        return answer(await anyio.to_thread.run_sync(my_tools.list_my_tools, root))
+        if params.name == LIST_MY_TOOLS.name:
+            return answer(await anyio.to_thread.run_sync(my_tools.list_my_tools, root))
+        if params.name == USE_MY_TOOL.name:
+            given = params.arguments or {}
+            return answer(await anyio.to_thread.run_sync(
+                my_tools.use_my_tool, given.get("tool_name"), given.get("values"), root))
+        raise MCPError(types.INVALID_PARAMS, f"Unknown tool: {params.name}")
 
     return Server("my-tools", on_list_tools=list_tools, on_call_tool=call_tool)
 
