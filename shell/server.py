@@ -13,7 +13,6 @@ import json
 import os
 import sys
 import threading
-import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -29,7 +28,7 @@ from pydantic import BaseModel
 from . import agent_list, db, page_question
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
-from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError
+from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError, WaitingPage
 from .this_computer import ThisComputerOnly
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -579,27 +578,30 @@ def agent_for_question(client, agents: dict | None, name: str | None) -> tuple[s
 
 @app.post("/api/agent/ask")
 async def agent_ask(body: AskBody, request: Request):
-    arrived = time.monotonic()
+    page = WaitingPage(request.is_disconnected)
     if not body.question.strip():
         raise PageQuestionError("empty_question")
     c = STATE.client
     if not c or not c.token:
         raise PageQuestionError("not_logged_in")
     agents = agents_for_question()
-    name, space, app_id = await asyncio.to_thread(agent_for_question, c, agents, body.agent)
+    name, space, app_id = await page.run(agent_for_question, c, agents, body.agent)
     try:
-        answer = await page_question.ask(c, space, app_id, body.question, arrived, request.is_disconnected)
-    except PageLeft:
-        return Response(status_code=204)   # 沒有人會收到
+        answer = await page_question.ask(c, space, app_id, body.question, page)
     except PageQuestionError as e:
         if e.code == "not_logged_in" and STATE.client is c:   # 等回答時，學生可能已經重新登入
             STATE.client, STATE.chat_session = None, None
         if name is not None and e.code == "agent_no_access":
             raise PageQuestionError(e.code, f"你的帳號不能用「{name}」，請到「Agent 設定」換成自己的 App。") from e
         if name is not None and e.code == "agent_not_found":
-            raise page_question.agent_not_found(c, agents, name, app_id) from e
+            raise await page.run(page_question.agent_not_found, c, agents, name, app_id) from e
         raise
     return {"answer": answer, "agent": name}
+
+
+@app.exception_handler(PageLeft)
+async def page_left(_req, _exc: PageLeft):
+    return Response(status_code=204)   # 沒有人會收到
 
 
 @app.exception_handler(PageQuestionError)

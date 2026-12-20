@@ -22,6 +22,10 @@ class FakePlatform:
         self.may_create = threading.Event()      # clear it to hold the answer of the create call
         self.may_create.set()
         self.creating = threading.Event()        # set when a create call arrives
+        self.app_gone = False                    # True: the App of the question is deleted
+        self.may_list = threading.Event()        # clear it to hold the App list
+        self.may_list.set()
+        self.listing = threading.Event()         # set when a call for the App list arrives
         self.asked = threading.Event()           # set when a question arrived, and its first text left
         self.closed = threading.Event()          # set when VCStage closes the connection of a question
         self.deleted = threading.Event()         # set when a delete call arrives
@@ -38,11 +42,18 @@ class FakePlatform:
 
     def stop(self) -> None:
         self.may_create.set()
+        self.may_list.set()
         self._server.shutdown()
         self._server.server_close()
 
     def _handler(platform):
         class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                platform.calls.append("apps")
+                platform.listing.set()
+                platform.may_list.wait(10)
+                self.send_json({"apps": [{"id": 81, "name": "quiz_teacher"}]})
+
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if self.path.endswith("/run_sse"):
@@ -54,8 +65,14 @@ class FakePlatform:
                 platform.calls.append("create")
                 platform.creating.set()
                 platform.may_create.wait(10)
+                if platform.app_gone:
+                    self.send_error(404)
+                    return
                 platform.sessions.add(session_id)
-                data = json.dumps({"id": session_id}).encode()
+                self.send_json({"id": session_id})
+
+            def send_json(self, body):
+                data = json.dumps(body).encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()

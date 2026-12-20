@@ -21,6 +21,7 @@ TIME_LIMIT_TEXT = "agent 超過 3 分鐘沒有回答完。它可能已經做了�
 def platform(tmp_path, monkeypatch):
     """A student who is logged in to the platform and chose App 74."""
     monkeypatch.setattr(server, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(server, "AGENTS_FILE", tmp_path / "agents.json")   # no agent 名單
     monkeypatch.setenv("MITAC_SPACE_ID", "2")
     monkeypatch.setenv("MITAC_APP_ID", "74")
     fake = FakePlatform()
@@ -42,10 +43,10 @@ def page():
     port = vcstage.servers[0].sockets[0].getsockname()[1]
     browsers = []
 
-    def send_question():
+    def send_question(**body):
         browser = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         browsers.append(browser)
-        browser.request("POST", "/api/agent/ask", json.dumps({"question": "推薦一個點心"}),
+        browser.request("POST", "/api/agent/ask", json.dumps({"question": "推薦一個點心", **body}),
                         {"Content-Type": "application/json"})
         return browser
 
@@ -56,8 +57,8 @@ def page():
     thread.join(5)
 
 
-def ask():
-    return this_computer().post("/api/agent/ask", json={"question": "推薦一個點心"})
+def ask(**body):
+    return this_computer().post("/api/agent/ask", json={"question": "推薦一個點心", **body})
 
 
 def error(response):
@@ -148,3 +149,42 @@ def test_the_time_to_make_the_session_counts(platform, monkeypatch):
     assert platform.deleted.wait(1)
     assert platform.calls == ["create", "delete"]
     assert platform.sessions == set()
+
+
+# --- an agent that is not found: VCStage reads the App list to say which agents the page can use
+
+
+@pytest.fixture
+def agent_list(platform):
+    """Two agents. The App of 海盜店長 is deleted. The platform holds its App list."""
+    server.AGENTS_FILE.write_text(json.dumps({"space_id": 2, "default": "出題老師", "agents": [
+        {"name": "海盜店長", "purpose": "", "app_id": 76, "app_name": "pirate_shop"},
+        {"name": "出題老師", "purpose": "", "app_id": 81, "app_name": "quiz_teacher"}]}), encoding="utf-8")
+    platform.app_gone = True
+    platform.may_list.clear()
+
+
+UNKNOWN_OR_DELETED = pytest.mark.parametrize("name", ["算命師", "海盜店長"], ids=["unknown name", "deleted App"])
+
+
+@UNKNOWN_OR_DELETED
+def test_the_time_to_read_the_app_list_counts(platform, agent_list, page, monkeypatch, name):
+    monkeypatch.setattr(page_question, "TIME_LIMIT", 1.0)
+    started = time.monotonic()
+    response = page(agent=name).getresponse()   # not ask(): its event loop would wait for the App list at the end
+    assert (response.status, json.load(response)["code"]) == (504, "time_limit")
+    assert time.monotonic() - started < 2
+    assert platform.listing.is_set()
+
+    platform.may_list.set()
+    assert error(ask(agent=name)) == (404, "agent_not_found", f"找不到「{name}」，目前可以用：出題老師。")
+
+
+@UNKNOWN_OR_DELETED
+def test_a_page_that_leaves_during_the_app_list_does_not_keep_the_place(platform, agent_list, page, name):
+    browser = page(agent=name)
+    assert platform.listing.wait(5)
+    browser.close()
+    platform.app_gone = False
+    assert a_new_question_gets_its_answer(platform)   # the platform still holds the App list
+    platform.may_list.set()

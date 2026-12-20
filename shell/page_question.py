@@ -56,21 +56,39 @@ TIME_LIMIT = 180.0               # 秒，從收到要求開始算
 CHECK_SECONDS = 0.2              # 等待時，多久看一次網頁還在不在、有沒有超過時間
 
 
-async def ask(client, space: int, app_id: int, question: str, arrived: float,
-              page_left: Callable[[], Awaitable[bool]]) -> str:
-    """問一次，回傳回答的文字。已經有一個提問時，馬上丟 busy。不會自動重試，因為工具可能會重做。
+class WaitingPage:
+    """等回答的網頁。收到要求時就建立，因為 3 分鐘從這時開始算。"""
 
-    arrived：收到要求時的 time.monotonic()。網頁離開時丟 PageLeft。"""
+    def __init__(self, has_left: Callable[[], Awaitable[bool]]):
+        self._arrived, self._has_left = time.monotonic(), has_left
+
+    async def check(self) -> None:
+        """超過時間時丟 time_limit，網頁離開時丟 PageLeft。"""
+        if time.monotonic() - self._arrived >= TIME_LIMIT:
+            raise PageQuestionError("time_limit")
+        if await self._has_left():
+            raise PageLeft
+
+    async def run(self, fn, *args):
+        """在別的 thread 跑 fn，等它的時候也一直 check()。不再等時，fn 自己跑完，結果不用。"""
+        task = asyncio.create_task(asyncio.to_thread(fn, *args))
+        try:
+            while not (await asyncio.wait({task}, timeout=CHECK_SECONDS))[0]:
+                await self.check()
+            return task.result()
+        finally:
+            task.cancel()
+
+
+async def ask(client, space: int, app_id: int, question: str, page: WaitingPage) -> str:
+    """問一次，回傳回答的文字。已經有一個提問時，馬上丟 busy。不會自動重試，因為工具可能會重做。"""
     if not IN_PROGRESS.acquire(blocking=False):
         raise PageQuestionError("busy")
     try:
         running = PageQuestion(client, space, app_id, question)
         try:
             while not await asyncio.to_thread(running.finished.wait, CHECK_SECONDS):
-                if time.monotonic() - arrived >= TIME_LIMIT:
-                    raise PageQuestionError("time_limit")
-                if await page_left():
-                    raise PageLeft
+                await page.check()
             return running.result()
         finally:
             running.stop()
