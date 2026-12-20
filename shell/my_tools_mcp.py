@@ -15,6 +15,9 @@ from mcp.shared.exceptions import MCPError
 
 from . import my_tools
 
+INSTRUCTIONS = ("這裡是使用者在這個專案裡的「我的工具」。先用 list_my_tools 看清單，再用 use_my_tool 執行其中一個。\n"
+                "新增或修改工具以前，先讀專案裡的 tools/README.md，照裡面的規則寫。")
+
 LIST_MY_TOOLS = types.Tool(
     name="list_my_tools",
     description="列出使用者在這個專案裡的「我的工具」：英文名字、中文名稱、用途和要填的值。這個工具只看清單，不執行任何工具。",
@@ -52,7 +55,7 @@ def make_server(root: Path) -> Server:
                 my_tools.use_my_tool, given.get("tool_name"), given.get("values"), root))
         raise MCPError(types.INVALID_PARAMS, f"Unknown tool: {params.name}")
 
-    return Server("my-tools", on_list_tools=list_tools, on_call_tool=call_tool)
+    return Server("my-tools", instructions=INSTRUCTIONS, on_list_tools=list_tools, on_call_tool=call_tool)
 
 
 def answer(result: dict) -> types.CallToolResult:
