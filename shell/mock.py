@@ -25,6 +25,10 @@ CANNED_REPLY = (
     "我剛剛用 uv run db 在 app.db 的 notes 資料表加了一筆資料。"
     "看看中間的舞台，它應該已經自動更新了。"
 )
+PRACTICE_REPLY = (   # 第二個 App 的回覆不同，才看得出是誰在回答
+    "嗨，我是練習用 Agent（現在是模擬模式）。"
+    "我也在 app.db 的 notes 資料表加了一筆資料。"
+)
 
 
 class MockClient:
@@ -32,7 +36,7 @@ class MockClient:
         self.base = base_url.rstrip("/") or "http://mock.local"
         self.token: str | None = None
         self.user_id: str | None = None
-        # 假的 Session，形狀和平台的一樣：{id: {"id", "sessionName", "lastUpdateTime", "events"}}
+        # 假的 Session，形狀和平台的一樣：{id: {"id", "sessionName", "lastUpdateTime", "events", "app"}}
         self.sessions: dict[str, dict] = {}
         self.revoked: set[tuple[str, int]] = set()   # 撤銷過的授權：(組名, id)
 
@@ -73,25 +77,35 @@ class MockClient:
         return {"kind": "healthy" if self._connected(space_id, "w1", server_id) else "credential_required"}
 
     def list_sessions(self, space_id: int, app_id: int) -> list[dict]:
-        return session_list(list(self.sessions.values()))
+        return session_list([s for s in self.sessions.values() if s["app"] == (space_id, app_id)])
+
+    def _session(self, space_id: int, app_id: int, session_id: str) -> dict | None:
+        """這個 App 的 Session。別的 App 的 Session 看不到，和平台一樣。"""
+        s = self.sessions.get(session_id)
+        return s if s and s["app"] == (space_id, app_id) else None
 
     def session_history(self, space_id: int, app_id: int, session_id: str) -> list[dict]:
-        return chat_history(self.sessions.get(session_id, {}).get("events", []))
+        return chat_history((self._session(space_id, app_id, session_id) or {}).get("events", []))
 
     def create_session(self, space_id: int, app_id: int, name: str) -> str:
         sid = f"mock-{uuid.uuid4().hex[:8]}"
-        self.sessions[sid] = {"id": sid, "sessionName": name, "lastUpdateTime": time.time(), "events": []}
+        self.sessions[sid] = {"id": sid, "sessionName": name, "lastUpdateTime": time.time(), "events": [],
+                              "app": (space_id, app_id)}
         return sid
 
     def delete_session(self, space_id: int, app_id: int, session_id: str) -> None:
-        self.sessions.pop(session_id, None)
+        if self._session(space_id, app_id, session_id):
+            del self.sessions[session_id]
 
     def run_sse(self, space_id: int, app_id: int, session_id: str, text: str,
                 after_stop: bool = False) -> ReplyStream:
         stopped = threading.Event()   # close() sets it, so a wait ends at once
-        return ReplyStream(self._reply(session_id, text, stopped, after_stop), stopped.set)
+        s = self._session(space_id, app_id, session_id)
+        reply = PRACTICE_REPLY if app_id == 20 + space_id else CANNED_REPLY
+        return ReplyStream(self._reply(s, reply, text, stopped, after_stop), stopped.set)
 
-    def _reply(self, session_id: str, text: str, stopped: threading.Event, after_stop: bool) -> Iterator[dict]:
+    def _reply(self, s: dict | None, reply: str, text: str, stopped: threading.Event,
+               after_stop: bool) -> Iterator[dict]:
         # agent 動態：先思考，再用一個假工具，再思考，然後才回覆文字
         yield thinking_item()
         if stopped.wait(STEP_SECONDS * THINK_STEPS):
@@ -103,15 +117,14 @@ class MockClient:
         yield thinking_item()
         if stopped.wait(STEP_SECONDS * THINK_STEPS):
             return
-        for i in range(0, len(CANNED_REPLY), 3):
+        for i in range(0, len(reply), 3):
             if stopped.wait(STEP_SECONDS):
                 return   # 停止的回覆不存進 Session
-            yield delta_item(CANNED_REPLY[i:i + 3])
-        s = self.sessions.get(session_id)
+            yield delta_item(reply[i:i + 3])
         if s is not None:
             parts = message_parts(text, after_stop)   # 和平台一樣：存送出的 parts，含停止後的提示
             s["events"] += [{"author": "user", "content": {"role": "user", "parts": parts}},
-                            {"author": "mock_agent", "content": {"role": "model", "parts": [{"text": CANNED_REPLY}]}}]
+                            {"author": "mock_agent", "content": {"role": "model", "parts": [{"text": reply}]}}]
             s["lastUpdateTime"] = time.time()
 
 
