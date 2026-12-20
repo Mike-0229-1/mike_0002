@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import agent_list, db, page_question
+from . import agent_list, db, page_question, page_question_cleanup
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .page_question import PAGE_PREFIX, PageQuestionError
@@ -103,6 +103,14 @@ def read_agents() -> dict | None:
         return agent_list.load(AGENTS_FILE)
     except agent_list.BrokenFile as e:
         raise HTTPException(400, f"agent 名單（agents.json）壞了：{e}。請打開「Agent 設定」。")
+
+
+def apps_of_project() -> list[tuple[int, int]]:
+    """The Space and the App of each agent in the agent 名單, or the one App of .env when there is no list."""
+    agents = read_agents()
+    if agents is None:
+        return [require_ids()]
+    return [(agents["space_id"], agent["app_id"]) for agent in agents["agents"] if agent["app_id"] is not None]
 
 
 def chat_ids() -> tuple[int, int]:
@@ -289,6 +297,7 @@ def login(body: LoginBody):
     call(client.login, body.email.strip(), body.password)
     STATE.client, STATE.chat_session = client, None
     save_env(MITAC_BASE_URL=base, MITAC_EMAIL=body.email.strip())  # 不存密碼
+    page_question_cleanup.start(client, apps_of_project)
     return {"ok": True}
 
 
