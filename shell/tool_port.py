@@ -121,6 +121,15 @@ def take_lock(path: Path) -> IO:
     return lock
 
 
+def host_names_this_computer(host: str) -> bool:
+    """True when this Host header is 127.0.0.1 or localhost, with or without a port.
+
+    It checks only this header. That alone does not prove that a request comes from this computer. The tool port also
+    listens only on 127.0.0.1 and asks for the code.
+    """
+    return re.fullmatch(r"(127\.0\.0\.1|localhost)(:\d+)?", host, re.I) is not None
+
+
 class Guard:
     """ASGI middleware: each request must come from a program on this computer that knows the code."""
 
@@ -134,7 +143,7 @@ class Guard:
 
     def _refuse(self, headers: Headers) -> JSONResponse | None:
         # A web page always sends Origin with a POST. A Host with another name is a DNS rebinding attack.
-        if "origin" in headers or not re.fullmatch(r"(127\.0\.0\.1|localhost)(:\d+)?", headers.get("host", ""), re.I):
+        if "origin" in headers or not host_names_this_computer(headers.get("host", "")):
             return refusal(403, "forbidden", "只有這台電腦上的程式可以使用「我的工具」，網站不可以。")
         if not hmac.compare_digest(headers.get("x-vcstage-code", "").encode(), self._code):
             return refusal(401, "wrong_code", "連線代碼不對。請重新讀取 .vcstage/connection.key。")
