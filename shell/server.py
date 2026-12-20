@@ -29,6 +29,7 @@ from . import agent_list, db, page_question, page_question_cleanup
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError, WaitingPage
+from .stage_version import QuestionHold, StageVersion
 from .this_computer import ThisComputerOnly
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -147,7 +148,8 @@ def call(fn, *args):
 # The watcher polls about once a second. After an agent reply the page also asks
 # /api/stage/check, which looks at stage/ at once. Both share one version number,
 # so the page shows each change once, whichever report comes first.
-STAGE_VERSION = 0
+# During a 網頁提問 the new number waits (stage_version.py).
+STAGE_VERSION = StageVersion()
 STAGE_LAST: dict = {}
 STAGE_LOCK = threading.Lock()
 
@@ -170,14 +172,14 @@ def stage_snapshot() -> dict:
 
 
 def check_stage() -> int:
-    """Compare stage/ with the last snapshot. Bump the version when anything changed."""
-    global STAGE_VERSION, STAGE_LAST
+    """Compare stage/ with the last snapshot. Bump the version when anything changed. Return the published one."""
+    global STAGE_LAST
     with STAGE_LOCK:
         now = stage_snapshot()
         if now != STAGE_LAST:
             STAGE_LAST = now
-            STAGE_VERSION += 1
-        return STAGE_VERSION
+            STAGE_VERSION.files_changed()
+        return STAGE_VERSION.published()
 
 
 # --- database watcher: the stage watcher skips app.db. A change of its change time
@@ -224,7 +226,28 @@ async def lifespan(_app):
     task.cancel()
 
 
+class AnswerSent:
+    """ASGI middleware: tells STAGE_VERSION when the response of a 網頁提問 was sent, also after an error.
+
+    agent_ask cannot see this moment, because the response leaves after it returns."""
+
+    def __init__(self, app):
+        self._app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope["path"] != "/api/agent/ask":
+            await self._app(scope, receive, send)
+            return
+        hold = QuestionHold(STAGE_VERSION)
+        scope.setdefault("state", {})["hold"] = hold   # request.state.hold
+        try:
+            await self._app(scope, receive, send)
+        finally:
+            hold.answer_sent()
+
+
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(AnswerSent)
 # Each entry below accepts only this computer, except the open list in this_computer.py (docs/adr/0007).
 app.add_middleware(ThisComputerOnly)
 
@@ -596,7 +619,7 @@ async def agent_ask(body: AskBody, request: Request):
     agents = agents_for_question()
     name, space, app_id = await page.run(agent_for_question, c, agents, body.agent)
     try:
-        answer = await page_question.ask(c, space, app_id, body.question, page)
+        answer = await page_question.ask(c, space, app_id, body.question, page, request.state.hold.start)
     except PageQuestionError as e:
         if e.code == "not_logged_in" and STATE.client is c:   # 等回答時，學生可能已經重新登入
             STATE.client, STATE.chat_session = None, None
@@ -632,6 +655,7 @@ def db_sql(body: SqlBody):
     except db.DbError as e:
         return JSONResponse({"detail": str(e), "sql": body.sql}, status_code=400)
     if "changes" in result:   # also a change with RETURNING, which gives rows too
+        STAGE_VERSION.page_saved()
         check_db(force=True)   # send db-change at once, not at the next poll
     return result
 
@@ -645,7 +669,7 @@ def stage_check():
 @app.get("/api/stage/events")
 async def stage_events(request: Request):
     async def gen():
-        seen, db_seen = STAGE_VERSION, DB_VERSION
+        seen, db_seen = STAGE_VERSION.published(), DB_VERSION
         yield "retry: 2000\n\n"
         # "hello" gives the current version on every connect, also after a server
         # restart, when the version starts again at 0.
@@ -653,8 +677,9 @@ async def stage_events(request: Request):
         while True:
             if await request.is_disconnected():
                 break
-            if STAGE_VERSION != seen:
-                seen = STAGE_VERSION
+            published = STAGE_VERSION.published()
+            if published != seen:
+                seen = published
                 yield f"event: change\ndata: {seen}\n\n"
             if DB_VERSION != db_seen:
                 db_seen = DB_VERSION
