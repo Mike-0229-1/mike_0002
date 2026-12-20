@@ -11,7 +11,7 @@ import threading
 import time
 
 import pytest
-from fastapi.testclient import TestClient
+from clients import this_computer
 
 from shell import mitac, server
 
@@ -87,7 +87,7 @@ def chat(message="你好", test=False, reply_id="r1", after_stop=None):
         body["reply_id"] = reply_id
     if after_stop is not None:
         body["after_stop"] = after_stop
-    response = TestClient(server.app).post("/api/chat", json=body)
+    response = this_computer().post("/api/chat", json=body)
     return [json.loads(line[len("data: "):]) for line in response.text.splitlines() if line.startswith("data: ")]
 
 
@@ -347,7 +347,7 @@ def chat_in_thread(message="你好", test=False, reply_id="r1"):
 
 
 def stop(reply_id="r1"):
-    return TestClient(server.app).post("/api/chat/stop", json={"reply_id": reply_id})
+    return this_computer().post("/api/chat/stop", json={"reply_id": reply_id})
 
 
 def test_a_stop_ends_the_chat_stream_at_once_with_no_error_and_closes_the_platform_response(platform, monkeypatch):
