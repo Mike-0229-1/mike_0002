@@ -27,6 +27,7 @@ from pydantic import BaseModel
 from . import db
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
+from .this_computer import ThisComputerOnly
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
@@ -183,7 +184,9 @@ async def lifespan(_app):
     task.cancel()
 
 
-app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+# Each entry below accepts only this computer, except the open list in this_computer.py (docs/adr/0007).
+app.add_middleware(ThisComputerOnly)
 
 
 class NoCacheStatic(StaticFiles):

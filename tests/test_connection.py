@@ -5,7 +5,7 @@ A status of None means that the call got no answer: a timeout or a refused conne
 """
 
 import pytest
-from fastapi.testclient import TestClient
+from clients import this_computer
 
 from shell import server
 from shell.mitac import connection_from
@@ -64,15 +64,15 @@ def chosen_app(monkeypatch):
 
 def test_the_endpoint_checks_the_chosen_app(chosen_app):
     server.STATE.client = fake = FakeClient("ok")
-    assert TestClient(server.app).get("/api/connection").json() == {"state": "ok"}
+    assert this_computer().get("/api/connection").json() == {"state": "ok"}
     assert fake.asked == [(2, 74)]
 
 
 def test_an_expired_token_forgets_the_login(chosen_app):
     server.STATE.client, server.STATE.chat_session = FakeClient("relogin"), "s1"
-    assert TestClient(server.app).get("/api/connection").json() == {"state": "relogin"}
+    assert this_computer().get("/api/connection").json() == {"state": "relogin"}
     assert server.STATE.client is None and server.STATE.chat_session is None
 
 
 def test_without_a_login_there_is_nothing_to_check(chosen_app):
-    assert TestClient(server.app).get("/api/connection").json() == {"state": "setup"}
+    assert this_computer().get("/api/connection").json() == {"state": "setup"}

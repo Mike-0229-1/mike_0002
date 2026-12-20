@@ -9,7 +9,6 @@ from __future__ import annotations
 import hmac
 import json
 import os
-import re
 import secrets
 import socket
 import threading
@@ -26,6 +25,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from . import my_tools, my_tools_mcp
+from .this_computer import host_names_this_computer
 
 HOST = "127.0.0.1"   # never the --host of the stage
 START_SECONDS = 10
@@ -119,15 +119,6 @@ def take_lock(path: Path) -> IO:
         lock.close()
         raise
     return lock
-
-
-def host_names_this_computer(host: str) -> bool:
-    """True when this Host header is 127.0.0.1 or localhost, with or without a port.
-
-    It checks only this header. That alone does not prove that a request comes from this computer. The tool port also
-    listens only on 127.0.0.1 and asks for the code.
-    """
-    return re.fullmatch(r"(127\.0\.0\.1|localhost)(:\d+)?", host, re.I) is not None
 
 
 class Guard:

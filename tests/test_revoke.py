@@ -5,7 +5,7 @@ The platform answers 204 even when there is no authorization to revoke.
 """
 
 import pytest
-from fastapi.testclient import TestClient
+from clients import this_computer
 
 from shell import server
 from shell.mitac import AuthError
@@ -27,7 +27,7 @@ def logged_in():
 
 
 def revoke(body):
-    return TestClient(server.app).post("/api/oauth_revoke", json=body)
+    return this_computer().post("/api/oauth_revoke", json=body)
 
 
 def test_revoking_an_mcp_tool_revokes_it_on_the_platform(logged_in):

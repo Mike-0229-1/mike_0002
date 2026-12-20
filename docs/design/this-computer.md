@@ -17,10 +17,10 @@
 不通過時回 HTTP 403：
 
 ```json
-{"error": "只有開這個專案的電腦可以聊天、問 agent 和改設定。如果這就是那台電腦，請改開 http://127.0.0.1:8790/。", "code": "not_this_computer"}
+{"error": "只有開這個專案的電腦可以聊天、問 agent 和改設定。如果這就是那台電腦，請改開 http://127.0.0.1:8790/。", "code": "not_this_computer", "url": "http://127.0.0.1:8790/"}
 ```
 
-連接埠用 VCStage 真正在聽的那一個，不用網址列上的。
+連接埠用 VCStage 真正在聽的那一個，不用網址列上的。`url` 給右邊的說明用（第 5 節）。
 
 ## 2. 三個地方怎麼用
 
@@ -38,21 +38,18 @@
 
 ## 3. 程式放在哪裡
 
-- **`Host` 的函式**：由 VC-359 從 `Guard` 抽出來，檔案和名字照 VC-359。commit `c2b12c4` 還是寫在 `Guard` 裡面（`shell/tool_port.py:119`）。它只看 `Host` 的名稱，不能單獨證明要求來自這台電腦。
+- **`Host` 的函式**：`host_names_this_computer(host)`，在 `shell/this_computer.py`。它只看 `Host` 的名稱，不能單獨證明要求來自這台電腦。
 - **`shell/this_computer.py`**：由 VC-370 建立，有兩個部分：
-  - 一個函式檢查第 1 節的五項，其中 `Host` 用 VC-359 的函式。
+  - 一個函式檢查第 1 節的五項，其中 `Host` 用上面的函式。
   - 一個 ASGI middleware 包住 `shell/server.py` 的 app，照第 4 節的清單決定要不要檢查。VC-368 的新入口自動受保護，不用自己再寫。
 
-`shell/this_computer.py` 不可以依賴 `mcp`，因為工具部分啟動失敗時，舞台還是要能開。`shell/tool_port.py` 會 import `mcp`。所以 `Host` 的函式要放在不依賴 `mcp` 的模組。
+`shell/this_computer.py` 不可以依賴 `mcp`，因為工具部分啟動失敗時，舞台還是要能開。`shell/tool_port.py` 會 import `mcp`。所以 `Host` 的函式不放在 `shell/tool_port.py`。
 
 ### 和 VC-359 整合
 
-VC-359 先合併，由 **VC-370** 整合：
+VC-359 把 `Host` 的函式從 `Guard` 抽出來，放在 `shell/tool_port.py`。VC-370 把它搬到 `shell/this_computer.py`，`Guard` 從那裡 import 它。
 
-1. VC-359 已經抽出函式時，直接 import 它，不寫第二份。還沒抽出來時，由 VC-370 抽。
-2. 函式還在 `shell/tool_port.py` 裡時，VC-370 把它搬到不依賴 `mcp` 的模組，再讓 `Guard` 改用它。
-3. `Origin` 的拒絕和代碼的檢查留在 `Guard`。工具連接埠的行為不變。
-4. `tests/test_my_tools_port.py` 不改，而且要全部通過。
+`Origin` 的拒絕和代碼的檢查留在 `Guard`。工具連接埠的行為不變，`tests/test_my_tools_port.py` 也沒有改。
 
 VC-368 只使用 `shell/this_computer.py`，不改它。
 
@@ -100,7 +97,7 @@ VCStage 不提供 `/openapi.json`，因為專案用不到它。
 
 ## 6. `SETUP.md` 的警告
 
-現在有兩個地方寫 `--host 0.0.0.0` 的警告（`SETUP.md:76` 和 `SETUP.md:197-199`）。兩個都改成一句話，指到新的一節：
+「內建資料庫」和「給老師」的警告各是一小段，指到這一節：
 
 > ## 給同學看你的作品
 >
@@ -124,7 +121,7 @@ VCStage 不提供 `/openapi.json`，因為專案用不到它。
 - 走訪 app 的全部路由：不在開放清單的，從別台電腦來都回 403。這樣以後漏掉的入口，測試會失敗。
 - 開放清單的入口，從別台電腦來照常能用。
 - 被拒絕的要求沒有副作用：登入、Email、名單和目前的對話都不變，也沒有呼叫平台。
-- 現有的測試用 FastAPI 的 `TestClient`，它預設的 `Host` 和來源不是這台電腦。VC-370 要加一個共用的測試 client，用 `http://127.0.0.1:8790` 和來源 `127.0.0.1`，再讓受保護入口的測試改用它。
+- FastAPI 的 `TestClient` 預設的 `Host` 和來源不是這台電腦。受保護入口的測試用 `tests/clients.py` 的 `this_computer()`，它用 `http://127.0.0.1:8790` 和來源 `127.0.0.1`。
 
 實際執行時要看，都用模擬模式和假資料，不用登入平台：
 

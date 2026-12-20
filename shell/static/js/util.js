@@ -1,6 +1,7 @@
 // Shared helpers. Classic script: every file shares one global scope.
 
 let STATUS = null;   // last /api/status answer
+let LOCAL_URL = "";   // not empty: this page may not use the agent (docs/adr/0007); the address that may
 let PLATFORM = null;   // the platform part of the 連線狀態: last /api/connection answer for PLATFORM_KEY; null = not checked yet
 let PLATFORM_KEY = "";
 let PLATFORM_AT = 0;
@@ -31,6 +32,7 @@ async function loadStatus(){
   const r = await getJSON("/api/status");
   if (r.ok) STATUS = r.data;
   else if (r.status === 0) STATUS = null;   // the local program stopped
+  else if (r.data.code === "not_this_computer"){ STATUS = null; LOCAL_URL = r.data.url; }
   syncConn();   // syncConn is in dock.js (runs after load)
   checkPlatform();
   return STATUS;
