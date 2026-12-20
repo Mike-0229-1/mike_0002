@@ -48,7 +48,7 @@ def add_note(text: str) -> str:
 
 1. 型別只有四種：`str`（文字）、`int`（整數）、`float`（小數）、`bool`（是或否）。沒寫型別就是文字。
 2. 沒有預設值的值一定要填。可以不填的值，要給它預設值，例如 `count: int = 1`。
-3. 不能用 `*args`、`**kwargs` 或 `async def`。
+3. 不能用 `*args`、`**kwargs`、`async def` 或 `yield`。
 
 做事的方法：
 

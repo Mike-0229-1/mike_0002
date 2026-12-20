@@ -323,6 +323,24 @@ def test_the_line_of_an_error_in_shared_code_is_in_the_shared_file(project):
     assert (answer["file"], answer["line"]) == ("tools/_shared.py", 2)
 
 
+def test_a_typing_error_in_shared_code_gives_the_shared_file(project):
+    project.write(_shared="A = 1\nB = (\n", t="\n\nfrom tools._shared import A\ndef t(): return A\n")
+    answer = project.use("t")
+    assert (answer["error"], answer["file"], answer["line"]) == ("tool_failed", "tools/_shared.py", 2)
+
+
+def test_shared_code_with_a_wrong_coding_line_gives_a_line_that_exists(project):
+    project.write(_shared="# -*- coding: no-such -*-\n", t="from tools import _shared\ndef t(): pass\n")
+    answer = project.use("t")
+    assert (answer["file"], answer["line"]) == ("tools/_shared.py", 1)
+
+
+def test_the_run_reads_the_file_as_utf8_like_the_list(project):
+    project.write(t="# -*- coding: cp950 -*-\ndef t(): return '雞蛋糕'\n")
+    assert project.call("list_my_tools", {})["tools"][-1]["usable"]
+    assert project.use("t")["result"] == "雞蛋糕"
+
+
 # --- a tool that does not end
 def wait_until(true, seconds=20):
     end = time.monotonic() + seconds

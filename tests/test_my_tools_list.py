@@ -151,6 +151,10 @@ BROKEN = {
     "a function with another name": ("\ndef other(): pass\n", 2, "名字", "def other(): pass\ndef t(): pass\n"),
     "no function": ("x = 1\n", 1, "名字", "x = 1\ndef t(): pass\n"),
     "an async function": ("\nasync def t(): pass\n", 2, "async", "\ndef t(): pass\n"),
+    "a yield": ("def t():\n    a = 1\n    yield a\n", 3, "yield",
+                "def t():\n    def each(): yield 1\n    return list(each())\n"),
+    "a yield in a default of an inner function": ("def t():\n    def g(a=(yield 1)): pass\n", 2, "yield",
+                                                  "def t():\n    def g(a=1): yield a\n"),
     "another type": ("def t(a,\n      b: list): pass\n", 2, "型別", "def t(a,\n      b: str): pass\n"),
     "any number of values": ("def t(*a): pass\n", 1, "*", "def t(*, a): pass\n"),
     "any named values": ("def t(**a): pass\n", 1, "*", "def t(a): pass\n"),
@@ -166,6 +170,12 @@ def test_a_broken_tool_is_listed_with_its_file_line_and_reason(project, text, li
     assert (tool["file"], tool["line"]) == ("tools/t.py", line)
     assert word in tool["reason"]
     assert project(t=allowed)["tools"][1]["usable"]
+
+
+def test_a_very_long_sum_does_not_stop_the_list(project):
+    tools = project(good="def good(): pass\n", t=f"def t():\n    return {'+'.join('1' * 1100)}\n")["tools"]
+    assert [tool["tool_name"] for tool in tools] == ["good", "t"]
+    assert tools[0]["usable"]
 
 
 def test_a_file_that_is_not_utf8_is_broken(project):

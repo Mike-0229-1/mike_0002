@@ -287,7 +287,24 @@ def find_function(tree: ast.Module, name: str) -> ast.FunctionDef:
     function = same_name[-1]   # Python also uses the last one
     if isinstance(function, ast.AsyncFunctionDef):
         raise Broken(function.lineno, "工具不能用 async def。請改成 def。")
+    found = find_yield(function)
+    if found:
+        raise Broken(found.lineno, "工具不能用 yield，因為這樣不會執行裡面的程式。請改用 return。")
     return function
+
+
+def find_yield(function: ast.FunctionDef) -> ast.expr | None:
+    """The first yield that belongs to this function. The body of a function inside it has its own."""
+    found, todo = [], list(function.body)
+    while todo:   # no recursion: a very long sum is a very deep tree
+        node = todo.pop()
+        if isinstance(node, (ast.Yield, ast.YieldFrom)):
+            found.append(node)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            todo += getattr(node, "decorator_list", []) + node.args.defaults + list(filter(None, node.args.kw_defaults))
+        else:
+            todo += ast.iter_child_nodes(node)
+    return min(found, key=lambda node: (node.lineno, node.col_offset), default=None)
 
 
 def read_title(function: ast.FunctionDef) -> str | None:

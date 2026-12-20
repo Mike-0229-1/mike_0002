@@ -36,7 +36,8 @@ def load(path: Path):
     module.__file__ = str(path)
     module.__package__ = "tools"
     sys.modules[module.__name__] = module
-    exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+    text = path.read_bytes().decode("utf-8-sig")   # as the list reads it, also with a coding line
+    exec(compile(text, str(path), "exec"), module.__dict__)
     return getattr(module, path.stem)
 
 
@@ -66,10 +67,13 @@ def clean(text: str) -> str:
 
 
 def failure(error: BaseException, tools: Path) -> dict:
-    """What went wrong, and the last line in tools/ that ran."""
+    """What went wrong, and the last line in tools/ that ran, or the line in tools/ that Python cannot read."""
     found = {"reason": clean(reason(error))[:MAX_ERROR_CHARS], "file": None, "line": None}
-    for frame, line in traceback.walk_tb(error.__traceback__):
-        path = Path(frame.f_code.co_filename)
+    places = [(frame.f_code.co_filename, line) for frame, line in traceback.walk_tb(error.__traceback__)]
+    if isinstance(error, SyntaxError) and error.filename:
+        places.append((error.filename, error.lineno or 1))
+    for filename, line in places:
+        path = Path(filename)
         if path.is_relative_to(tools):
             found.update(file=f"tools/{path.relative_to(tools).as_posix()}", line=line)
     return found
