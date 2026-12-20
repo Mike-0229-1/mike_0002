@@ -64,7 +64,8 @@ async function syncAgent(){
 }
 // The 預設 agent has no App yet: after another Space in step 2, the student chooses the Apps one by one.
 const noApp = () => !!(STATUS && STATUS.logged_in && STATUS.space_id && !STATUS.app_id);
-const agentKey = () => isConfigured() ? [STATUS.email, STATUS.space_id, STATUS.app_id].join("|") : "";
+// With no App the key is not empty: a repaired agents.json can also give an agent with no App, and the chat must say so.
+const agentKey = () => isConfigured() || noApp() ? [STATUS.email, STATUS.space_id, STATUS.app_id].join("|") : "";
 
 // Another computer, or the network address of this one: one clear text in place of the chat and the settings.
 function showElsewhere(){

@@ -1,12 +1,13 @@
 """Which Remote Agent a 網頁提問 asks, and what the student reads when it cannot answer
 (docs/adr/0008, docs/design/page-question.md section 3)."""
 
+import asyncio
 import json
 
 import pytest
 from clients import another_computer, this_computer
 
-from shell import mock, server
+from shell import agent_list, mock, server
 from shell.mitac import ForbiddenError, MitacError, NotFoundError, ReplyStream
 
 PIRATE = {"name": "海盜店長", "purpose": "推薦點心", "app_id": 76, "app_name": "pirate_shop"}
@@ -98,6 +99,20 @@ def test_a_changed_list_counts_for_the_next_question(project):
     assert ask().json()["agent"] == "出題老師"
 
 
+def test_a_page_question_does_not_read_the_list_on_the_event_loop(project, monkeypatch):
+    load, on_loop = agent_list.load, []
+
+    def watched(path):
+        try:
+            on_loop.append(bool(asyncio.get_running_loop()))
+        except RuntimeError:
+            on_loop.append(False)
+        return load(path)
+    monkeypatch.setattr(agent_list, "load", watched)
+    assert ask().status_code == 200
+    assert on_loop and not any(on_loop)
+
+
 def test_an_old_project_with_no_list_asks_the_app_of_env(project):
     project.file.unlink()
     assert ask().json() == {"answer": "舊專案的回答", "agent": None}
@@ -165,6 +180,12 @@ def test_a_name_that_is_not_in_the_list_is_not_found(project):
     assert error(ask(agent="算命師")) == (404, "agent_not_found", "找不到「算命師」，目前可以用：海盜店長、出題老師。")
     assert project.platform.calls == [("apps", 2)]
     assert ask(agent="海盜店長").status_code == 200
+
+
+@pytest.mark.parametrize("name", [5, {"name": "海盜店長"}, False])
+def test_a_name_that_is_not_text_is_not_found(project, name):
+    assert error(ask(agent=name)) == (404, "agent_not_found", f"找不到「{name}」，目前可以用：海盜店長、出題老師。")
+    assert project.platform.asked == set()
 
 
 def test_the_usable_agents_are_in_the_list_and_visible_for_this_account(project):

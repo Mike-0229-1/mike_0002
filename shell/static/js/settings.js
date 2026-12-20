@@ -1,5 +1,5 @@
 // Agent settings, shown inside the chat dock: 4 steps.
-// Login, pick the agents of this project, authorize MCP Servers and API tools, test.
+// Login, pick the agents of this project, authorize MCP 工具 and API tools, test.
 
 const SET = {spaces: null, auth: null, loginMsg: "",
              apps: null, appsFor: null, appsErr: "",   // the Apps of the Space appsFor
@@ -389,7 +389,7 @@ async function rereadList(){
   await refreshSettings();
 }
 
-// The MCP Servers and API tools of this Space, and whether each authorization still works.
+// The MCP 工具 and API tools of this Space, and whether each authorization still works.
 // The server checks each one on the platform, so this takes a few seconds.
 // "重新檢查" calls this again after the student authorized in the platform.
 async function loadAuth(btn){

@@ -1,8 +1,10 @@
 """POST /api/agent/ask: one 網頁提問 to the Remote Agent (docs/adr/0008, docs/design/page-question.md)."""
 
+import json
 import threading
 
 import pytest
+import requests
 from clients import another_computer, this_computer
 
 from shell import mitac, mock, server
@@ -315,12 +317,16 @@ class FakeResponse:
         pass
 
 
+NOT_JSON = "<html>"
+
+
 @pytest.fixture
 def http(monkeypatch):
     """Log in with the real client. http.requests has (method, URL, JSON body). http.reply is the run_sse response."""
     class Http:
         def __init__(self):
             self.requests, self.deleted = [], threading.Event()
+            self.created = self.apps = None   # another body of the create call, and of the App list
             self.reply = FakeResponse(
                 lines=['data: {"author": "a", "content": {"parts": [{"text": "你好"}]}}', ""])
 
@@ -331,7 +337,13 @@ def http(monkeypatch):
         if method == "DELETE":
             http.deleted.set()
             return FakeResponse(204)
-        return FakeResponse(data={"id": json["session_id"]})
+        body = http.apps if method == "GET" else http.created or {"id": json["session_id"]}
+        response = FakeResponse(data=body)
+        if body == NOT_JSON:
+            def not_json():
+                raise requests.JSONDecodeError("Expecting value", "<html>", 0)
+            response.json = not_json
+        return response
 
     monkeypatch.setattr(mitac.requests, "request", request)
     monkeypatch.setattr(mitac.requests.Session, "post", lambda _http, url, **kw: http.reply)
@@ -347,6 +359,28 @@ def test_the_platform_makes_and_deletes_a_session_with_a_page_id(http):
     (_, _, created), (method, url, _) = http.requests
     assert created["session_id"].startswith("page-") and created["session_name"] == "網頁提問"
     assert (method, url.rsplit("/", 1)[1]) == ("DELETE", created["session_id"])
+
+
+@pytest.mark.parametrize("body", [NOT_JSON, ["x"], {"session": "x"}, {"id": None}, {"id": 5}], ids=str)
+def test_a_session_answer_that_cannot_be_read_is_an_error_and_leaves_no_session(http, body):
+    http.created = body
+    assert error(ask()) == (502, "agent_error", "平台回傳的 Session 格式不對。")
+    assert http.deleted.wait(5)
+    (_, _, created), (method, url, _) = http.requests
+    assert (method, url.rsplit("/", 1)[1]) == ("DELETE", created["session_id"])
+
+
+BAD_APPS = [NOT_JSON, ["x"], {"detail": "x"}, {"apps": None}, {"apps": ["x"]}, {"apps": [{"name": "x"}]}]
+
+
+@pytest.mark.parametrize("body", BAD_APPS, ids=str)
+def test_an_app_list_that_cannot_be_read_gives_the_names_in_the_agent_list(http, body):
+    server.AGENTS_FILE.write_text(json.dumps({"space_id": 2, "default": "海盜店長", "agents": [
+        {"name": "海盜店長", "purpose": "", "app_id": 76, "app_name": "pirate_shop"}]}), encoding="utf-8")
+    http.apps = body
+    assert error(ask(agent="算命師")) == (404, "agent_not_found", "找不到「算命師」，名單裡有：海盜店長。")
+    http.apps = {"apps": [{"id": 76, "name": "pirate_shop"}]}
+    assert error(ask(agent="算命師"))[2] == "找不到「算命師」，目前可以用：海盜店長。"
 
 
 @pytest.mark.parametrize("headers, text", [({"Retry-After": "12"}, "現在很多人在用，請過 12 秒再試。"),

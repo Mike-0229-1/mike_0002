@@ -11,10 +11,14 @@ import itertools
 import json
 import os
 import threading
+import time
 from pathlib import Path
+from typing import Callable
 
 FIELDS = ("name", "purpose", "app_id", "app_name")   # of one agent; VCStage keeps all other fields
-SAVE_LOCK = threading.Lock()
+SAVE_LOCK = threading.Lock()   # one save at a time
+FILE_LOCK = threading.Lock()   # only for the moment of one read or one replace: on Windows they refuse each other
+RETRY_SECONDS = (0.02, 0.05, 0.1, 0.2)   # the waits while another program, such as git or an editor, has the file
 
 
 class BadList(Exception):
@@ -25,10 +29,22 @@ class BrokenFile(BadList):
     """agents.json is there, but it cannot be used."""
 
 
+def with_file(action: Callable):
+    """Read or replace agents.json. It tries again for a short time when another program has the file."""
+    for seconds in (*RETRY_SECONDS, None):
+        try:
+            with FILE_LOCK:
+                return action()
+        except PermissionError:
+            if seconds is None:
+                raise
+        time.sleep(seconds)
+
+
 def load(path: Path) -> dict | None:
     """The agent 名單, or None when the project has no agents.json. The names have no spaces around them."""
     try:
-        text = path.read_bytes().decode("utf-8-sig")   # some Windows editors add a BOM
+        text = with_file(path.read_bytes).decode("utf-8-sig")   # some Windows editors add a BOM
     except FileNotFoundError:
         return None
     except OSError as error:
@@ -79,7 +95,7 @@ def save(path: Path, space_id: int, default: str, agents: list[dict], rebuild: b
             part.write_text(json.dumps(new, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
             if broken:
                 backup = keep_broken(path)
-            os.replace(part, path)
+            with_file(lambda: os.replace(part, path))
         except OSError:
             if backup is not None:   # the broken file is still in its place
                 backup.unlink(missing_ok=True)
@@ -94,7 +110,7 @@ def keep_broken(path: Path) -> Path:
 
     A copy, not a rename: agents.json must not be missing for a moment, because then the App in .env counts.
     """
-    content = path.read_bytes()
+    content = with_file(path.read_bytes)
     for number in itertools.count(1):
         backup = path.with_name(path.name + (".bak" if number == 1 else f".bak.{number}"))
         try:

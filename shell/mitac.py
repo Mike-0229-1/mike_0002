@@ -124,6 +124,14 @@ class ReplyStream:
         self._on_close()
 
 
+def json_body(resp: requests.Response):
+    """The JSON of a response, or None when the body is not JSON."""
+    try:
+        return resp.json()
+    except ValueError:
+        return None
+
+
 def connect_links(base: str, connectable: dict) -> dict:
     """把 connectable 的回應變成畫面用的兩組連結：{"mcp": [...], "api": [...]}。
     每一項是 {"id", "name", "url", "connected"}。沒有 server_id 的項目略過。"""
@@ -315,16 +323,17 @@ class MitacClient:
         return self._request("GET", "/api/v1/spaces").json().get("spaces", [])
 
     def list_apps(self, space_id: int) -> list[dict]:
-        return self._request("GET", f"/api/v1/spaces/{space_id}/apps").json().get("apps", [])
+        data = json_body(self._request("GET", f"/api/v1/spaces/{space_id}/apps"))
+        apps = data.get("apps") if isinstance(data, dict) else None
+        if not isinstance(apps, list) or not all(isinstance(app, dict) and "id" in app for app in apps):
+            raise MitacError("平台回傳的 App 清單格式不對。")
+        return apps
 
     # --- Ch.8：這個 Space 裡要使用者自己授權的 MCP Server 和 API 工具，以及這個帳號授權過沒有。
     # 回應：{"w1": [{"server_id", "server_name", "connected"}], "mcp": [...]}
     def list_connectable(self, space_id: int) -> dict:
         resp = self._request("GET", "/api/v1/identity/oauth/connectable", params={"space_id": space_id})
-        try:
-            data = resp.json()
-        except ValueError:
-            data = None
+        data = json_body(resp)
         if not isinstance(data, dict):
             raise MitacError("平台回傳的授權清單格式不對。")
         return data
@@ -346,11 +355,19 @@ class MitacClient:
 
     def create_session(self, space_id: int, app_id: int, name: str, session_id: str | None = None) -> str:
         """session_id：自己指定 ID。網頁提問用 page- 開頭的 ID（docs/adr/0008）。"""
-        resp = self._request(
+        wanted = session_id or f"stage-{uuid.uuid4().hex[:12]}"
+        data = json_body(self._request(
             "POST", self._sessions_path(space_id, app_id),
-            json={"session_id": session_id or f"stage-{uuid.uuid4().hex[:12]}", "session_name": name},
-        )
-        return resp.json()["id"]
+            json={"session_id": wanted, "session_name": name},
+        ))
+        made = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(made, str) or not made:
+            try:
+                self.delete_session(space_id, app_id, wanted)   # the platform may have made it
+            except MitacError:
+                pass   # the error below is the one that counts
+            raise MitacError("平台回傳的 Session 格式不對。")
+        return made
 
     def delete_session(self, space_id: int, app_id: int, session_id: str) -> None:
         self._request("DELETE", f"{self._sessions_path(space_id, app_id)}/{session_id}")

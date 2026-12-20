@@ -23,7 +23,7 @@ from dotenv import load_dotenv, set_key
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from . import agent_list, db, page_question, page_question_cleanup
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
@@ -462,7 +462,7 @@ def oauth_links():
         if e.status_code == 403:
             raise HTTPException(403, "這個帳號不是這個 Space 的成員，看不到要授權的工具。請問老師。")
         if e.status_code == 404:
-            raise HTTPException(404, "找不到這個 Space。請回到第 2 步，重新選擇 Space 和 App。")
+            raise HTTPException(404, "找不到這個 Space。請回到第 2 步，重新選擇 Space 和 agent。")
         raise
     links = connect_links(c.base, data)
     checks = [(item, c.check_mcp if kind == "mcp" else c.check_api) for kind in links for item in links[kind]]
@@ -502,6 +502,11 @@ def check_one(run_check, space: int, item_id: int) -> dict:
 
 
 # --- chat
+# The platform gives the same 404 when only the Session is gone and when the App is deleted.
+SESSION_OR_APP_GONE = ("找不到這個對話，也可能是預設 agent 的 App 已經不在了。請按「新對話」再試一次。"
+                       "還是不行時，請到「Agent 設定」換成自己的 App。")
+
+
 def sse(obj: dict) -> str:
     return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
 
@@ -534,6 +539,8 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
         yield sse({"error": str(e), "code": "network"})
     except ForbiddenError:
         yield sse({"error": default_problem(403), "code": "config"})
+    except NotFoundError:   # the Session of the settings test is new, so there only the App can be gone
+        yield sse({"error": default_problem(404) if throwaway else SESSION_OR_APP_GONE, "code": "config"})
     except MitacError as e:
         yield sse({"error": str(e), "code": "agent"})
     finally:
@@ -651,6 +658,12 @@ class AskBody(BaseModel):
     question: str = ""
     agent: str | None = None
 
+    @field_validator("agent", mode="before")
+    @classmethod
+    def name_as_text(cls, agent):
+        """{agent: 5} asks for the name "5", so the page gets agent_not_found and not the 422 of FastAPI."""
+        return None if agent is None else str(agent)
+
 
 def agents_for_question() -> dict | None:
     try:
@@ -684,7 +697,7 @@ async def agent_ask(body: AskBody, request: Request):
     c = STATE.client
     if not c or not c.token:
         raise PageQuestionError("not_logged_in")
-    agents = agents_for_question()
+    agents = await page.run(agents_for_question)   # a read of the file can wait for another program
     name, space, app_id = await page.run(agent_for_question, c, agents, body.agent)
     try:
         answer = await page_question.ask(c, space, app_id, body.question, page, request.state.hold.start)
