@@ -58,10 +58,12 @@ function syncConn(){
 async function syncAgent(){
   if (SENDING) return;
   await loadStatus();
-  if (SENDING || !(isConfigured() || LIST_ERROR) || agentKey() === SESSIONS_FOR) return;
+  if (SENDING || !(isConfigured() || noApp() || LIST_ERROR) || agentKey() === SESSIONS_FOR) return;
   if (SET.testState !== "running") SET.testState = "idle";   // the last test was for another App
   onLoginChanged();
 }
+// The 預設 agent has no App yet: after another Space in step 2, the student chooses the Apps one by one.
+const noApp = () => !!(STATUS && STATUS.logged_in && STATUS.space_id && !STATUS.app_id);
 const agentKey = () => isConfigured() ? [STATUS.email, STATUS.space_id, STATUS.app_id].join("|") : "";
 
 // Another computer, or the network address of this one: one clear text in place of the chat and the settings.
@@ -247,8 +249,8 @@ function syncSessions(){
   if (del.disabled) disarmDelete();
 }
 
-function chatError(text){
-  CHAT.push({role: "agent", text: "", error: text, code: "agent"});
+function chatError(text, code = "agent"){
+  CHAT.push({role: "agent", text: "", error: text, code});
   syncChatLog();
 }
 
@@ -264,10 +266,15 @@ async function dropSession(){
 async function loadSessions(openNewest){
   if (SENDING){ PENDING_LOAD = PENDING_LOAD || openNewest; return; }
   SESSIONS_FOR = agentKey();
-  if (!isConfigured()){ SESSIONS = []; CURRENT = null; syncSessions(); return; }
+  if (!isConfigured() && !noApp()){ SESSIONS = []; CURRENT = null; syncSessions(); return; }
   LOADING = true; syncSessions();
   const r = await getJSON("/api/sessions");
   LOADING = false;
+  if ([400, 403, 404].includes(r.status) && !LIST_ERROR){   // the 預設 agent does not work: say why, use no other agent
+    SESSIONS = []; CURRENT = null;
+    if (openNewest){ CHAT.length = 0; chatError(r.data.error, "config"); }   // else the failed reply already says it
+    syncSessions(); return;
+  }
   if (!r.ok){ if (r.status === 401) await loadStatus(); syncSessions(); return; }
   SESSIONS = r.data.sessions;
   if (openNewest){

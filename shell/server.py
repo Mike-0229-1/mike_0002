@@ -105,6 +105,30 @@ def read_agents() -> dict | None:
         raise HTTPException(400, f"agent 名單（agents.json）壞了：{e}。請打開「Agent 設定」。")
 
 
+def default_problem(status: int) -> str:
+    """Why the 預設 agent does not work, when the platform answered 403 or 404 for its App."""
+    try:
+        agents = agent_list.load(AGENTS_FILE)
+    except agent_list.BrokenFile:   # it broke after the call started
+        agents = None
+    if agents:
+        name = agent_list.default_agent(agents)["name"]
+        reason = f"你的帳號不能用「{name}」" if status == 403 else f"找不到「{name}」的 App"
+    else:   # an old project with no agent 名單
+        reason = "你的帳號不能用現在的 App" if status == 403 else "找不到現在的 App"
+    return f"{reason}，請到「Agent 設定」換成自己的 App。"
+
+
+def call_default(fn, *args):
+    """call() for a call where a 403 or a 404 can only mean the App of the 預設 agent, not one Session."""
+    try:
+        return call(fn, *args)
+    except HTTPException as e:
+        if e.status_code not in (403, 404):
+            raise
+        raise HTTPException(e.status_code, default_problem(e.status_code))
+
+
 def apps_of_project() -> list[tuple[int, int]]:
     """The Space and the App of each agent in the agent 名單, or the one App of .env when there is no list."""
     agents = read_agents()
@@ -334,6 +358,7 @@ class AgentsBody(BaseModel):
     space_id: int
     default: str
     agents: list[AgentBody]
+    rebuild: bool = False   # the student chose 重新建立名單: a broken agents.json becomes a .bak file
 
 
 @app.get("/api/agents")
@@ -349,9 +374,10 @@ def agents():
 def save_agents(body: AgentsBody):
     """Agent 設定第 2 步：存 agent 名單。"""
     try:
-        agent_list.save(AGENTS_FILE, body.space_id, body.default, [agent.model_dump() for agent in body.agents])
+        backup = agent_list.save(AGENTS_FILE, body.space_id, body.default,
+                                 [agent.model_dump() for agent in body.agents], rebuild=body.rebuild)
     except agent_list.BrokenFile as e:
-        raise HTTPException(400, f"沒有儲存，因為現在的 agents.json 壞了：{e}。請先修好這個檔案。")
+        raise HTTPException(400, f"沒有儲存，因為現在的 agents.json 壞了：{e}。請先修好這個檔案，或按「重新建立名單」。")
     except agent_list.BadList as e:
         raise HTTPException(400, f"沒有儲存：{e}。")
     except OSError as e:
@@ -359,7 +385,46 @@ def save_agents(body: AgentsBody):
     # Without this, a project that loses its agents.json would go back to the old App in silence.
     if env("MITAC_SPACE_ID") or env("MITAC_APP_ID"):
         save_env(MITAC_SPACE_ID="", MITAC_APP_ID="")
-    return {"ok": True}
+    return {"ok": True, "backup": backup.name if backup else None}
+
+
+@app.get("/api/agents/check")
+def check_agents():
+    """Can this account use the App of each agent (docs/design/page-question.md, section 4.2)?
+    state: ok | no_access | not_found | no_app | unknown. app_name is the name on the platform now, or None."""
+    c = require_client()
+    agents = read_agents()
+    if not agents:
+        return {"agents": []}
+    space, closed, names = agents["space_id"], None, {}
+    try:
+        names = {item["id"]: item["name"] for item in call(c.list_apps, space)}
+    except HTTPException as e:
+        if e.status_code not in (403, 404):
+            raise
+        closed = "no_access" if e.status_code == 403 else "not_found"   # the whole Space
+
+    def state_of(app_id: int | None) -> str:
+        if app_id is None:
+            return "no_app"
+        return closed or ("ok" if app_id in names else missing_app_state(c, space, app_id))
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        states = list(pool.map(state_of, [agent["app_id"] for agent in agents["agents"]]))
+    return {"agents": [{"name": agent["name"], "app_id": agent["app_id"], "state": state,
+                        "app_name": names.get(agent["app_id"])}
+                       for agent, state in zip(agents["agents"], states)]}
+
+
+def missing_app_state(client, space: int, app_id: int) -> str:
+    """Why the App list of this account does not have this App. Only a 403 tells that the App is there."""
+    try:
+        call(client.list_sessions, space, app_id)
+    except HTTPException as e:
+        if e.status_code == 401:
+            raise
+        return {403: "no_access", 404: "not_found"}.get(e.status_code, "unknown")
+    return "not_found"
 
 
 @app.get("/api/oauth_links")
@@ -444,6 +509,8 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
         yield sse({"error": str(e), "code": "auth"})
     except NetworkError as e:
         yield sse({"error": str(e), "code": "network"})
+    except ForbiddenError:
+        yield sse({"error": default_problem(403), "code": "config"})
     except MitacError as e:
         yield sse({"error": str(e), "code": "agent"})
     finally:
@@ -460,7 +527,8 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
 
 
 def error_stream(e: HTTPException) -> StreamingResponse:
-    code = {401: "auth", 400: "config", 502: "network"}.get(e.status_code, "agent")
+    # 403 and 404: this account cannot use the App of the 預設 agent
+    code = {401: "auth", 400: "config", 403: "config", 404: "config", 502: "network"}.get(e.status_code, "agent")
     return StreamingResponse(iter([sse({"error": e.detail, "code": code})]), media_type="text/event-stream")
 
 
@@ -487,7 +555,7 @@ class SessionBody(BaseModel):
 def sessions():
     c = require_client()
     space, app_id = chat_ids()
-    found = call(c.list_sessions, space, app_id)
+    found = call_default(c.list_sessions, space, app_id)
     # 不給臨時 Session：右邊會打開最新的 Session，可能剛好是網頁提問的（docs/adr/0008）
     return {"sessions": [s for s in found if not s["id"].startswith(PAGE_PREFIX)], "current": STATE.chat_session}
 
@@ -525,12 +593,12 @@ def chat(body: ChatBody):
         space, app_id = chat_ids()
         after_stop = body.after_stop and not body.test   # no note for the settings test
         if body.test:
-            session_id = call(c.create_session, space, app_id, "設定測試")
+            session_id = call_default(c.create_session, space, app_id, "設定測試")
         else:
             if not STATE.chat_session:
                 after_stop = False   # no note for the first message of a new Session
                 name = " ".join(body.message.split())[:SESSION_NAME_LEN] or "舞台對話"
-                use_session(call(c.create_session, space, app_id, name), (space, app_id))
+                use_session(call_default(c.create_session, space, app_id, name), (space, app_id))
             session_id = STATE.chat_session
     except HTTPException as e:
         return error_stream(e)

@@ -2,6 +2,8 @@
 .venv/
 __pycache__/
 *.pyc
+# A broken agents.json that VCStage kept. agents.json itself is in git (docs/adr/0008).
+agents.json.bak*
 # SQLite side files. stage/db/app.db itself is in git (docs/adr/0004).
 *.db-journal
 *.db-wal
