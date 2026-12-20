@@ -33,6 +33,7 @@ import uuid
 from typing import Callable, Iterator
 
 import requests
+from requests.adapters import HTTPAdapter
 
 # 要授權的兩種工具：(connectable 回應裡的組名, 授權連結, 撤銷授權的路徑)。平台把 API 工具叫做 "w1"。
 # 撤銷是軟刪除，而且冪等：沒有授權也回 204。
@@ -392,22 +393,32 @@ class MitacClient:
             "new_message": {"role": "user", "parts": message_parts(text, after_stop)},
             "streaming": True,
         }
+        sockets: list[socket.socket] = []
         responses: list[requests.Response] = []
 
+        def connected(sock: socket.socket) -> None:
+            sockets.append(sock)
+            if stream.closed:   # 連線的時候，close() 來了：問題還沒有送出，所以不要送
+                raise ConnectionAbortedError("close() 已經呼叫過")
+
         def close() -> None:
+            for sock in sockets:
+                shutdown_socket(sock)   # 先做這一步：在 Windows，只有 resp.close() 會等讀取結束
             for resp in responses:
-                shutdown_socket(resp)   # 先做這一步：在 Windows，只有 resp.close() 會等讀取結束
                 resp.close()
 
         def items() -> Iterator[dict]:
             try:
-                resp = requests.post(
-                    f"{self.base}/api/v1/spaces/{space_id}/apps/{app_id}/run_sse",
-                    headers=self.headers,
-                    json=payload,
-                    stream=True,
-                    timeout=(30, 300),
-                )
+                with requests.Session() as http:   # 和 requests.post 一樣，但是記住 socket
+                    for scheme in ("http://", "https://"):
+                        http.mount(scheme, SocketAdapter(connected))
+                    resp = http.post(
+                        f"{self.base}/api/v1/spaces/{space_id}/apps/{app_id}/run_sse",
+                        headers=self.headers,
+                        json=payload,
+                        stream=True,
+                        timeout=(30, 300),
+                    )
             except requests.RequestException as e:
                 raise NetworkError(f"連不到伺服器 {self.base}：{e.__class__.__name__}") from e
             responses.append(resp)
@@ -426,20 +437,41 @@ class MitacClient:
         return stream
 
 
-def shutdown_socket(resp) -> None:
-    """結束一個已經在等這個回應的讀取，從別的 thread 呼叫也可以。
+class SocketAdapter(HTTPAdapter):
+    """每次連上平台時，在送出要求以前呼叫 on_connect(socket)。
 
-    在 Windows，從別的 thread 呼叫 resp.close() 會等那個讀取結束，shutdown() 也叫不醒它。
+    平台等到第一段回答才送出 header（Ch.14），在那以前 requests 不會給我們回應。
+    agent 想很久時，只有這個 socket 可以用來關掉連線。"""
+
+    def __init__(self, on_connect: Callable[[socket.socket], None]):
+        super().__init__()
+        self._on_connect = on_connect
+
+    def get_connection_with_tls_context(self, *args, **kw):
+        pool, on_connect = super().get_connection_with_tls_context(*args, **kw), self._on_connect
+
+        class Connection(pool.ConnectionCls):
+            def connect(self):
+                super().connect()
+                on_connect(self.sock)   # HTTPS 時，這是握手以後的 SSLSocket
+
+        pool.ConnectionCls = Connection
+        return pool
+
+
+def shutdown_socket(sock: socket.socket) -> None:
+    """結束一個正在用這個 socket 的讀取，從別的 thread 呼叫也可以。還在等 header 時也可以。
+
+    在 Windows，從別的 thread 呼叫 Response.close() 會等那個讀取結束，shutdown() 也叫不醒它。
     關掉作業系統的 socket 才叫得醒它。在 Linux，shutdown() 就叫得醒它（VC-106）。所以兩個都做。
     先 detach()，之後 Python 才不會再關一次同一個 socket 編號。
-    回應沒有開著的 socket（例如測試裡的假回應）就什麼都不做。
+    socket 已經關了就什麼都不做。
 
     HTTPS 的 sock 是 ssl.SSLSocket。它沒有自己的 detach()，用的是 socket.socket.detach()：
     只把物件標成已關閉，交出編號，不做 TLS 的關閉握手，所以不會卡住。
     SSLSocket.shutdown() 也先放掉 TLS 物件，所以正在等的讀取醒來時，只會丟 OSError 或 ValueError，
     ReplyStream 把 close() 之後的錯誤當成正常結束。"""
-    sock = getattr(getattr(getattr(resp, "raw", None), "connection", None), "sock", None)
-    if sock is None or sock.fileno() == -1:
+    if sock.fileno() == -1:
         return
     try:
         sock.shutdown(socket.SHUT_RDWR)
