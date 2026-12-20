@@ -12,6 +12,7 @@ import json
 import os
 import sys
 import threading
+import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import uvicorn
 from dotenv import load_dotenv, set_key
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -27,7 +28,7 @@ from pydantic import BaseModel
 from . import db, page_question
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
-from .page_question import PAGE_PREFIX, PageQuestionError
+from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError
 from .this_computer import ThisComputerOnly
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -495,15 +496,18 @@ def agent_for_question(name: str | None) -> tuple[str | None, int, int]:
 
 
 @app.post("/api/agent/ask")
-def agent_ask(body: AskBody):
+async def agent_ask(body: AskBody, request: Request):
+    arrived = time.monotonic()
     if not body.question.strip():
         raise PageQuestionError("empty_question")
     c = STATE.client
     if not c or not c.token:
         raise PageQuestionError("not_logged_in")
-    name, space, app_id = agent_for_question(body.agent)
+    name, space, app_id = await asyncio.to_thread(agent_for_question, body.agent)
     try:
-        answer = page_question.ask(c, space, app_id, body.question)
+        answer = await page_question.ask(c, space, app_id, body.question, arrived, request.is_disconnected)
+    except PageLeft:
+        return Response(status_code=204)   # 沒有人會收到
     except PageQuestionError as e:
         if e.code == "not_logged_in" and STATE.client is c:   # 等回答時，學生可能已經重新登入
             STATE.client, STATE.chat_session = None, None
