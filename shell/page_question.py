@@ -11,18 +11,23 @@ import time
 import uuid
 from typing import Awaitable, Callable
 
-from .mitac import AuthError, MitacError, NetworkError, TooManyError
+from .mitac import AuthError, ForbiddenError, MitacError, NetworkError, NotFoundError, TooManyError
 
 PAGE_PREFIX = "page-"   # 臨時 Session 的 ID 開頭。對話清單濾掉這些 Session
 SESSION_NAME = "網頁提問"
 CONFIRMATION_TOOL = "adk_request_confirmation"   # 平台的「需人工確認」：agent 停下來等人回答
 
-# code: (HTTP 狀態, 給學生看的說明)。說明是 None 時，用平台錯誤的中文說明。
+# code: (HTTP 狀態, 給學生看的說明)。說明是 None 時，丟出錯誤的地方自己給說明。
 ERRORS = {
     "empty_question": (400, "問題是空白的。"),
     "busy": (409, "上一個問題還在想，請等一下。"),
     "not_logged_in": (401, "尚未登入，請打開右邊的「Agent 設定」登入。"),
     "no_list": (400, "還沒有選 agent，請打開「Agent 設定」完成第 2 步。"),
+    "list_broken": (400, None),
+    # 這兩個的說明給沒有名單的舊專案，它的 App 沒有名字。有名單時，server.py 換成有名字的說明。
+    "agent_not_found": (404, "找不到現在的 App，請到「Agent 設定」重新選一個。"),
+    "agent_no_access": (403, "你的帳號不能用現在的 App，請到「Agent 設定」換成自己的 App。"),
+    "agent_no_app": (400, None),
     "too_many": (429, "現在很多人在用，請過一下再試。"),
     "time_limit": (504, "agent 超過 3 分鐘沒有回答完。它可能已經做了一部分，請先看看結果，再決定要不要再問。"),
     "needs_confirmation": (502, "agent 要先得到確認才能繼續，網頁做不到。請換一個 agent，或問老師。"),
@@ -120,6 +125,10 @@ class PageQuestion:
         except TooManyError as e:
             wait = f"現在很多人在用，請過 {e.seconds} 秒再試。" if e.seconds else None
             raise PageQuestionError("too_many", wait) from e
+        except ForbiddenError as e:
+            raise PageQuestionError("agent_no_access") from e
+        except NotFoundError as e:   # App 已經被刪掉
+            raise PageQuestionError("agent_not_found") from e
         except NetworkError as e:
             raise PageQuestionError("network", self._explain(e)) from e
         except MitacError as e:
@@ -151,3 +160,16 @@ class PageQuestion:
             self._client.delete_session(self._space, self._app_id, self._session_id)
         except MitacError:
             pass   # 學生已經拿到回答。只是平台上多了一個臨時 Session，對話清單看不到它
+
+
+def agent_not_found(client, agents: dict, name: str, app_id: int | None = None) -> PageQuestionError:
+    """找不到這個名字的 agent，並說出可以用哪些。app_id 是剛才找不到的 App，不可以再建議它。"""
+    others = [agent for agent in agents["agents"] if app_id is None or agent["app_id"] != app_id]
+    try:
+        visible = {app["id"] for app in client.list_apps(agents["space_id"])}
+        others, label = [agent for agent in others if agent["app_id"] in visible], "目前可以用"
+    except MitacError:   # 不知道這個帳號看得到哪些 App
+        label = "名單裡有"
+    names = "、".join(agent["name"] for agent in others)
+    rest = f"{label}：{names}。" if names else "目前沒有可以用的 agent，請打開「Agent 設定」。"
+    return PageQuestionError("agent_not_found", f"找不到「{name}」，{rest}")

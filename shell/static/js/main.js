@@ -185,7 +185,7 @@ async function boot(){
   window.addEventListener("hashchange", showPage);
   // Check the 連線狀態 again now and then. When the local program stopped, see if it is back.
   // On another computer the answer stays the same: do not ask again.
-  setInterval(() => { if (!document.hidden && !LOCAL_URL) STATUS ? checkPlatform() : loadStatus(); }, PLATFORM_EVERY_MS);
+  setInterval(() => { if (!document.hidden && !LOCAL_URL) STATUS ? syncAgent() : loadStatus(); }, PLATFORM_EVERY_MS);
   await loadStatus();
   if (!STATUS){ syncConn(); return; }   // the chip says "連不到本機程式" or "不能在這台電腦聊天"
   document.body.classList.toggle("mock", !!STATUS.mock);
