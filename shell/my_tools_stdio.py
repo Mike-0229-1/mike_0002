@@ -1,6 +1,7 @@
-"""uv run --no-sync my-tools: the stdio door to 我的工具, for Claude Code (docs/adr/0006).
+"""uv run --no-sync python -m shell.my_tools_stdio: the stdio door to 我的工具, for a Coding Agent that reads .mcp.json (docs/adr/0006).
 
-Claude Code starts it from .mcp.json. It needs no tool port, no connection note and no running VCStage.
+The Coding Agent starts it from .mcp.json. It needs no tool port, no connection note and no running VCStage.
+It is not a project script: Windows locks the .exe of an open script, and then `uv run app` cannot install again.
 """
 
 import anyio
@@ -16,5 +17,8 @@ async def serve() -> None:
 
 
 def main() -> None:
-    """The project script `my-tools` in pyproject.toml."""
     anyio.run(serve)
+
+
+if __name__ == "__main__":
+    main()
