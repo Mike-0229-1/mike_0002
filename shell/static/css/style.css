@@ -89,6 +89,12 @@ main{flex:1;min-width:0;height:100vh;display:flex;flex-direction:column}
 .msgline.okm{color:var(--good)}
 .note{background:var(--warn-soft);color:var(--ink);border-radius:7px;padding:8px 11px;font-size:12.5px;margin:8px 0}
 .note a{color:var(--accent);font-weight:600;text-underline-offset:2px}
+/* step 2: one row for each App; a chosen App shows the fields of its agent */
+.card .agentlist{list-style:none;padding:0;margin:8px 0 12px;border:1px solid var(--line);border-radius:8px}
+.agentlist li{padding:8px 10px;border-top:1px solid var(--line)}
+.agentlist li:first-child{border-top:none}
+.pick{display:flex;align-items:center;gap:8px;cursor:pointer;overflow-wrap:anywhere}
+.agentfields{padding:10px 0 4px 22px}
 /* step 3: one row for each MCP Server or API tool */
 .authgrp{margin:10px 0}
 .authh{font-size:12px;font-weight:600;color:var(--ink2);margin-bottom:4px}

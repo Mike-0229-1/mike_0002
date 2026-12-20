@@ -32,6 +32,7 @@ def student(tmp_path, monkeypatch):
     shutil.copytree(server.STAGE / "db" / "migrations", tmp_path / "stage" / "db" / "migrations")
     monkeypatch.setattr(server, "STAGE", tmp_path / "stage")
     monkeypatch.setattr(server, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(server, "AGENTS_FILE", tmp_path / "agents.json")
     monkeypatch.setenv("MITAC_EMAIL", "student@example.com")
     monkeypatch.setenv("MITAC_SPACE_ID", "2")
     monkeypatch.setenv("MITAC_APP_ID", "74")
@@ -148,7 +149,7 @@ def test_the_refusal_gives_the_address_with_the_real_port():
 @pytest.mark.parametrize("path, body", [
     ("/api/login", {"base_url": "http://other", "email": "other@example.com", "password": "x"}),
     ("/api/logout", None),
-    ("/api/select", {"space_id": 9, "app_id": 9}),
+    ("/api/agents", {"space_id": 9, "default": "a", "agents": [{"name": "a", "app_id": 9, "app_name": "a"}]}),
     ("/api/oauth_revoke", {"kind": "mcp", "id": 3}),
     ("/api/session/open", {"session_id": "s2"}),
     ("/api/session/new", None),
@@ -166,6 +167,7 @@ def test_a_refused_request_changes_nothing(student, path, body):
     assert server.env("MITAC_EMAIL") == "student@example.com"
     assert (server.env("MITAC_SPACE_ID"), server.env("MITAC_APP_ID")) == ("2", "74")
     assert not server.ENV_FILE.exists()
+    assert not server.AGENTS_FILE.exists()
 
 
 def test_this_computer_can_still_log_out():

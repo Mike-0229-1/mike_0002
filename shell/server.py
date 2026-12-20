@@ -1,7 +1,8 @@
 """殼層（後端）：FastAPI 路由。可以改；改完重新執行 uv run app 才會生效。
 
 啟動：uv run app      （選項：--host 0.0.0.0、--port 8790、--no-browser）
-密碼和 token 只放在記憶體（STATE），不寫檔。.env 只寫 Base URL、Email、Space ID、App ID。
+密碼和 token 只放在記憶體（STATE），不寫檔。.env 只寫 Base URL 和 Email。
+這個專案的 agent 寫在 agents.json（shell/agent_list.py）。
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, page_question
+from . import agent_list, db, page_question
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .page_question import PAGE_PREFIX, PageQuestionError
@@ -34,6 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
 STAGE = ROOT / "stage"
 ENV_FILE = ROOT / ".env"
+AGENTS_FILE = ROOT / "agents.json"
 DEFAULT_PORT = 8790
 POLL_SECONDS = 1.0
 
@@ -53,6 +55,7 @@ class State:
 
     client = None
     chat_session: str | None = None
+    chat_session_app: tuple | None = None   # (chat_session, the ids of its App): another App drops the Session
     # 停止 (docs/adr/0005). The browser gives each reply in the Session a reply_id, and 停止 sends the same id.
     # Not the settings test: it has no reply_id.
     reply: tuple[str, object] | None = None   # (reply_id, reply stream) of the reply that runs now
@@ -81,10 +84,38 @@ def require_client():
 
 
 def require_ids() -> tuple[int, int]:
-    space, app_id = env("MITAC_SPACE_ID"), env("MITAC_APP_ID")
+    """The Space and the App of the 預設 agent. Each call reads agents.json again."""
+    agents = read_agents()
+    if agents:
+        agent = agent_list.default_agent(agents)
+        if agent["app_id"] is None:
+            raise HTTPException(400, f"「{agent['name']}」還沒有選 App，請到「Agent 設定」選一個。")
+        return agents["space_id"], agent["app_id"]
+    space, app_id = env("MITAC_SPACE_ID"), env("MITAC_APP_ID")   # an old project: no agent 名單 yet
     if not space or not app_id:
-        raise HTTPException(400, "還沒選 Space 和 App，請打開「Agent 設定」完成第 2 步。")
+        raise HTTPException(400, "還沒有選 agent，請打開「Agent 設定」完成第 2 步。")
     return int(space), int(app_id)
+
+
+def read_agents() -> dict | None:
+    """The agent 名單, or None when the project has none. A broken one is a 400, and .env does not take its place."""
+    try:
+        return agent_list.load(AGENTS_FILE)
+    except agent_list.BrokenFile as e:
+        raise HTTPException(400, f"agent 名單（agents.json）壞了：{e}。請打開「Agent 設定」。")
+
+
+def chat_ids() -> tuple[int, int]:
+    """require_ids() for the chat on the right. It drops the open Session when the 預設 agent has another App now."""
+    ids = require_ids()
+    session_id, session_ids = STATE.chat_session_app or (None, None)
+    if session_id == STATE.chat_session and session_ids != ids:
+        STATE.chat_session = None
+    return ids
+
+
+def use_session(session_id: str, ids: tuple[int, int]) -> None:
+    STATE.chat_session, STATE.chat_session_app = session_id, (session_id, ids)
 
 
 def call(fn, *args):
@@ -209,24 +240,35 @@ def index():
 # --- status / settings
 @app.get("/api/status")
 def status():
-    c = STATE.client
+    c, list_error = STATE.client, None
+    try:
+        agents = read_agents()
+        space, app_id = ((agents["space_id"], agent_list.default_agent(agents)["app_id"]) if agents
+                         else (env("MITAC_SPACE_ID"), env("MITAC_APP_ID")))
+    except HTTPException as e:
+        space, app_id, list_error = "", "", e.detail
     return {
         "mock": MOCK,
         "logged_in": bool(c and c.token),
         "base_url": env("MITAC_BASE_URL"),
         "email": env("MITAC_EMAIL"),
-        "space_id": env("MITAC_SPACE_ID"),
-        "app_id": env("MITAC_APP_ID"),
+        "space_id": str(space),   # of the 預設 agent
+        "app_id": "" if app_id is None else str(app_id),
+        "list_error": list_error,   # why agents.json cannot be used, or None
     }
 
 
 @app.get("/api/connection")
 def connection():
     """連線狀態：現在問一次平台和選好的 App。/api/status 只看記憶體，這裡才真的連線。"""
-    c, space, app_id = STATE.client, env("MITAC_SPACE_ID"), env("MITAC_APP_ID")
-    if not (c and c.token and space and app_id):
+    c = STATE.client
+    try:
+        space, app_id = require_ids()
+    except HTTPException:   # no agent chosen yet, or a broken agent 名單
         return {"state": "setup"}
-    state = c.check_connection(int(space), int(app_id))
+    if not (c and c.token):
+        return {"state": "setup"}
+    state = c.check_connection(space, app_id)
     if state == "relogin":
         STATE.client, STATE.chat_session = None, None
     return {"state": state}
@@ -271,15 +313,43 @@ def apps(space_id: int):
     return {"apps": call(c.list_apps, space_id)}
 
 
-class SelectBody(BaseModel):
+class AgentBody(BaseModel):
+    name: str
+    purpose: str = ""
+    app_id: int | None
+    app_name: str
+    old_name: str | None = None   # the name in agents.json now; None for a new agent
+
+
+class AgentsBody(BaseModel):
     space_id: int
-    app_id: int
+    default: str
+    agents: list[AgentBody]
 
 
-@app.post("/api/select")
-def select(body: SelectBody):
-    save_env(MITAC_SPACE_ID=body.space_id, MITAC_APP_ID=body.app_id)
-    STATE.chat_session = None
+@app.get("/api/agents")
+def agents():
+    """The agent 名單 for Agent 設定第 2 步. list is None when there is none, and also when it is broken (error)."""
+    try:
+        return {"list": read_agents(), "error": None}
+    except HTTPException as e:
+        return {"list": None, "error": e.detail}
+
+
+@app.post("/api/agents")
+def save_agents(body: AgentsBody):
+    """Agent 設定第 2 步：存 agent 名單。"""
+    try:
+        agent_list.save(AGENTS_FILE, body.space_id, body.default, [agent.model_dump() for agent in body.agents])
+    except agent_list.BrokenFile as e:
+        raise HTTPException(400, f"沒有儲存，因為現在的 agents.json 壞了：{e}。請先修好這個檔案。")
+    except agent_list.BadList as e:
+        raise HTTPException(400, f"沒有儲存：{e}。")
+    except OSError as e:
+        raise HTTPException(500, f"寫不了 agents.json（{e.strerror}）。請關掉正在使用這個檔案的程式，再試一次。")
+    # Without this, a project that loses its agents.json would go back to the old App in silence.
+    if env("MITAC_SPACE_ID") or env("MITAC_APP_ID"):
+        save_env(MITAC_SPACE_ID="", MITAC_APP_ID="")
     return {"ok": True}
 
 
@@ -407,7 +477,7 @@ class SessionBody(BaseModel):
 @app.get("/api/sessions")
 def sessions():
     c = require_client()
-    space, app_id = require_ids()
+    space, app_id = chat_ids()
     found = call(c.list_sessions, space, app_id)
     # 不給臨時 Session：右邊會打開最新的 Session，可能剛好是網頁提問的（docs/adr/0008）
     return {"sessions": [s for s in found if not s["id"].startswith(PAGE_PREFIX)], "current": STATE.chat_session}
@@ -417,9 +487,9 @@ def sessions():
 def open_session(body: SessionBody):
     """接著一個舊的 Session 聊。回傳它的對話記錄。"""
     c = require_client()
-    space, app_id = require_ids()
+    space, app_id = chat_ids()
     messages = call(c.session_history, space, app_id, body.session_id)
-    STATE.chat_session = body.session_id
+    use_session(body.session_id, (space, app_id))
     return {"messages": messages}
 
 
@@ -432,7 +502,7 @@ def new_session():
 @app.post("/api/session/delete")
 def delete_session(body: SessionBody):
     c = require_client()
-    space, app_id = require_ids()
+    space, app_id = chat_ids()
     call(c.delete_session, space, app_id, body.session_id)
     if STATE.chat_session == body.session_id:
         STATE.chat_session = None
@@ -443,7 +513,7 @@ def delete_session(body: SessionBody):
 def chat(body: ChatBody):
     try:
         c = require_client()
-        space, app_id = require_ids()
+        space, app_id = chat_ids()
         after_stop = body.after_stop and not body.test   # no note for the settings test
         if body.test:
             session_id = call(c.create_session, space, app_id, "設定測試")
@@ -451,7 +521,7 @@ def chat(body: ChatBody):
             if not STATE.chat_session:
                 after_stop = False   # no note for the first message of a new Session
                 name = " ".join(body.message.split())[:SESSION_NAME_LEN] or "舞台對話"
-                STATE.chat_session = call(c.create_session, space, app_id, name)
+                use_session(call(c.create_session, space, app_id, name), (space, app_id))
             session_id = STATE.chat_session
     except HTTPException as e:
         return error_stream(e)
