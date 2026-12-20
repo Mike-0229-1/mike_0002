@@ -1,4 +1,4 @@
-"""The stdio door to 我的工具: the command in .mcp.json that Claude Code starts (docs/adr/0006)."""
+"""The stdio door to 我的工具: the command in .mcp.json that a Coding Agent starts (docs/adr/0006)."""
 
 import json
 import os
@@ -28,7 +28,7 @@ def project(tmp_path):
     return tmp_path
 
 
-def test_claude_code_lists_the_tools_and_uses_add_note_without_vcstage(project):
+def test_a_coding_agent_lists_the_tools_and_uses_add_note_without_vcstage(project):
     [server] = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"].values()
 
     async def talk():
@@ -49,3 +49,29 @@ def test_claude_code_lists_the_tools_and_uses_add_note_without_vcstage(project):
     assert db.run("SELECT text FROM notes ORDER BY id DESC LIMIT 1", stage=project / "stage")["rows"] == [
         {"text": "買牛奶"}]
     assert not (project / ".vcstage").exists()   # no tool port and no connection note
+
+
+def test_the_environment_can_change_while_a_coding_agent_holds_the_command_open(project):
+    """Windows locks an open .exe, so the command must not be a script of this project (docs/adr/0006)."""
+    [server] = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"].values()
+    env = {name: value for name, value in os.environ.items() if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}
+
+    async def talk():
+        command = StdioServerParameters(command=server["command"], args=server["args"], cwd=project)
+        with anyio.fail_after(120):
+            async with Client(stdio_client(command)) as client:
+                await client.call_tool("list_my_tools", {})
+                pyproject = project / "pyproject.toml"
+                text = pyproject.read_text(encoding="utf-8")
+                changed = text.replace('version = "0.1.0"', 'version = "0.1.1"')
+                assert changed != text
+                pyproject.write_text(changed, encoding="utf-8")
+                # the step of `uv run app` that installs the project again
+                sync = await anyio.to_thread.run_sync(lambda: subprocess.run(
+                    ["uv", "sync", "--no-dev"], cwd=project, env=env, capture_output=True, encoding="utf-8", timeout=100))
+                return sync, await client.call_tool("list_my_tools", {})
+
+    sync, listed = anyio.run(talk)
+
+    assert sync.returncode == 0, sync.stderr
+    assert listed.structured_content["ok"] is True

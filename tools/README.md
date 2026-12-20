@@ -2,7 +2,7 @@
 
 這個資料夾放你自己的工具。一個工具就是一個 Python 檔案，裡面有一個函式，只做一件事。例如 `add_note.py` 會新增一則筆記。
 
-想要新工具時，對 Coding Agent（例如 Claude Code）說：
+想要新工具時，對 Coding Agent 說：
 
 > 先讀 tools/README.md，再幫我做一個工具：（想讓工具做的事）
 

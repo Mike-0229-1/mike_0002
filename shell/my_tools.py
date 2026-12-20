@@ -26,7 +26,7 @@ from .my_tool_process import clean
 ROOT = Path(__file__).resolve().parent.parent
 RUN_SECONDS = 30
 TYPES = {"str": "text", "int": "integer", "float": "decimal", "bool": "yes_no"}
-NO_TOOLS = ("這個專案還沒有「我的工具」。請使用者在自己的電腦上對 Coding Agent（例如 Claude Code）說："
+NO_TOOLS = ("這個專案還沒有「我的工具」。請使用者在自己的電腦上對 Coding Agent 說："
             "「先讀 tools/README.md，再幫我做一個工具：（想讓工具做的事）」。")
 
 # How the student sees each type in an error text

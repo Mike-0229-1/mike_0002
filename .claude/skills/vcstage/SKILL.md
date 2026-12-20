@@ -6,7 +6,7 @@ description: >-
   and how to change the back end.
   Use in a folder with stage/ and shell/, or when the user asks to save,
   read, add, change or delete data, to add a table or a column, or to write a 我的工具.
-version: "1.3.0"
+version: "1.4.0"
 updated: "2026-12-20"
 ---
 
@@ -15,7 +15,7 @@ updated: "2026-12-20"
 VCStage 是學生的專案範本。學生在舞台（`stage/`）做自己的網頁，後端程式在 `shell/`，學生自己的 Python 工具（我的工具）在 `tools/`。學生不寫程式，也不寫 SQL：需求交給兩種 Agent。這份 skill 給兩種 Agent 用：
 
 - **Remote Agent**：學生在 Agent Builder 做的 agent。它在平台上執行，只能用 VansPod 的 Local Tool 操作學生的電腦：`local_status`、`bash`，讀檔案時用 `read_file`，使用我的工具時用 `list_my_tools` 和 `use_my_tool`。
-- **Coding Agent**：學生電腦上寫舞台程式的 agent，例如 Claude Code。
+- **Coding Agent**：學生電腦上寫舞台程式的 agent。
 
 ## 1. 開始工作前
 
@@ -163,5 +163,7 @@ Remote Agent 一樣要先把這些步驟和指令一次說完，再請學生關�
 ## 7. 我的工具
 
 我的工具是學生自己的 Python 工具，例如「登記點心」。一個工具是 `tools/` 裡的一個檔案，在學生的電腦上執行。
+
+學生說要做「工具」，又看不出是舞台的網頁，還是給 agent 用的我的工具時，先問學生一句，等學生回答再做。
 
 工具由 Coding Agent 寫。新增或修改工具以前，先讀 `tools/README.md`，照它的規則寫。

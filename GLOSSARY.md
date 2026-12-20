@@ -50,7 +50,7 @@ The agent the student builds in Agent Builder, the one in the chat on the right.
 _Avoid_: 平台 agent, App Agent, 你的 agent, AI ①
 
 **Coding Agent**:
-The AI coding tool on the student's computer, such as Claude Code, that writes the stage code for the student.
+The AI coding tool on the student's computer that writes the stage code for the student.
 _Avoid_: AI 寫程式工具, AI ②, Remote Agent
 
 **Migration** (資料表改動檔):

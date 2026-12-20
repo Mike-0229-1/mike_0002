@@ -15,7 +15,6 @@ dependencies = [
 [project.scripts]
 app = "shell.server:main"
 db = "shell.db_cli:entry"
-my-tools = "shell.my_tools_stdio:main"
 
 [build-system]
 requires = ["hatchling"]

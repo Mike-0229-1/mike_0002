@@ -5,7 +5,7 @@ Agent Builder 學生專案範本。`README.md` 是你自己專案的說明，這
 這是一個在你自己電腦上執行的網頁程式。
 
 - 左邊：選單。之後放你專案的頁面。
-- 中間：舞台。它顯示 `stage/index.html`。之後你會用 Coding Agent（例如 Claude Code），把舞台改成你自己的專案。
+- 中間：舞台。它顯示 `stage/index.html`。之後你會用 Coding Agent，把舞台改成你自己的專案。
 - 右邊：和你在 Agent Builder（神通）平台做的 Remote Agent 對話。Agent 的設定也在這裡：按對話框右上角的狀態按鈕。
 
 你的 Remote Agent 可以透過 MCP 修改 `stage/` 裡的檔案。檔案一改，舞台會自動重新載入。
