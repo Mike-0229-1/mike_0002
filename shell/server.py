@@ -25,9 +25,10 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import agent_list, db
+from . import agent_list, db, page_question
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
+from .page_question import PAGE_PREFIX, PageQuestionError
 from .this_computer import ThisComputerOnly
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -477,7 +478,9 @@ class SessionBody(BaseModel):
 def sessions():
     c = require_client()
     space, app_id = chat_ids()
-    return {"sessions": call(c.list_sessions, space, app_id), "current": STATE.chat_session}
+    found = call(c.list_sessions, space, app_id)
+    # 不給臨時 Session：右邊會打開最新的 Session，可能剛好是網頁提問的（docs/adr/0008）
+    return {"sessions": [s for s in found if not s["id"].startswith(PAGE_PREFIX)], "current": STATE.chat_session}
 
 
 @app.post("/api/session/open")
@@ -541,6 +544,46 @@ def chat_stop(body: StopBody):
     if stream is not None:
         stream.close()
     return {"ok": True}
+
+
+# --- 網頁提問（docs/adr/0008）：stage/agent.js 呼叫這裡。流程在 page_question.py。
+class AskBody(BaseModel):
+    question: str = ""
+    agent: str | None = None
+
+
+def agent_for_question(name: str | None) -> tuple[str | None, int, int]:
+    """這次要問的 Remote Agent：(名字, Space, App)。
+    現在還沒有 agent 名單，所以只能問右邊聊天用的 App。網頁寫了名字時不可以偷偷換成它。"""
+    if name is not None:
+        raise PageQuestionError("no_list")
+    try:
+        space, app_id = require_ids()
+    except HTTPException:
+        raise PageQuestionError("no_list")
+    return None, space, app_id
+
+
+@app.post("/api/agent/ask")
+def agent_ask(body: AskBody):
+    if not body.question.strip():
+        raise PageQuestionError("empty_question")
+    c = STATE.client
+    if not c or not c.token:
+        raise PageQuestionError("not_logged_in")
+    name, space, app_id = agent_for_question(body.agent)
+    try:
+        answer = page_question.ask(c, space, app_id, body.question)
+    except PageQuestionError as e:
+        if e.code == "not_logged_in" and STATE.client is c:   # 等回答時，學生可能已經重新登入
+            STATE.client, STATE.chat_session = None, None
+        raise
+    return {"answer": answer, "agent": name}
+
+
+@app.exception_handler(PageQuestionError)
+async def page_question_error(_req, exc: PageQuestionError):
+    return JSONResponse({"error": exc.message, "code": exc.code}, status_code=exc.status)
 
 
 # --- database: the stage's db.js calls this. All database rules are in shell/db.py (docs/adr/0004).
