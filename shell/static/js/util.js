@@ -1,7 +1,7 @@
 // Shared helpers. Classic script: every file shares one global scope.
 
 let STATUS = null;   // last /api/status answer
-let LOCAL_URL = "";   // not empty: this page may not use the agent (docs/adr/0007); the address that may
+let LOCAL_URL = "";   // the address that can use the agent; empty when this page can use it (docs/adr/0007)
 let PLATFORM = null;   // the platform part of the 連線狀態: last /api/connection answer for PLATFORM_KEY; null = not checked yet
 let PLATFORM_KEY = "";
 let PLATFORM_AT = 0;
