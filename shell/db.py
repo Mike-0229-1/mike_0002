@@ -121,8 +121,9 @@ TRANSLATIONS = [
      "FOREIGN KEY 限制：這筆資料指向的資料不存在，或是還有其他資料指向要刪除的這筆。"
      "請先新增被指向的資料，或先刪除指向它的資料。"),
     (r"file is not a database|database disk image is malformed",
-     "app.db 壞了，不是能讀的 SQLite 資料庫。請用 git 救回舊的 stage/db/app.db，"
-     "或執行 uv run app --reset-db 依照 Migration（資料表改動檔）重建（資料會清空）。"),
+     "app.db 壞了，不是能讀的 SQLite 資料庫。不要直接用 git 還原：請照 SETUP.md 的「用 git 還原 app.db」做。"
+     "git 只找得回 commit 過的資料。沒有 commit 過的 app.db 時，才執行 uv run app --reset-db，"
+     "依照 Migration（資料表改動檔）重建（資料會清空）。"),
     (r"cannot start a transaction within a transaction|cannot commit - no transaction is active",
      OWN_TRANSACTION),
     (r"database is locked",
