@@ -226,6 +226,7 @@ shell/          後端（殼層）：可以改，改完重新執行 uv run app
   agent_list.py             讀寫和檢查 agent 名單
   page_question.py          網頁問 agent 的流程
   page_question_cleanup.py  登入後，清掉網頁問 agent 留下來的臨時 Session
+  stage_version.py          網頁問 agent 時，決定舞台什麼時候重新載入
 tools/          我的工具：一個檔案一個工具，寫法在 tools/README.md
 stage/          你的區域
   index.html    舞台頁面
