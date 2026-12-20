@@ -47,7 +47,9 @@ Base URL、Email、Space ID、App ID 會存到 `.env`。`.env` 不會進 git。
 
 vcstage skill 告訴兩種 Agent 這個專案的規則：先讀 `README.md`、怎麼讀寫資料庫、怎麼新增 Migration（資料表改動檔）。
 
-這個專案已經有 vcstage skill，不用另外安裝。它在 `.claude/skills/vcstage/` 和 `.agents/skills/vcstage/`，兩份內容一樣。不要刪掉這兩個資料夾。
+這個專案已經有 vcstage skill，不用另外安裝。它在 `.claude/skills/vcstage/` 和 `.agents/skills/vcstage/`，兩份內容一樣。不要刪掉這兩個資料夾，也不要改裡面的檔案：以後更新 skill 時，會蓋掉你的修改。
+
+你可以改專案的做法，例如把資料改存 Google 試算表。Agent 會在 `README.md` 的「和範本不一樣的地方」記一句，之後的 Agent 就照 README 做。保護你的規則不會因此取消，例如刪除資料前先問你。
 
 Remote Agent 的 skill 由老師裝在平台上。
 
@@ -71,7 +73,7 @@ Remote Agent 在平台上執行。它透過 VansPod 讀寫這個資料夾，也�
 - Agent 用這個指令讀寫資料：`uv run --no-sync db "SELECT * FROM notes"`。一定要加 `--no-sync`：`uv run app` 執行時，Windows 會鎖住程式檔，沒有 `--no-sync` 可能失敗。
 - 資料一改，舞台上的資料會自動更新，不用重新整理。
 
-> 警告：用 `uv run app --host 0.0.0.0` 時，同一個網路的人都能打開你的舞台，也都能改你的資料。只用 `uv run app`，就只有你的電腦能打開。改壞了，用 git 救回 `stage/db/app.db`。
+> 警告：用 `uv run app --host 0.0.0.0` 時，同一個網路的人都能打開你的舞台，也都能改你的資料。只用 `uv run app`，就只有你的電腦能打開。改壞了，可以用 git 還原，但只救得回 commit 過的資料。做法見「用 git 還原 app.db」。
 
 ### Migration（資料表改動檔）
 
@@ -93,19 +95,35 @@ Migration 是 `stage/db/migrations/` 裡有編號的 SQL 檔，例如 `001_notes
 
 `app.db` 壞掉時，可以用 Migration 重新建立它。
 
-> 警告：這會清空資料庫裡全部的資料，只留下 Migration 裡的資料。
+> 警告：這會清空資料庫裡全部的資料，只留下 Migration 裡的資料。git 只找得回 commit 過的資料，上一次 commit 以後新增或修改的資料會不見。例如早上 commit，下午收 20 筆訂單再重建，那 20 筆就找不回來。
 
 1. 關掉打開 `app.db` 的外部工具。
 2. 在執行 `uv run app` 的終端機按 `Ctrl+C`，結束程式。
-3. 執行：
+3. 把 `stage/db/` 整個資料夾複製到專案資料夾外面。
+4. 執行：
 
    ```powershell
    uv run app --reset-db
    ```
 
-4. 程式重建資料庫後就結束，不會啟動網頁。執行 `uv run app`，再開始使用。
+5. 程式重建資料庫後就結束，不會啟動網頁。執行 `uv run app`，再開始使用。
 
-要救回舊資料，在 commit 之前執行：`git restore stage/db/app.db`（或 `git checkout -- stage/db/app.db`）。
+要拿回重建前的資料，先結束程式，再選一種：
+
+- 用第 3 步的複本：刪掉 `stage/db/`，再把複本整個資料夾放回來。資料和重建前一樣。
+- 用 git：在下一次 commit 之前，照下面的「用 git 還原 app.db」做。只會回到上一次 commit。
+
+### 用 git 還原 app.db
+
+> 警告：git 只找得回 commit 過的資料。還原後，上一次 commit 以後新增或修改的資料會不見。
+
+程式寫到一半當掉時，`stage/db/` 會留下暫存檔 `app.db-journal`。它還在時，不要直接用 git 還原，資料庫會壞掉。照這個順序做：
+
+1. 關掉打開 `app.db` 的外部工具。在執行 `uv run app` 的終端機按 `Ctrl+C`，結束程式。
+2. 把 `stage/db/` 整個資料夾複製到專案資料夾外面。
+3. 執行 `uv run --no-sync db "SELECT 1"`。資料庫會自己復原寫到一半的資料，並刪除暫存檔。如果它說 `app.db` 壞了，繼續做第 4 步。如果是其他的錯誤，照訊息修好，再做一次這一步。如果它成功，先執行 `uv run app` 看看資料。資料正常，就不用還原。
+4. 還是要還原時，先結束程式，再看 `stage/db/` 裡有沒有 `app.db-journal`。如果還有，刪掉它，並馬上做第 5 步。只刪暫存檔、不還原，資料庫也會壞掉。
+5. 執行 `git checkout HEAD -- stage/db/app.db`。
 
 ## git 規則
 
@@ -114,12 +132,16 @@ Migration 是 `stage/db/migrations/` 裡有編號的 SQL 檔，例如 `001_notes
 1. 換電腦前，先 commit 再 push。
 2. 開始做之前，先 pull。
 
-git 看不出 `app.db` 裡改了什麼，所以不能合併兩邊的資料。`app.db` 發生衝突時，保留一邊：
+git 看不出 `app.db` 裡改了什麼，所以不能合併兩邊的資料。`app.db` 發生衝突時，只能保留一邊：
 
-- 保留你這台電腦的資料：`git checkout --ours stage/db/app.db`
-- 保留另一邊的資料：`git checkout --theirs stage/db/app.db`
-
-然後執行 `git add stage/db/app.db`，再完成 commit。另一邊的資料會不見，所以先想好要保留哪一邊。
+1. 先想好要保留哪一邊。另一邊的資料會不見。
+2. 關掉打開 `app.db` 的外部工具，再結束程式。
+3. 把 `stage/db/` 整個資料夾複製到專案資料夾外面。
+4. 看 `stage/db/` 裡有沒有暫存檔 `app.db-journal`。如果有，刪掉它，並馬上做第 5 步。
+5. 執行其中一個指令：
+   - 保留你這台電腦的資料：`git checkout --ours stage/db/app.db`
+   - 保留另一邊的資料：`git checkout --theirs stage/db/app.db`
+6. 執行 `git add stage/db/app.db`，再完成 commit。
 
 ## 在左邊選單加一頁
 
@@ -174,7 +196,7 @@ stage/          你的區域
 - 改連接埠：`--port 8800`。不要自動開瀏覽器：`--no-browser`。
 - 其他電腦要連進來：`uv run app --host 0.0.0.0`。
 
-  > 警告：用 `--host 0.0.0.0` 時，同一個網路的人都能打開你的舞台，也都能改你的資料。改壞了，用 git 救回 `stage/db/app.db`。
+  > 警告：用 `--host 0.0.0.0` 時，同一個網路的人都能打開你的舞台，也都能改你的資料。改壞了，可以用 git 還原，但只救得回 commit 過的資料。做法見「用 git 還原 app.db」。
 
 - 模擬模式：不連學校伺服器，用假資料試用介面。登入時什麼都可以填。對話會回固定的文字，並在 notes 資料表新增一筆，讓你看到舞台自動更新。畫面左邊會顯示「模擬模式」。
 
