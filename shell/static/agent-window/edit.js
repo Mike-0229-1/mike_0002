@@ -12,7 +12,7 @@ WINDOWS.edit = {
     const typed = before.fields;
     if (typed && before.from && !sameFields(before.from, plan.fields) && !sameFields(typed, plan.fields))
       PLAN = {...plan, plan_id: "", fields: before.from};
-    form = makeForm({start: PLAN.fields, typed: before, onType: () => form.onType()});
+    form = makeForm({start: PLAN.fields, typed: before, myTool: plan.my_tool, onType: () => form.onType()});
   },
 
   open(failure){
@@ -24,7 +24,8 @@ WINDOWS.edit = {
     };
     form.onType = () => { document.getElementById("hint").textContent = hint(); };
     const unsent = PLAN.unsent ? [el("p", {class: "note"}, "檔案裡有還沒更新的修改。按儲存會一起更新。")] : [];
-    show(this.heading(), [...unsent, form.element, ...(failure ? [failedBox(failure)] : [])], [button("取消", askClose), go],
+    const notes = (PLAN.notes || []).map(note => el("p", {class: "note"}, note));
+    show(this.heading(), [...unsent, ...notes, form.element, ...(failure ? [failedBox(failure)] : [])], [button("取消", askClose), go],
          {hint: hint(), focus: wrong || (failure && !go.disabled ? go : form.first)});
   },
 
