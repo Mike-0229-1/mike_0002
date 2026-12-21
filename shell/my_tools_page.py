@@ -79,6 +79,13 @@ def make_app(root: Path, connection: ToolConnection | None = None) -> FastAPI:
         return await anyio.to_thread.run_sync(
             my_tools.save_text, given.get("tool_name"), given.get("text"), given.get("version"), root)
 
+    @app.post("/api/tools/restore")
+    async def restore_previous(request: Request):
+        """version: the one of the program that the student sees."""
+        given = await read_object(request)
+        return await anyio.to_thread.run_sync(
+            my_tools.restore_previous, given.get("tool_name"), given.get("version"), root)
+
     if connection is not None:
         add_connection(app, connection)
     return app

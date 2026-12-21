@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 from bisect import bisect_right
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,6 +32,8 @@ ROOT = Path(__file__).resolve().parent.parent
 RUN_SECONDS = 30
 MAX_TEXT_CHARS = 100_000   # of a program that the student saves on the page
 SAVE_LOCK = threading.Lock()   # one save at a time
+NO_PREVIOUS = "還沒有可以還原的上一版。"
+CHANGED_LATER = "這個檔案後來被改過。要改回去，請告訴 Coding Agent。"
 TYPES = {"str": "text", "int": "integer", "float": "decimal", "bool": "yes_no"}
 NO_TOOLS = ("這個專案還沒有「我的工具」。請使用者在自己的電腦上對 Coding Agent 說："
             "「先讀 tools/README.md，再幫我做一個工具：（想讓工具做的事）」。")
@@ -56,6 +59,10 @@ class OtherName(Broken):
 
 class FileChanged(Exception):
     """The file does not have the version that the student started from."""
+
+
+class NoPrevious(Exception):
+    """There is no 上一版 to restore. The text is the Chinese reason."""
 
 
 @dataclass
@@ -108,13 +115,14 @@ def list_my_tools(root: Path = ROOT) -> dict:
 
 def list_with_programs(root: Path = ROOT) -> dict:
     """The list for the 我的工具 page: each tool also has its file, the text and the version of it, and the places in it.
-    Each value also has its default as the program writes it, or None when it is required."""
-    return {"ok": True, "tools": [describe_with_program(tool) for tool in find_tools(root)]}
+    no_restore is the reason why the student cannot restore the 上一版 now, or None. Each value also has its default as the program writes it, or None when it is required."""
+    return {"ok": True, "tools": [describe_with_program(tool, root) for tool in find_tools(root)]}
 
 
-def describe_with_program(tool: MyTool) -> dict:
+def describe_with_program(tool: MyTool, root: Path) -> dict:
     return {**describe(tool), "values": describe_with_defaults(tool), "file": f"tools/{tool.path.name}",
-            "text": tool.text, "version": tool.version, "places": find_places(tool)}
+            "text": tool.text, "version": tool.version, "places": find_places(tool),
+            "no_restore": why_no_restore(tool, root)}
 
 
 def describe_with_defaults(tool: MyTool) -> list[dict]:
@@ -242,7 +250,64 @@ def save_text(tool_name, text, version, root: Path = ROOT) -> dict:
         except OSError as error:
             return refuse("not_saved", f"沒有存檔：{error.strerror or error}。", new)
     return {"ok": True, "tool_name": new.tool_name, "title": new.title,
-            "tool": describe_with_program(read_tool(new.path))}
+            "tool": describe_with_program(read_tool(new.path), root)}
+
+
+def restore_previous(tool_name, version, root: Path = ROOT) -> dict:
+    """還原上一版: swap the program of this tool and its 上一版, when the file still has this version.
+
+    The answer is as the one of save_text. After an error, the file and the 上一版 are as before."""
+    if not (isinstance(tool_name, str) and is_json(tool_name) and isinstance(version, str)):
+        return refuse("invalid_request", "要求的格式不對。請重新整理網頁再試。")
+    path = next((path for path in tool_files(root) if path.stem == tool_name), None)   # a name, never a path
+    if path is None:
+        return refuse("tool_not_found", f"tools/ 裡沒有名字是 {tool_name} 的工具，所以不能還原。")
+    with SAVE_LOCK:
+        tool = read_tool(path)
+        try:
+            data = with_file(path.read_bytes)
+            previous = find_previous(path, version_of(data), root)
+            if version_of(data) != version:   # another tab saved or restored
+                return refuse("file_changed", "沒有還原：這個檔案剛剛換了程式。請先看現在的程式，再決定要不要還原。", tool)
+            replace_program(path, version, data.decode("utf-8"), previous.encode(), root)
+        except NoPrevious as why:
+            return refuse("no_previous", str(why), tool)
+        except FileChanged:
+            return refuse("no_previous", CHANGED_LATER, tool)
+        except PermissionError:
+            return refuse("file_locked", "沒有還原：別的程式正在使用這個檔案，或這個檔案是唯讀的。"
+                                         "請關掉那個程式，再按一次「還原上一版」。", tool)
+        except OSError as error:
+            return refuse("not_restored", f"沒有還原：{error.strerror or error}。", tool)
+        restored = read_tool(path)
+    return {"ok": True, "tool_name": restored.tool_name, "title": restored.title,
+            "tool": describe_with_program(restored, root)}
+
+
+def why_no_restore(tool: MyTool, root: Path) -> str | None:
+    if tool.version is None:
+        return "現在讀不到這個檔案，所以不能還原。"
+    try:
+        find_previous(tool.path, tool.version, root)
+    except NoPrevious as why:
+        return str(why)
+    except OSError as error:
+        return f"現在讀不到上一版：{error.strerror or error}。"
+    return None
+
+
+def find_previous(path: Path, version: str, root: Path) -> str:
+    """The 上一版 that a restore puts in the place of the file with this version, or NoPrevious with the reason."""
+    notes = read_notes(read_previous(path, root))
+    if not notes:
+        raise NoPrevious(NO_PREVIOUS)
+    text = next((note["text"] for note in notes if note["saved_version"] == version), None)
+    if text is None:
+        raise NoPrevious(CHANGED_LATER)
+    # A repair can save the same program again. A program that was good can be broken for a newer Python.
+    if read_tool(path, text.removeprefix("\ufeff")).broken or version_of(text.encode()) == version:
+        raise NoPrevious(NO_PREVIOUS)
+    return text
 
 
 def with_old_marks(text: str, old: str) -> str:
@@ -279,16 +344,24 @@ def replace_program(path: Path, version: str, old: str, new: bytes, root: Path) 
 
     The 上一版 is .vcstage/previous/<tool_name>.json. It has the text, with its BOM and newlines, and saved_version:
     the version of the file after this save. Another version in tools/ means that another program changed the file.
-    A broken program is no 上一版: then the older one stays, if there is one."""
-    folder = root / ".vcstage" / "previous"
-    folder.mkdir(parents=True, exist_ok=True)
-    note, part = folder / f"{path.stem}.json", folder / f"{path.name}.tmp"
-    before = with_file(note.read_bytes) if note.exists() else None
-    previous = old if read_tool(path, old.removeprefix("\ufeff")).broken is None else previous_text(before)
+    A broken program is no 上一版: then the older one stays, if there is one.
+
+    During the swap, the note also has the 上一版 of the program that is still in tools/, as before. So a crash at any
+    moment loses neither program of a restore, and the version of the file tells which of the two is its 上一版."""
+    note = note_of(path, root)
+    note.parent.mkdir(parents=True, exist_ok=True)
+    part = note.with_name(f"{path.name}.tmp")
+    before = read_previous(path, root)
+    if read_tool(path, old.removeprefix("\ufeff")).broken is None:
+        previous = old
+    else:
+        previous = next((entry["text"] for entry in read_notes(before)), None)
     try:
         part.write_bytes(new)   # first a second file: a crash in the middle must not leave half a program
         if previous is not None:
-            write_note(note, json.dumps({"text": previous, "saved_version": version_of(new)}).encode())
+            entry = {"text": previous, "saved_version": version_of(new)}
+            now = [found for found in read_notes(before) if found["saved_version"] == version]
+            write_note(note, json.dumps({**entry, "before": now[0]} if now else entry).encode())
 
         def replace() -> None:
             read_version(path, version)   # again at each try: the program that had the file can have changed it
@@ -300,17 +373,36 @@ def replace_program(path: Path, version: str, old: str, new: bytes, root: Path) 
             if previous is not None:   # this save did not happen
                 note.unlink() if before is None else write_note(note, before)
             raise
+        if previous is not None and now:
+            with suppress(OSError):   # the program is in its place, and the note with both is also right
+                write_note(note, json.dumps(entry).encode())
     finally:
         part.unlink(missing_ok=True)
 
 
-def previous_text(note: bytes | None) -> str | None:
-    """The program in the note of a 上一版, or None when there is no note that somebody can read."""
+def note_of(path: Path, root: Path) -> Path:
+    return root / ".vcstage" / "previous" / f"{path.stem}.json"
+
+
+def read_previous(path: Path, root: Path) -> bytes | None:
+    """The bytes of the note with the 上一版 of this tool, or None when there is no note."""
     try:
-        text = json.loads(note)["text"] if note else None
-    except (ValueError, KeyError, TypeError):
+        return with_file(note_of(path, root).read_bytes)
+    except FileNotFoundError:
         return None
-    return text if isinstance(text, str) else None
+
+
+def read_notes(data: bytes | None) -> list[dict]:
+    """Each {text, saved_version} in the note of a 上一版: one, or also the one before it after a crash in the swap.
+    Empty when there is no note that somebody can read."""
+    try:
+        note = json.loads(data) if data else None
+    except (ValueError, RecursionError):
+        return []
+    found = [note, note.get("before")] if isinstance(note, dict) else []
+    return [{"text": entry["text"], "saved_version": entry["saved_version"]} for entry in found
+            if isinstance(entry, dict) and isinstance(entry.get("text"), str)
+            and isinstance(entry.get("saved_version"), str)]
 
 
 def write_note(note: Path, data: bytes) -> None:

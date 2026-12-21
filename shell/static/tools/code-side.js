@@ -6,8 +6,8 @@ function showCodeSide(tool){
   document.getElementById("code-side").replaceChildren(
     el("h2", {}, "Python 函式"),
     el("p", {class: "file"}, tool.file),
-    ...(tool.text === null ? [el("p", {class: "note"}, `不能在這裡顯示和修改程式：${tool.reason}`)]
-      : [editButton(tool), codeLines(tool.text, tool.usable ? null : tool.line, placeList(tool.places))]));
+    ...(tool.text === null ? [programRow(tool), el("p", {class: "note"}, `不能在這裡顯示和修改程式：${tool.reason}`)]
+      : [programRow(tool), codeLines(tool.text, tool.usable ? null : tool.line, placeList(tool.places))]));
 }
 
 // Python and this split count the lines in the same way. The number is only in CSS, so a copy of the text has no numbers.

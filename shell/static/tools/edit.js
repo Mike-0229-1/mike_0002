@@ -8,16 +8,8 @@ const CHECK_AFTER_MS = 500;
 //  problem: why the last save failed, gone: the file is not there any more, seeNew: show the new program}
 let EDIT = null;
 let CHECK_TIMER = 0;
-let SAVED = "";        // the version that the last save wrote: the page says so until the program changes again
 
 const hasUnsaved = () => !!EDIT && EDIT.box.value !== EDIT.base;
-
-function editButton(tool){
-  return el("div", {class: "edit-row"},
-    el("button", {class: "save ghost small", id: "edit", type: "button", onclick: () => startEdit(tool)}, "修改程式"),
-    el("span", {class: "kind", role: "status"},
-      SAVED === tool.version ? "存好了。試用和 agent 會用新的程式。" : ""));
-}
 
 function startEdit(tool){
   const box = el("textarea", {class: "edit-box", wrap: "off", spellcheck: "false", autocomplete: "off",
@@ -25,7 +17,7 @@ function startEdit(tool){
     oninput: onType, onkeydown: onKey, onblur: () => { LEAVE_BOX = false; }});
   box.addEventListener("compositionend", checkSoon);
   box.value = tool.text;   // the browser makes each newline a \n; the save puts the old ones back
-  SAVED = "";
+  DONE = {version: "", say: ""};
   EDIT = {name: tool.tool_name, version: tool.version, box, base: box.value,
           saving: false, wrong: null, problem: "", gone: false, seeNew: false};
   document.getElementById("code-side").replaceChildren(
@@ -121,7 +113,7 @@ async function saveEdit(){
   const r = await postJSON("/api/tools/save", {tool_name: edit.name, text: edit.box.value, version: edit.version});
   edit.saving = false;
   if (r.ok && r.data.ok){
-    SAVED = r.data.tool.version;
+    DONE = {version: r.data.tool.version, say: "存好了。試用和 agent 會用新的程式。"};
     endEdit();
     replaceTool(r.data.tool);
     document.getElementById("edit")?.focus();
