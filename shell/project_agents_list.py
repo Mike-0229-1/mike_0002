@@ -16,6 +16,7 @@ from . import agent_files, my_tools_elsewhere
 from .agent_compare import last_sent, same_settings, was_changed
 from .agent_files import AgentFile, BrokenRecord, Place, Settings
 from .agent_tools import TOOLS_UNCLEAR, find_tools
+from .agents_order import ordered
 from .chat_partner import same_agent
 from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError
 from .page_agents import EXAMPLE, Found, Page, to_change
@@ -156,7 +157,7 @@ def as_json(pages: tuple[Page, ...]) -> list[dict]:
 def from_files(place: Place, agents: dict | None, found: Found = Found()) -> list[dict]:
     """The list without the platform. agents: the loaded agent 名單, or None. found: what the pages ask.
     OSError: made-agents.json is closed."""
-    return [row.shown() for row in with_pages(read_rows(place, agents), agents, found)]
+    return ordered([row.shown() for row in with_pages(read_rows(place, agents), agents, found)])
 
 
 # --- the files
@@ -234,7 +235,7 @@ def connected_row(entry: dict) -> Row:
 
 
 def with_pages(rows: list[Row], agents: dict | None, found: Found) -> list[Row]:
-    """The rows with the pages that ask them. A name that has no row gets one. The rows that no page uses come last."""
+    """The rows with the pages that ask them. A name that has no row gets one."""
     rows, default = list(rows), (agents or {}).get("default")
     names = dict.fromkeys([*found.names, *found.unloaded])
     for name in names:
@@ -254,7 +255,7 @@ def with_pages(rows: list[Row], agents: dict | None, found: Found) -> list[Row]:
         row.maybe_pages = tuple(page for page in dict.fromkeys(maybe) if page not in row.pages)
         if default and row.listed and row.name == default:
             row.unnamed_pages = found.unnamed
-    return sorted(rows, key=lambda row: not row.used)
+    return rows
 
 
 def names_of(row: Row) -> list[str]:
@@ -289,8 +290,8 @@ def other_pages(agents: dict | None, found: Found) -> dict:
 
 def with_platform(client, place: Place, agents: dict, why_missing: Callable[[object, int, int], str],
                   my_tools: list[str] | None = None, found: Found = Found()) -> dict:
-    """The same list with what the platform says: {"agents": [...], "note": text or None, "details": of the note}.
-    AuthError goes out.
+    """The same list with what the platform says: {"agents": [...], "note": text or None, "details": of the note,
+    "no_answer": the platform did not answer}. AuthError goes out.
 
     why_missing(client, space, app): no_access | not_found | unknown, for an App that is not in the App list.
     my_tools: the names of the 我的工具 of this project that work, or None when nobody knows."""
@@ -319,7 +320,7 @@ def with_platform(client, place: Place, agents: dict, why_missing: Callable[[obj
                 for row in [row for row in waiting if row.record["sent"]["tools"] == choice]:
                     row.details = row.details or tools_details
                     row.notes[row.notes.index(NO_TOOLS)] = reason
-    return {"agents": [row.shown() for row in rows], "note": note, "details": details}
+    return {"agents": ordered([row.shown() for row in rows]), "note": note, "details": details, "no_answer": note == NO_ANSWER}
 
 
 def problem_on_platform(client, place: Place, agents: dict, name: str, known: str) -> str | None:

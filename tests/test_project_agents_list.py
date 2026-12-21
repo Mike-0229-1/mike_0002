@@ -79,7 +79,7 @@ def only(check=False):
 
 def test_a_new_project_has_an_empty_list(project):
     assert listed() == listed(check=True) == {"agents": [], "note": None, "details": None, "space": None, "error": None,
-                                             "pages": {"unnamed": None, "unclear": None, "unreadable": []}, "needed": None,
+                                             "pages": {"unnamed": None, "unclear": None, "unreadable": []}, "needed": None, "no_answer": False,
                                              "window": {"url": None, "problem": "「建立 agent」的視窗沒有啟動。", "made": None}}
 
 
@@ -153,7 +153,7 @@ def test_a_record_that_git_took_away_is_still_known_on_this_computer(project):
 def test_a_connected_agent_can_only_be_used(project):
     project.list({"name": "出題老師", "purpose": "出選擇題", "app_id": 81, "app_name": "quiz_teacher"},
                  {"name": "空的", "purpose": "", "app_id": None, "app_name": ""})
-    teacher, empty = listed()["agents"]
+    empty, teacher = listed()["agents"]   # a problem comes first
     assert (teacher["file"], teacher["state"], teacher["can_chat"]) == (None, "ready", True)
     assert (empty["state"], empty["can_chat"]) == ("not_chosen", False)
 

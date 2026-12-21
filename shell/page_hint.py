@@ -91,8 +91,9 @@ class PageHint:
 
 
 def shown(need: Need, place: Place, agents: dict | None, old_app: int | None) -> dict | None:
-    """What the right side shows: {title, text, say, details, buttons}, or None when the problem is solved.
+    """What the right side shows: {title, text, say, details, buttons, agent}, or None when the problem is solved.
 
+    agent: {file, name} of its row in step 2, or None when the page needs no certain agent.
     old_app: the App of .env in an old project. It counts only without an agent 名單."""
     if need.unnamed and agents is None:
         if old_app is None:
@@ -104,11 +105,16 @@ def shown(need: Need, place: Place, agents: dict | None, old_app: int | None) ->
     name = agents["default"] if need.unnamed else need.name
     if not name:
         return no_name(agents["agents"])
+    row = row_of(read_rows(place, agents), name)
+    found = of_name(need, name, row, place, agents)
+    return found and {**found, "agent": {"file": row.file if row else None, "name": row.name if row else name}}
+
+
+def of_name(need: Need, name: str, row: Row | None, place: Place, agents: dict | None) -> dict | None:
     entry = agent_list.find(agents, name) if agents else None
     title = f"這個網頁需要「{name}」"
     if entry and entry["app_id"] is not None and entry["app_id"] != need.app_id:
         return None   # the name has an App that nobody complained about
-    row = row_of(read_rows(place, agents), name)
     if entry and entry["app_id"] is not None:
         if need.state == SPACE_CLOSED:
             return hint(title, "你的帳號不能用這個專案的 Space。請到「連線設定」選自己的 Space。", [OPEN_SETTINGS],
@@ -147,7 +153,7 @@ def no_name(entries: list[dict], is_new: bool = False) -> dict:
 
 def hint(title: str, text: str, buttons: list[dict] = (), say: str | None = None, details: dict | None = None) -> dict:
     """is_last_step: after this button the page can ask, so the window sends the student back to the page."""
-    return {"title": title, "text": text, "say": say, "details": details,
+    return {"title": title, "text": text, "say": say, "details": details, "agent": None,
             "buttons": [{"file": None, "name": None, "agent_id": None, "want": None, "is_last_step": True, **button}
                         for button in buttons]}
 
