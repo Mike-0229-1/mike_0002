@@ -15,6 +15,7 @@ from typing import Callable
 from . import agent_files, agent_link, agent_make, agent_names, space_agents
 from .agent_files import ALL_TOOLS, file_name_problem
 from .agent_work import CHOOSE_FIRST, Desk, Plan, Stop, no_such_file, stops
+from .mitac import MitacClient
 from .project_agents import ProjectAgents, plan_of
 
 REQUEST_SECONDS = 600
@@ -191,13 +192,14 @@ class Commands:
 
     rows: the list of this project as the platform says now: server.agents_for_command().
     space: the Space of a project with no agent 名單, or None. url: the address of VCStage for the student.
-    before: runs before each command."""
+    before: runs before each command. read_space: asks the platform for list, and step 2 gets the same answer."""
 
     def __init__(self, agents: ProjectAgents, rows: Callable[[], dict], space: Callable[[], int | None], url: str,
                  mock: bool = False, before: Callable[[], None] = lambda: None,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic,
+                 read_space: Callable[[MitacClient, int], space_agents.Space] = space_agents.read_space):
         self._agents, self._rows, self._space, self._url = agents, rows, space, url
-        self._mock, self._before = mock, before
+        self._mock, self._before, self._read_space = mock, before, read_space
         self.requests = WindowRequests(clock)
         self._commands = {"status": self._status, "list": self._list, "use": self._use, "send": self._send,
                           "delete": self._delete}
@@ -253,7 +255,7 @@ class Commands:
                 agents = None   # only to look at the Space
             space = agents["space_id"] if agents else self._space() or only_space(client)
             with stops(client, space):
-                found = space_agents.read_space(client, space)
+                found = self._read_space(client, space)
             rows = [row for row in space_rows(desk, agents, space, found)
                     if not words or any(words in str(row[key]).lower() for key in ("agent_id", "name", "platform_name", "purpose"))]
             shown, more = rows[:MOST_LISTED], found.more or len(rows) > MOST_LISTED

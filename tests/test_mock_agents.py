@@ -246,6 +246,18 @@ def test_used_cannot_be_deleted(start):
     assert len(project.made()) == 1
 
 
+def test_a_file_that_cannot_be_read_does_not_stop_the_other_ones(tmp_path):
+    """Another program has it, or it goes away in this moment."""
+    here, copy = tmp_path / "project", tmp_path / "copy"
+    (here / "agents" / "a.md").mkdir(parents=True)   # reading a folder fails like a closed file
+    (here / "agents" / "b.md").write_text("new", encoding="utf-8")
+    mock.copy_new_settings(here, copy)
+    assert [path.name for path in (copy / "agents").iterdir()] == ["b.md"]
+    (copy / "agents" / "b.md").write_text("of the window", encoding="utf-8")   # newer than the project
+    mock.copy_new_settings(here, copy)
+    assert (copy / "agents" / "b.md").read_text(encoding="utf-8") == "of the window"
+
+
 def test_an_unknown_case_says_which_ones_there_are(monkeypatch, capsys):
     monkeypatch.setenv("MITAC_MOCK_CASE", "nothing")
     assert mock.case_from_env() == ""

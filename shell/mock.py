@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Iterator
 
 from shell import db
+from shell.agent_list import replace_file
 from shell.agent_tools import MY_TOOL_NAMES, VANS_MCP_HOST
 from shell.mitac import (AUTH_KINDS, ForbiddenError, MitacError, NetworkError, NotFoundError, ReplyStream, chat_history, delta_item,
                          message_parts, session_list, thinking_item, tool_item)
@@ -81,12 +82,17 @@ def copy_agents(root: Path) -> Path:
 
 
 def copy_new_settings(root: Path, folder: Path) -> None:
-    """Coding Agent 在專案裡寫的 Agent 設定，放進複本。比複本舊的不動，因為學生可能在視窗裡改過複本。"""
+    """Coding Agent 在專案裡寫的 Agent 設定，放進複本。比複本舊的不動，因為學生可能在視窗裡改過複本。
+    現在讀不到的那一個（剛好被刪掉，或別的程式正在用）先跳過，下一次再試。"""
     for path in (root / "agents").glob("*.md"):
         copied = folder / "agents" / path.name
-        if not copied.exists() or path.stat().st_mtime_ns > copied.stat().st_mtime_ns:
-            copied.parent.mkdir(exist_ok=True)
-            shutil.copy2(path, copied)
+        try:
+            changed = path.stat()
+            if not copied.exists() or changed.st_mtime_ns > copied.stat().st_mtime_ns:
+                replace_file(copied, path.read_bytes())
+                os.utime(copied, ns=(changed.st_atime_ns, changed.st_mtime_ns))
+        except OSError:
+            pass
 
 
 class MockAgents:

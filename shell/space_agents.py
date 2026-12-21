@@ -125,6 +125,15 @@ class Memory:
             if reads is self._reads:   # not after a new login, or a newer question
                 self._last = answer
 
+    def refresh(self, client, space: int, work: object) -> Space:
+        """Ask the platform again for the command list, and keep the answers for step 2 too. An error goes out, and
+        then the older answers stay."""
+        reads = KeptReads(client)
+        found = read_space(reads, space)
+        with self._lock:
+            self._owner, self._work, self._reads, self._last = (client, space), work, reads, Answer(found)
+        return found
+
     def last_of(self, reads: KeptReads) -> Answer | None:
         with self._lock:
             return self._last if reads is self._reads else None

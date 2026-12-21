@@ -88,6 +88,20 @@ def test_nobody_changes_the_agent_during_a_reply(two, monkeypatch, busy):
     assert not chat_file(two).exists()
 
 
+@pytest.mark.parametrize("body", [{"name": "海盜店長"}, {"name": "海盜店長", "app_id": None}, {}])
+def test_an_agent_that_cannot_chat_is_refused_as_in_the_menu(project, body):  # noqa: F811
+    project.write(a_list({**PIRATE, "app_id": None}, TEACHER))
+    choose(81)
+    before = chat_file(project).read_bytes()
+    answer = this_computer().post("/api/chat/partner", json=body)
+    if body:
+        assert (answer.status_code, answer.json()["code"]) == (409, "not_prepared")
+        assert "海盜店長" in answer.json()["error"] and "App" not in answer.json()["error"]
+    else:
+        assert (answer.status_code, answer.json()["code"]) == (404, "no_such_agent")
+    assert chat_file(project).read_bytes() == before and partner()["name"] == "出題老師"
+
+
 # --- nobody chose yet
 
 
