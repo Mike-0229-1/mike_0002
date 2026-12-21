@@ -115,8 +115,7 @@ def test_each_change_asks_first_and_changes_nothing(shared, button, change, do):
 
 def test_the_chat_and_a_page_do_not_ask(shared):
     assert row()["can_chat"] and row()["state"] == "latest"
-    client, agents = server.STATE.client, server.read_agents()
-    assert server.agent_for_question(client, agents, NAME)[2] == shared.app
+    assert server.agent_for_question(server.read_agents(), NAME)[2] == shared.app
     assert this_computer().post("/api/chat/partner", json={"app_id": shared.app}).status_code == 200
 
 

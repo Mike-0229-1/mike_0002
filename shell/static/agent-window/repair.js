@@ -24,7 +24,7 @@ WINDOWS.again = {
   },
 
   sameAs: plan => plan.window === "again" && plan.other === PLAN.other && sameFields(plan.fields, PLAN.fields),
-  done: result => madeInPlace(`「${name}」建好了，現在可以找它。`, result),
+  done: result => madeInPlace(`「${name}」建好了${nowAsk(result)}`, result),
 };
 
 WINDOWS.repair = {
@@ -49,7 +49,7 @@ WINDOWS.repair = {
 
   done(result){
     const close = button("關閉", () => leave());
-    show(`「${name}」修好了，可以聊天。`, (result.notes || []).map(note => el("p", {}, note)),
+    show(`「${name}」修好了${nowAsk(result)}`, (result.notes || []).map(note => el("p", {}, note)),
          [close, button("和它聊", () => leave("chat"), "main")],
          {hint: MOCK ? "模擬完成，沒有真的準備。" : "請把 agents/ 和 agents.json 一起 commit。", focus: close});
   },
@@ -70,9 +70,9 @@ WINDOWS.join = {
 
   sameAs: plan => plan.window === "join" && plan.name === PLAN.name,
 
-  done(){
+  done(result){
     const close = button("關閉", () => leave());
-    show(`「${name}」接上了，網頁可以找它了。`, [], [close, button("和它聊", () => leave("chat"), "main")],
+    show(`「${name}」接上了${FROM_PAGE ? nowAsk(result) : "，網頁可以找它了。"}`, [], [close, button("和它聊", () => leave("chat"), "main")],
          {hint: MOCK ? "模擬完成，檔案沒有改。" : "請把 agents.json commit。", focus: close});
   },
 };
