@@ -6,6 +6,7 @@ const SET = {spaces: null, auth: null, loginMsg: "",
              list: null,   // the agent 名單 in agents.json; null = none yet
              checks: [],   // can this account use the App of each saved agent (/api/agents/check)
              rebuild: false,   // 重新建立名單 was clicked: the next 儲存 keeps the broken agents.json as a .bak file
+             project: null, projectNote: "",   // the agents of this project (/api/project-agents); null = not read yet
              drafts: [], dirty: false,   // step 2 as the student edits it; dirty: not saved yet
              selMsg: "", selOk: false,
              revoke: null,   // {key: "mcp:3", busy}: the tool whose 撤銷授權 was clicked once; null = none
@@ -96,7 +97,7 @@ function agentFields(d, i){
     <div class="fld">用途（建議填，Coding Agent 看用途選 agent）<input type="text" value="${esc(d.purpose)}"
       placeholder="例：用海盜的口氣和客人聊天" oninput="editDraft(${i}, 'purpose', this)"></div>
     <label class="pick"><input type="radio" name="f-default" onchange="pickDefault(${i})"
-      ${d.is_default ? "checked" : ""} ${only ? "disabled" : ""}>預設 agent（右邊聊天用這一個）</label></div>`;
+      ${d.is_default ? "checked" : ""} ${only ? "disabled" : ""}>預設 agent（沒有寫名字的網頁問這一個）</label></div>`;
 }
 
 function agentRows(){
@@ -146,8 +147,67 @@ function selectStep(){
       <button class="save ghost small" onclick="rereadList()">取消</button></div>${body}`;
     if (SET.selMsg) body += `<div class="msgline ${SET.selOk ? "okm" : "err"}">${esc(SET.selMsg)}</div>`;
   }
-  const problem = SET.checks.some(c => String(c.app_id) === s.app_id && APP_PROBLEM[c.state]);   // of the 預設 agent
-  return stepCard(2, title, body, {locked, ok: !locked && s.space_id && s.app_id && !problem});
+  // The list of the agents of this project has its own box, so it can change while the student types above it.
+  const project = `<div id="project-agents">${projectAgents()}</div>`;
+  const problem = SET.checks.some(c => String(c.app_id) === s.app_id && APP_PROBLEM[c.state]);   // of the 聊天對象
+  return stepCard(2, title, body + project, {locked, ok: !locked && s.space_id && s.app_id && !problem});
+}
+
+// ---------- step 2, below the ticks: the agents of this project (docs/design/make-agent.md, sections 3 and 15.1)
+// The window of the agents connects here: it sets makeAgent and continueAgent. Without them the buttons do nothing.
+let makeAgent = null;       // () => open the window for 建立
+let continueAgent = null;   // file => open the window for 繼續
+
+function projectAgents(){
+  const ready = !!STATUS.logged_in && !STATUS.list_error;   // without a login the list is only to look at
+  const rows = (SET.project || []).map((a, i) => projectRow(a, i, ready)).join("");
+  return `<div class="sethead"><h3>Agent 設定</h3>
+      <button class="save small" onclick="makeAgent && makeAgent()" ${ready && makeAgent ? "" : "disabled"}>＋ 建立 agent</button></div>
+    <p class="talk-why" ${SENDING ? "" : "hidden"}>${WAIT_TO_SWITCH}</p>
+    ${SET.projectNote ? `<div class="note">${esc(SET.projectNote)}</div>` : ""}
+    ${rows ? `<ul class="made">${rows}</ul>`
+      : SET.project === null ? `<p class="meta">讀取中&hellip;</p>`
+      : `<p class="nobody">還沒有 agent。按「＋ 建立 agent」，或在上面選一個。</p>`}`;
+}
+
+function projectRow(a, i, ready){
+  const buttons = !ready ? "" :
+    (a.can_continue ? `<button class="save small" onclick="continueAgent && continueAgent(SET.project[${i}].file)" ${continueAgent ? "" : "disabled"}>繼續</button>` : "")
+    + (a.can_chat ? `<button class="save ghost small talk" onclick="talkTo(SET.project[${i}])" ${busy() ? "disabled" : ""}>和它聊</button>` : "");
+  return `<li><span class="who">${esc(a.name)}</span>${a.label ? ` <span class="badge">${esc(a.label)}</span>` : ""}
+    ${a.purpose ? `<p class="does">${esc(a.purpose)}</p>` : ""}
+    ${[a.text, ...a.notes].filter(Boolean).map(text => `<p class="small">${esc(text)}</p>`).join("")}
+    ${buttons ? `<div class="row">${buttons}</div>` : ""}</li>`;
+}
+
+function renderProjectAgents(){
+  const box = document.getElementById("project-agents");
+  if (box && STATUS) box.innerHTML = projectAgents();
+}
+
+// During a reply nobody can change the agent of the chat. dock.js calls this when that changes.
+function syncTalkButtons(){
+  document.querySelectorAll("#project-agents .talk").forEach(button => { button.disabled = busy(); });
+  document.querySelectorAll("#project-agents .talk-why").forEach(text => { text.hidden = !SENDING; });
+}
+
+// Read the list again: first from the files, then with what the platform says. Call it after each change of an agent.
+let PROJECT_READ = 0;   // only the newest read may show its answer
+async function loadProjectAgents(){
+  const read = ++PROJECT_READ;
+  const show = (r, failed) => {
+    if (read !== PROJECT_READ) return false;
+    if (r.ok) SET.project = r.data.agents;
+    SET.projectNote = r.ok ? r.data.note || "" : failed;
+    renderProjectAgents();
+    return r.ok;
+  };
+  const files = await getJSON("/api/project-agents");
+  if (!show(files, files.data.error || "讀不到清單。") || !STATUS || !STATUS.logged_in || files.data.error) return;
+  const checked = await getJSON("/api/project-agents/check");
+  if (read === PROJECT_READ && checked.status === 401) return handleAuthFail(checked);
+  show(checked, "現在連不到平台，所以先照專案裡的檔案顯示。");
+  renderWhoBar();
 }
 
 // The state of one tool, from the server's check (docs/adr/0003):
@@ -216,7 +276,7 @@ function testStep(){
      ${SET.testErr ? `<div class="msgline err">${esc(SET.testErr)}</div>` : ""}
      ${detailsBox(SET.testDetails, SET.testOpen, "SET.testOpen = this.open")}`;
   return stepCard(4, "測試",
-    `<p>送出「請用一句話介紹你自己」，看看預設 agent 有沒有回答。</p>
+    `<p>送出「請用一句話介紹你自己」，看看${s.agent ? `「${esc(s.agent)}」` : " agent "}有沒有回答。</p>
      <button class="save" onclick="doTest()" ${running || locked ? "disabled" : ""}>${running ? "等待回覆中…" : "送出測試訊息"}</button>${out}`,
     {locked, ok: SET.testState === "ok"});
 }
@@ -248,6 +308,7 @@ function renderSettings(){
 async function refreshSettings(){
   await loadStatus();
   renderSettings();
+  if (STATUS) loadProjectAgents();   // it asks the platform too: do not wait for it
   if (!STATUS || !STATUS.logged_in || (STATUS.list_error && !SET.rebuild)) return;
   if (SET.spaces === null){
     const r = await getJSON("/api/spaces");
@@ -284,7 +345,8 @@ function handleAuthFail(r){
 }
 function resetLoginData(){
   Object.assign(SET, {spaces: null, apps: null, appsFor: null, appsErr: "", auth: null,
-                      list: null, checks: [], rebuild: false, drafts: [], dirty: false, selMsg: ""});
+                      list: null, checks: [], rebuild: false, drafts: [], dirty: false, selMsg: "",
+                      project: null, projectNote: ""});
 }
 
 // The one login call, for the settings step and the dock's re-login card.
@@ -378,7 +440,7 @@ async function saveAgents(){
     + (r.data.kept.length ? `「${r.data.kept.join("」、「")}」是這個專案做的，所以沒有拿掉，也沒有改。` : "")
     + (r.data.backup ? `壞掉的檔案留在 ${r.data.backup}。` : "");
   if (r.ok){ SET.dirty = false; SET.auth = null; SET.rebuild = false; }
-  await syncAgent();   // the chat follows the new 預設 agent
+  await syncAgent();   // the 聊天對象 can have a new name or another App, or it is gone
   await refreshSettings();
 }
 

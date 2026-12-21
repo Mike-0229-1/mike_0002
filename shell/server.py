@@ -26,7 +26,8 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import agent_files, agent_list, db, my_tools, my_tools_page, page_question, page_question_cleanup
+from . import (agent_files, agent_list, chat_partner, db, my_tools, my_tools_page, page_question,
+               page_question_cleanup, project_agents_list)
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .my_tool_calls import MyToolCalls
@@ -109,9 +110,14 @@ def no_agent() -> ApiError:
     return ApiError(400, NO_AGENT, "no_agent")
 
 
+def this_place() -> agent_files.Place:
+    """The platform, the account and the project folder of this moment."""
+    return agent_files.Place(env("MITAC_BASE_URL"), env("MITAC_EMAIL"), AGENTS_FILE.parent)
+
+
 def chat_agent(agents: dict) -> dict | None:
-    """The agent of the chat on the right, its connection state and its tests, or None. Now it is the 預設 agent."""
-    return agent_list.default_agent(agents)
+    """The 聊天對象: the agent of the chat on the right, its connection state and its tests, or None (chat_partner.find)."""
+    return chat_partner.find(this_place(), agents, remember=bool(STATE.client and STATE.client.token))
 
 
 def require_ids() -> tuple[int, int]:
@@ -122,6 +128,8 @@ def require_ids() -> tuple[int, int]:
     agent = chat_agent(agents)
     if agent is None:
         raise no_agent()
+    if agent["state"] == chat_partner.GONE:
+        raise partner_gone(400, agent["name"])
     if agent["app_id"] is None:
         raise HTTPException(400, f"「{agent['name']}」還沒有選 App，請到「Agent 設定」選一個。")
     return agents["space_id"], agent["app_id"]
@@ -152,7 +160,13 @@ def read_agents() -> dict | None:
         raise HTTPException(400, f"agent 名單（agents.json）壞了：{e}。請打開「Agent 設定」。")
 
 
-def default_problem(status: int) -> str:
+def partner_gone(status: int, name: str, details: dict | None = None) -> ApiError:
+    """The student cannot chat with this agent any more, and must choose another one. VCStage never does that."""
+    reason = f"你的帳號看不到「{name}」。" if status == 403 else f"「{name}」不在了。"
+    return ApiError(status, f"{reason}請換一個人聊，或打開「Agent 設定」。", "partner_gone", details)
+
+
+def chat_problem(status: int, details: dict | None = None) -> ApiError:
     """Why the agent of the chat does not work, when the platform answered 403 or 404 for its App."""
     try:
         agents = agent_list.load(AGENTS_FILE)
@@ -160,29 +174,30 @@ def default_problem(status: int) -> str:
         agents = None
     agent = chat_agent(agents) if agents else None
     if agent:
-        name = agent["name"]
-        reason = f"你的帳號不能用「{name}」" if status == 403 else f"找不到「{name}」的 App"
-    else:   # an old project with no agent 名單, or the agent left the list after the call started
-        reason = "你的帳號不能用現在的 App" if status == 403 else "找不到現在的 App"
-    return f"{reason}，請到「Agent 設定」換成自己的 App。"
+        return partner_gone(status, agent["name"], details)
+    # an old project with no agent 名單, or the list broke after the call started
+    reason = "你的帳號不能用現在的 App" if status == 403 else "找不到現在的 App"
+    return ApiError(status, f"{reason}，請到「Agent 設定」換成自己的 App。", details=details)
 
 
-def call_default(fn, *args):
+def call_chat(fn, *args):
     """call() for a call where a 403 or a 404 can only mean the App of the agent of the chat, not one Session."""
     try:
         return call(fn, *args)
     except HTTPException as e:
         if e.status_code not in (403, 404):
             raise
-        raise ApiError(e.status_code, default_problem(e.status_code), details=getattr(e, "details", None))
+        raise chat_problem(e.status_code, getattr(e, "details", None))
 
 
 def apps_of_project() -> list[tuple[int, int]]:
-    """The Space and the App of each agent in the agent 名單, or the one App of .env when there is no list."""
+    """The Space and the App of each agent in the agent 名單 and of the 聊天對象 (測試連線 also makes temporary
+    Sessions), or the one App of .env when there is no list."""
     agents = read_agents()
     if agents is None:
         return [old_project_ids()]
-    return [(agents["space_id"], agent["app_id"]) for agent in agents["agents"] if agent["app_id"] is not None]
+    found = [*agents["agents"], *filter(None, [chat_agent(agents)])]
+    return list(dict.fromkeys((agents["space_id"], agent["app_id"]) for agent in found if agent["app_id"] is not None))
 
 
 def chat_ids() -> tuple[int, int]:
@@ -358,7 +373,7 @@ def index():
 # --- status / settings
 @app.get("/api/status")
 def status():
-    c, list_error, agent, space, app_id, none = STATE.client, None, "", "", "", False
+    c, list_error, agent, space, app_id, none, partner = STATE.client, None, "", "", "", False, None
     try:
         agents = read_agents()
         if agents is None:   # an old project, or a new one
@@ -367,6 +382,9 @@ def status():
         else:
             space, chosen = agents["space_id"], chat_agent(agents)
             agent, app_id, none = (chosen["name"], chosen["app_id"], False) if chosen else ("", "", True)
+            partner = chosen and chosen["state"]
+            if partner == chat_partner.GONE:
+                app_id = ""
     except HTTPException as e:
         list_error = e.detail
     return {
@@ -377,6 +395,7 @@ def status():
         "space_id": str(space),
         "app_id": "" if app_id is None else str(app_id),
         "agent": agent,   # the name of the agent of the chat, "" without an agent 名單
+        "partner": partner,   # ok | gone | replaced (chat_partner.find), or None
         "no_agent": none,   # nobody to chat with: the right side says what to do
         "list_error": list_error,   # why agents.json cannot be used, or None
     }
@@ -390,8 +409,8 @@ def connection():
         return {"state": "setup"}
     try:
         space, app_id = require_ids()
-    except HTTPException as e:   # no agent, an agent with no App, or a broken agent 名單
-        return {"state": "no_agent" if getattr(e, "code", None) == "no_agent" else "setup"}
+    except HTTPException as e:   # no agent, a 聊天對象 that is gone, an agent with no App, or a broken agent 名單
+        return {"state": {"no_agent": "no_agent", "partner_gone": "app_missing"}.get(getattr(e, "code", None), "setup")}
     state = c.check_connection(space, app_id)
     if state == "relogin":
         STATE.client, STATE.chat_session = None, None
@@ -538,6 +557,68 @@ def missing_app_state(client, space: int, app_id: int) -> str:
     return "not_found"
 
 
+# --- the agents of this project, and the 聊天對象 (docs/design/make-agent.md, sections 3, 4.3 and 11.5)
+# These entries change nothing on the platform.
+@app.get("/api/project-agents")
+def project_agents():
+    """The list in step 2, from the files only. error: why agents.json cannot be used, or None."""
+    return list_of_agents(lambda place, found: {"agents": project_agents_list.from_files(place, found), "note": None})
+
+
+@app.get("/api/project-agents/check")
+def check_project_agents():
+    """The same list with what the platform says. note: the platform did not answer, or the Space is closed."""
+    c = require_client()
+
+    def checked(place: agent_files.Place, found: dict | None) -> dict:
+        if found is None or MOCK:   # the platform of 模擬模式 has no agents
+            return {"agents": project_agents_list.from_files(place, found), "note": None}
+        return call(project_agents_list.with_platform, c, place, found, missing_app_state)
+    return list_of_agents(checked)
+
+
+def list_of_agents(read) -> dict:
+    try:
+        found = read_agents()
+    except HTTPException as e:
+        return {"agents": [], "note": None, "error": e.detail}
+    try:
+        return {**read(this_place(), found), "error": None}
+    except OSError as e:
+        raise HTTPException(500, f"讀不到 .vcstage/made-agents.json（{e.strerror}）。請關掉正在使用它的程式，再試一次。")
+
+
+@app.get("/api/chat/partner")
+def get_partner():
+    """The 聊天對象, and the agents that can take its place. new: only when partner.state is replaced."""
+    agents = read_agents()
+    if agents is None:   # an old project: the App of .env, without a name
+        return {"partner": None, "agents": []}
+    return {"partner": chat_agent(agents), "agents": chat_partner.everyone(AGENTS_FILE.parent, agents)}
+
+
+class PartnerBody(BaseModel):
+    app_id: int
+    name: str | None = None
+
+
+@app.post("/api/chat/partner")
+def set_partner(body: PartnerBody):
+    """和它聊: it writes only .vcstage/chat.json. The next call of the chat drops the open Session (chat_ids)."""
+    require_client()
+    with REPLY_LOCK:   # a message counts from its start, so its agent cannot change
+        if STATE.messages or STATE.reply is not None:
+            raise ApiError(409, "它正在回答。等它說完，或先按「停止」，才能換人。", "chat_running")
+        agents = read_agents()
+        try:
+            chosen = agents and chat_partner.choose(this_place(), agents, body.app_id, body.name)
+        except OSError as e:
+            raise ApiError(500, f"寫不了 .vcstage/chat.json（{e.strerror}）。請關掉正在使用它的程式，再試一次。", "not_written")
+    if not chosen:
+        raise ApiError(404, "這個專案沒有這個 agent 了。請再選一次。", "no_such_agent")
+    return {"ok": True, "partner": {**chosen, "state": chat_partner.OK}}
+
+
 @app.get("/api/oauth_links")
 def oauth_links():
     """這個 Space 裡要授權的 MCP Server 和 API 工具，以及每一項的授權還能不能用。
@@ -591,8 +672,8 @@ def check_one(run_check, space: int, item_id: int) -> dict:
 
 # --- chat
 # The platform gives the same 404 when only the Session is gone and when the App is deleted.
-SESSION_OR_APP_GONE = ("找不到這個對話，也可能是預設 agent 的 App 已經不在了。請按「新對話」再試一次。"
-                       "還是不行時，請到「Agent 設定」換成自己的 App。")
+SESSION_OR_APP_GONE = ("找不到這個對話，也可能是這個 agent 已經不在了。請按「新對話」再試一次。"
+                       "還是不行時，請換一個人聊，或打開「Agent 設定」。")
 
 
 def sse_error(text: str, code: str, details: dict | None = None) -> str:
@@ -640,9 +721,9 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
     except NetworkError as e:
         yield sse_error(str(e), "network", e.details)
     except ForbiddenError as e:
-        yield sse_error(default_problem(403), "config", e.details)
+        yield sse_error(chat_problem(403).detail, "config", e.details)
     except NotFoundError as e:   # the Session of the settings test is new, so there only the App can be gone
-        yield sse_error(default_problem(404) if throwaway else SESSION_OR_APP_GONE, "config", e.details)
+        yield sse_error(chat_problem(404).detail if throwaway else SESSION_OR_APP_GONE, "config", e.details)
     except MitacError as e:
         yield sse_error(str(e), "agent", e.details)
     finally:
@@ -677,7 +758,8 @@ class ReplyResponse(StreamingResponse):
 
 def error_stream(e: HTTPException) -> StreamingResponse:
     # 403 and 404: this account cannot use the App of the agent
-    code = {401: "auth", 400: "config", 403: "config", 404: "config", 502: "network"}.get(e.status_code, "agent")
+    code = {401: "auth", 400: "config", 403: "config", 404: "config", 409: "partner_changed",
+            502: "network"}.get(e.status_code, "agent")
     return StreamingResponse(iter([sse_error(e.detail, code, getattr(e, "details", None))]),
                              media_type="text/event-stream")
 
@@ -687,6 +769,7 @@ class ChatBody(BaseModel):
     test: bool = False  # Agent 設定第 4 步：用一個新的 Session，不影響右邊的對話
     reply_id: str | None = None   # the browser's id of this reply; 停止 sends the same id
     after_stop: bool = False   # the last turn was stopped: the Remote Agent gets the note (VC-109)
+    app_id: int | None = None   # the App of the 聊天對象 on the screen. Another tab can have changed it
 
 
 class StopBody(BaseModel):
@@ -705,7 +788,7 @@ class SessionBody(BaseModel):
 def sessions():
     c = require_client()
     space, app_id = chat_ids()
-    found = call_default(c.list_sessions, space, app_id)
+    found = call_chat(c.list_sessions, space, app_id)
     # 不給臨時 Session：右邊會打開最新的 Session，可能剛好是網頁提問的（docs/adr/0008）
     return {"sessions": [s for s in found if not s["id"].startswith(PAGE_PREFIX)], "current": STATE.chat_session}
 
@@ -745,14 +828,16 @@ def chat(body: ChatBody, request: Request):
     try:
         c = require_client()
         space, app_id = chat_ids()
+        if body.app_id is not None and body.app_id != app_id:
+            raise ApiError(409, "你在另一個分頁換人了。請再看一次和誰聊。", "partner_changed")
         after_stop = body.after_stop and not body.test   # no note for the settings test
         if body.test:
-            session_id = call_default(c.create_session, space, app_id, "設定測試")
+            session_id = call_chat(c.create_session, space, app_id, "設定測試")
         else:
             if not STATE.chat_session:
                 after_stop = False   # no note for the first message of a new Session
                 name = " ".join(body.message.split())[:SESSION_NAME_LEN] or "舞台對話"
-                use_session(call_default(c.create_session, space, app_id, name), (space, app_id))
+                use_session(call_chat(c.create_session, space, app_id, name), (space, app_id))
             session_id = STATE.chat_session
     except HTTPException as e:
         return error_stream(e)
@@ -957,7 +1042,7 @@ async def ask_for_connection_test(question: str, page: WaitingPage, on_start, on
         raise PageQuestionError("not_logged_in")
     try:
         space, app_id = await page.run(require_ids)
-    except HTTPException as e:   # no agent, an agent with no App, or a broken agent 名單
+    except HTTPException as e:   # no agent, one that is gone, one with no App, or a broken agent 名單
         raise PageQuestionError("no_chat_agent", e.detail) from e
     try:
         await page_question.ask(c, space, app_id, question, page, on_start, on_item)
@@ -965,7 +1050,7 @@ async def ask_for_connection_test(question: str, page: WaitingPage, on_start, on
         if e.code == "not_logged_in" and STATE.client is c:   # the student can have a new login by now
             STATE.client, STATE.chat_session = None, None
         if e.code in ("agent_no_access", "agent_not_found"):
-            raise PageQuestionError(e.code, await page.run(default_problem, e.status)) from e
+            raise PageQuestionError(e.code, (await page.run(chat_problem, e.status)).detail) from e
         raise
 
 

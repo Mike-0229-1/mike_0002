@@ -97,6 +97,22 @@ main{flex:1;min-width:0;height:100vh;display:flex;flex-direction:column;position
 .agentlist li:first-child{border-top:none}
 .pick{display:flex;align-items:center;gap:8px;cursor:pointer;overflow-wrap:anywhere}
 .agentfields{padding:10px 0 4px 22px}
+/* step 2: the agents of this project */
+.sethead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;
+         margin:14px 0 8px;padding-top:12px;border-top:1px solid var(--line)}
+.sethead h3{font-size:14px;font-weight:650;margin:0}
+.card .made{list-style:none;padding:0;margin:8px 0 0;border:1px solid var(--line);border-radius:8px}
+.made li{padding:9px 12px;border-top:1px solid var(--line)}
+.made li:first-child{border-top:none}
+.made .who{font-size:14px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.made p{margin:2px 0 0;overflow-wrap:anywhere}
+.made .does{color:var(--ink)}
+.made .small{font-size:12px}
+.made .row{margin-top:7px;gap:8px}
+.badge{font-size:12px;font-weight:600;border-radius:99px;padding:1px 9px;white-space:nowrap;
+       color:var(--ink);background:var(--warn-soft);box-shadow:inset 0 0 0 1px var(--warn)}
+.card .nobody{padding:12px;border:1px dashed var(--line2);border-radius:8px}
+.save.ghost.talk{color:var(--accent);border-color:var(--accent)}
 /* step 3: one row for each MCP Server or API tool */
 .authgrp{margin:10px 0}
 .authh{font-size:12px;font-weight:600;color:var(--ink2);margin-bottom:4px}
@@ -178,6 +194,34 @@ body.needs-login #relogin{flex:1}
 body.needs-login .composer{opacity:.4;pointer-events:none}
 #dock-close{background:none;border:1px solid var(--line2);border-radius:6px;color:var(--ink2);
             width:24px;height:24px;cursor:pointer;font-size:14px;line-height:1}
+/* 和誰聊: the agent of the chat, and the menu to change it */
+.whobar{position:relative;padding:10px 2px 0}
+.whobar:empty{display:none}
+.whobar .line{display:flex;align-items:center;gap:8px}
+.whobar .lab{font-size:12.5px;color:var(--ink2);white-space:nowrap}
+.whobtn{flex:1;min-width:0;display:flex;justify-content:space-between;gap:8px;text-align:left;font:inherit;font-weight:600;
+        color:var(--ink);background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:6px 11px;
+        cursor:pointer;overflow-wrap:anywhere}
+.whobtn:hover{border-color:var(--accent)}
+.whobtn:disabled{cursor:default;color:var(--ink2);background:var(--bg);border-style:dashed}
+.whobar p{font-size:12.5px;color:var(--ink2);margin-top:6px}
+.whomenu{position:absolute;left:2px;right:2px;top:calc(100% + 5px);z-index:20;background:var(--panel);
+         border:1px solid var(--line2);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.22);padding:5px;
+         max-height:min(420px,60vh);overflow-y:auto}
+.whomenu[hidden]{display:none}
+.whomenu button{display:grid;grid-template-columns:18px minmax(0,1fr);width:100%;text-align:left;font:inherit;color:var(--ink);
+                background:none;border:0;border-radius:7px;padding:7px 8px;cursor:pointer;overflow-wrap:anywhere}
+.whomenu button:hover,.whomenu button:focus,.talkto button:hover{background:var(--accent-soft)}
+.whomenu button[aria-disabled=true]{cursor:default;color:var(--ink2);background:none}
+.whomenu i{font-style:normal;color:var(--accent);font-weight:700}
+.whomenu small{display:block;font-size:12px;color:var(--ink2)}
+.whobtn:focus-visible,.whomenu button:focus-visible,.talkto button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+body.needs-login .whobar{display:none}
+.talkto{margin-top:10px;border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:var(--panel)}
+.talkto button{display:block;width:100%;text-align:left;font:inherit;color:var(--ink);background:none;border:0;
+               border-top:1px solid var(--line);padding:9px 12px;cursor:pointer;overflow-wrap:anywhere}
+.talkto button:first-child{border-top:0}
+.composer input:disabled{opacity:.55}
 .sesshead{display:flex;align-items:center;gap:8px;padding:8px 2px 0}
 .sessbtn{background:var(--panel);border:1px solid var(--line2);border-radius:7px;color:var(--ink2);
          padding:5px 11px;font-size:12.5px;cursor:pointer}

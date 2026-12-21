@@ -1,4 +1,4 @@
-"""The agent 名單 in agents.json, and the 預設 agent that the chat uses (docs/design/page-question.md, sections 4 and 5).
+"""The agent 名單 in agents.json, and how the chat uses it before the student chooses a 聊天對象 (docs/design/page-question.md, sections 4 and 5).
 The list can be empty, and 儲存 leaves the agents that this project made (docs/design/make-agent.md, 2.5 and 11.1)."""
 
 import json
@@ -251,10 +251,12 @@ def test_a_default_agent_with_no_app_cannot_chat(project):
     assert project.chat()[-1] == {"done": True}
 
 
-def test_another_app_behind_the_default_agent_drops_the_open_session(project):
+def test_another_app_of_the_chat_drops_the_open_session(project):
     project.write(a_list(PIRATE, TEACHER))
     project.chat()
     project.write(a_list({**PIRATE, "app_id": 90}, TEACHER))   # as a git pull does, with no restart
+    assert project.asked("run_sse") == [(2, 76, "s1")]
+    this_computer().post("/api/chat/partner", json={"app_id": 90})   # the chat never changes by itself
 
     assert this_computer().get("/api/sessions").json()["current"] is None
     project.chat()
@@ -275,6 +277,7 @@ def test_a_reopened_session_is_dropped_too(project):
     this_computer().post("/api/session/open", json={"session_id": "old"})
     assert this_computer().get("/api/sessions").json()["current"] == "old"
     project.write(a_list({**PIRATE, "app_id": 90}))
+    this_computer().post("/api/chat/partner", json={"app_id": 90})
     assert this_computer().get("/api/sessions").json()["current"] is None
 
 
@@ -367,9 +370,8 @@ def test_a_save_does_not_write_over_a_broken_list(project):
 NOBODY = pytest.mark.parametrize("agents", [[], [PIRATE, TEACHER]], ids=["an empty list", "no default"])
 
 
-@NOBODY
-def test_with_no_agent_to_chat_with_everything_opens_and_says_what_to_do(project, agents):
-    project.write(a_list(*agents, default=""))
+def test_with_no_agent_to_chat_with_everything_opens_and_says_what_to_do(project):
+    project.write(a_list(default=""))
 
     status = project.status()
     assert (status["space_id"], status["app_id"], status["agent"]) == ("2", "", "")

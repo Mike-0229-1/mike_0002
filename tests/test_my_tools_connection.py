@@ -1,4 +1,4 @@
-"""工具連線 on the 我的工具 page: the three states, and 測試連線 with the 預設 agent (docs/adr/0009)."""
+"""工具連線 on the 我的工具 page: the three states, and 測試連線 with the 聊天對象 (docs/adr/0009)."""
 
 import asyncio
 import gc
@@ -185,6 +185,29 @@ def test_the_test_has_a_temporary_session_and_leaves_the_chat_alone(run_app, pla
         assert platform.sessions == set()
         assert platform.created[0].startswith("page-")   # GET /api/sessions leaves these out
         assert server.STATE.chat_session == "stage-1"
+
+    run_app(while_open)
+
+
+def test_the_test_asks_the_partner_of_the_chat(run_app, platform, monkeypatch):
+    monkeypatch.setenv("MITAC_BASE_URL", "http://platform.test")
+    monkeypatch.setenv("MITAC_EMAIL", "student@example.com")
+    agents = [{"name": name, "purpose": "", "app_id": app_id, "app_name": name} for name, app_id in (("海盜", 76), ("老師", 81))]
+    server.AGENTS_FILE.write_text(json.dumps({"space_id": 2, "default": "海盜", "agents": agents}), encoding="utf-8")
+    asked, create = [], server.STATE.client.create_session
+    monkeypatch.setattr(server.STATE.client, "create_session",
+                        lambda space, app_id, *more, **named: asked.append(app_id) or create(space, app_id, *more, **named))
+    platform.events = [USES_LIST, SAYS_DONE]
+    platform.on_question = lambda: call_tool_port(run_app.root)
+
+    def while_open():
+        this_computer().post("/api/chat/partner", json={"app_id": 81})
+        assert press_test().json()["state"] == "connected"
+        assert asked == [81]
+        server.AGENTS_FILE.write_text(json.dumps({"space_id": 2, "default": "海盜", "agents": agents[:1]}), encoding="utf-8")
+        answer = press_test().json()
+        assert answer["ok"] is False and "「老師」不在了。請換一個人聊" in answer["message"]
+        assert asked == [81]   # nobody takes its place
 
     run_app(while_open)
 

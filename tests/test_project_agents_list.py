@@ -1,0 +1,245 @@
+"""The list of the agents of this project in step 2 (docs/design/make-agent.md, sections 3 and 15.1)."""
+
+import json
+
+import pytest
+from clients import another_computer, this_computer
+from fake_platform import FakePlatform
+
+from shell import agent_files, server
+from shell.agent_files import Settings
+
+SNACK = Settings("點心師傅", "推薦點心", "你會做點心")
+
+
+class Project:
+    def __init__(self, root, platform):
+        self.root, self.platform = root, platform
+        self.place = agent_files.Place("http://platform.test", "student@example.com", root)
+
+    def settings(self, file="snack", text=None):
+        path = self.root / "agents" / f"{file}.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text or agent_files.as_text(SNACK), encoding="utf-8")
+
+    def make(self, file="snack", **more):
+        """An agent that is on the platform, with its Agent 設定, its 建立記錄 and its place in the 名單."""
+        name = f"{file}_k3f9a2c7"
+        texts = {"description": "點心師傅：推薦點心", "instruction": "你會做點心"}
+        self.platform.agents[104] = {"id": 104, "name": name, "type": "llm", **texts}
+        self.platform.apps[90] = {"id": 90, "name": name, "parent_agent_id": 104}
+        self.settings(file)
+        agent_files.write_record(self.root, file, {
+            "space_id": 2, "agent_id": 104, "platform_name": name, "app_id": 90, "sent": vars(SNACK),
+            "platform": texts, "mcp_id": 3, "tool_names": ["list_my_tools", "use_my_tool"], "made_mcp_entry": True,
+            "tools_waiting": False, **more})
+        self.list({"name": "點心師傅", "purpose": "推薦點心", "app_id": 90, "app_name": name, "agent_id": 104,
+                   "agent_name": name})
+
+    def list(self, *agents, space_id=2):
+        server.AGENTS_FILE.write_text(json.dumps({"space_id": space_id, "default": "", "agents": agents}), encoding="utf-8")
+
+    def work(self, kind="make", file="snack"):
+        agent_files.put_work(self.place, {"kind": kind, "file": file, "space_id": 2, "sent": vars(SNACK)})
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    platform = FakePlatform()
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    monkeypatch.setattr(server, "AGENTS_FILE", tmp_path / "agents.json")
+    for name, value in (("BASE_URL", "http://platform.test"), ("EMAIL", "student@example.com"), ("SPACE_ID", ""),
+                        ("APP_ID", "")):
+        monkeypatch.setenv(f"MITAC_{name}", value)
+    monkeypatch.setattr(server.STATE, "client", platform.client())
+    yield Project(tmp_path, platform)
+    platform.stop()
+
+
+def listed(check=False):
+    answer = this_computer().get("/api/project-agents" + ("/check" if check else ""))
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def only(check=False):
+    [agent] = listed(check)["agents"]
+    return agent
+
+
+# --- from the files
+
+
+def test_a_new_project_has_an_empty_list(project):
+    assert listed() == listed(check=True) == {"agents": [], "note": None, "error": None}
+
+
+def test_a_made_agent_shows_its_name_and_purpose_and_can_chat(project):
+    project.make()
+    for agent in (only(), only(check=True)):
+        assert (agent["file"], agent["name"], agent["purpose"]) == ("snack", "點心師傅", "推薦點心")
+        assert (agent["state"], agent["label"], agent["notes"]) == ("latest", "", [])
+        assert (agent["app_id"], agent["can_chat"], agent["can_continue"]) == (90, True, False)
+
+
+def test_half_done_work_can_go_on(project):
+    project.settings()
+    project.work()
+    agent = only()
+    assert (agent["name"], agent["state"], agent["can_continue"], agent["can_chat"]) == ("點心師傅", "half", True, False)
+
+
+def test_a_broken_file_says_the_line_and_the_reason_and_its_agent_still_chats(project):
+    project.make()
+    project.settings(text="---\n名字：點心師傅\n用途：推薦點心\n顏色：紅\n---\n你會做點心\n")
+    agent = only()
+    assert (agent["state"], agent["can_chat"]) == ("broken", True)
+    assert "snack.md" in agent["text"] and "第 4 行的「顏色」不能用" in agent["text"]
+
+
+def edit(project):
+    project.settings(text="---\n名字：點心師傅\n用途：推薦飲料\n---\n你會做點心\n")
+
+
+FILE_STATES = {
+    "not_sent": lambda project: ((project.root / "agents" / "snack.record.json").unlink(), project.list()),
+    "changed": edit,
+    "not_listed": lambda project: project.list(),
+    "file_gone": lambda project: (project.root / "agents" / "snack.md").unlink(),
+    "other_space": lambda project: project.list(space_id=3),
+    "half_updated": lambda project: project.work("update"),
+    "half_deleted": lambda project: project.work("delete"),
+}
+
+
+@pytest.mark.parametrize("state, change", FILE_STATES.items(), ids=FILE_STATES.keys())
+def test_a_state_of_the_second_batch_says_that_it_is_not_ready(project, state, change):
+    project.make()
+    change(project)
+    agent = only()
+    assert (agent["state"], agent["can_continue"]) == (state, False)
+    assert state == "file_gone" or "這個還沒做好" in agent["text"]
+    assert agent["can_chat"] is (state not in ("not_sent", "other_space"))
+
+
+def test_a_broken_record_shows_its_reason_and_the_agent_still_chats(project):
+    project.make()
+    (project.root / "agents" / "snack.record.json").write_text("{", encoding="utf-8")
+    agent = only()
+    assert (agent["state"], agent["can_chat"]) == ("record_broken", True)
+    assert "建立記錄（snack.record.json）壞了" in agent["text"]
+
+
+def test_a_record_that_git_took_away_is_still_known_on_this_computer(project):
+    project.make()
+    agent_files.put_made(project.place, "snack", agent_files.read_record(project.root, "snack"))
+    (project.root / "agents" / "snack.record.json").unlink()
+    assert (only()["state"], only()["can_chat"]) == ("latest", True)
+
+
+def test_a_connected_agent_can_only_be_used(project):
+    project.list({"name": "出題老師", "purpose": "出選擇題", "app_id": 81, "app_name": "quiz_teacher"},
+                 {"name": "空的", "purpose": "", "app_id": None, "app_name": ""})
+    teacher, empty = listed()["agents"]
+    assert (teacher["file"], teacher["state"], teacher["can_chat"]) == (None, "ready", True)
+    assert (empty["state"], empty["can_chat"]) == ("not_chosen", False)
+
+
+def test_a_broken_list_gives_the_reason(project):
+    server.AGENTS_FILE.write_text("{", encoding="utf-8")
+    assert "agent 名單（agents.json）壞了" in listed()["error"]
+
+
+# --- with the platform
+
+
+PLATFORM_STATES = {
+    "gone": lambda platform: platform.agents.clear(),
+    "app_gone": lambda platform: platform.apps.pop(90),
+    "other_agent": lambda platform: platform.agents[104].update(name="somebody_else"),
+    "platform_changed": lambda platform: platform.agents[104].update(instruction="你會唱歌"),
+}
+
+
+@pytest.mark.parametrize("state, change", PLATFORM_STATES.items(), ids=PLATFORM_STATES.keys())
+def test_the_check_adds_what_the_platform_says(project, state, change):
+    project.make()
+    change(project.platform)
+    if state == "app_gone":   # the App is not in the list, and the platform has no Sessions of it
+        project.platform.failures["sessions"] = (404, {})
+    agent = only(check=True)
+    assert agent["state"] == state and "這個還沒做好" in agent["text"]
+    assert agent["can_chat"] is (state not in ("gone", "app_gone"))
+    assert only()["state"] == "latest"
+    assert project.platform.sent == []   # the list changes nothing
+
+
+def test_an_app_that_the_account_cannot_use(project):
+    project.make()
+    project.platform.apps.pop(90)
+    project.platform.failures["sessions"] = (403, {})
+    assert (only(check=True)["state"], only(check=True)["can_chat"]) == ("no_access", False)
+
+
+def test_no_answer_never_means_that_an_agent_is_gone(project):
+    project.make()
+    project.platform.failures["GET", "/apps"] = (500, {})
+    answer = listed(check=True)
+    assert (answer["agents"], "連不到平台" in answer["note"]) == (listed()["agents"], True)
+
+    project.platform.failures = {("GET", "/agents/104"): (500, {})}
+    agent = only(check=True)
+    assert (agent["state"], agent["can_chat"], "連不到平台" in agent["notes"][0]) == ("latest", True, True)
+
+
+def test_an_agent_that_the_account_cannot_read_still_chats(project):
+    project.make()
+    project.platform.failures["GET", "/agents/104"] = (403, {})
+    agent = only(check=True)
+    assert (agent["state"], agent["can_chat"], agent["notes"]) == ("latest", True, ["你的帳號不能改它。"])
+
+
+def test_a_closed_space_says_so(project):
+    project.make()
+    project.platform.failures["GET", "/apps"] = (403, {})
+    answer = listed(check=True)
+    assert "Space" in answer["note"] and answer["agents"][0]["state"] == "no_access"
+
+
+VANS = [{"id": 3, "mcp_name": "x", "url": "https://mcp.vanscoding.com/mcp"}]
+NO_TOOLS = {
+    "no server": ([], [], {}, "沒有 vans-mcp"),
+    "no authorization": (VANS, [], {("GET", "/tools"): (428, {})}, "第 3 步授權"),
+    "not open for this account": (VANS, ["calendar"], {}, "還沒有開放「我的工具」"),
+    "an error": (VANS, [], {("GET", "/tools"): (500, {})}, "現在接不上工具"),
+}
+
+
+@pytest.mark.parametrize("servers, tools, failures, reason", NO_TOOLS.values(), ids=NO_TOOLS.keys())
+def test_an_agent_without_tools_says_why(project, servers, tools, failures, reason):
+    project.make(tools_waiting=True, tool_names=[], mcp_id=None, made_mcp_entry=False)
+    project.platform.mcp_servers, project.platform.mcp_tools[3] = servers, tools
+    project.platform.failures = failures
+    assert only()["notes"] == ["它可以聊天，但是還沒接上工具。"]
+    agent = only(check=True)
+    assert (agent["state"], agent["can_chat"]) == ("tools_waiting", True)
+    assert reason in agent["notes"][0] and "再按" not in agent["notes"][0]
+
+
+# --- who can read it
+
+
+def test_the_check_needs_a_login_and_both_need_this_computer(project, monkeypatch):
+    for path in ("/api/project-agents", "/api/project-agents/check"):
+        assert another_computer().get(path).json()["code"] == "not_this_computer"
+    monkeypatch.setattr(server.STATE, "client", None)
+    project.make()
+    assert only()["name"] == "點心師傅"
+    assert this_computer().get("/api/project-agents/check").status_code == 401
+
+
+def test_an_old_login_ends(project):
+    project.make()
+    project.platform.failures["GET", "/agents/104"] = (401, {})
+    assert this_computer().get("/api/project-agents/check").status_code == 401
+    assert server.STATE.client is None
