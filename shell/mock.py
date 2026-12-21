@@ -136,6 +136,10 @@ class MockClient:
         return [{"id": agent["id"], "name": agent["name"], "description": agent["description"]}
                 for agent in self.made.agents.values() if agent["space"] == space_id and name in (None, agent["name"])]
 
+    def list_all_agents(self, space_id: int, can_chat: bool = False, step: str = "") -> tuple[list[dict], bool]:
+        parents = {app.get("parent_agent_id") for app in self.made.apps.values()}
+        return [agent for agent in self.list_agents(space_id) if not can_chat or agent["id"] in parents], False
+
     def get_agent(self, space_id: int, agent_id: int, step: str = "") -> dict:
         return self.made.find(self.made.agents, space_id, agent_id)
 
@@ -175,7 +179,7 @@ class MockClient:
     def list_mcp_tools(self, space_id: int, mcp_id: int, step: str = "") -> list[str]:
         if not self._connected(space_id, "mcp", mcp_id):
             raise MitacError("還沒有授權。", status=428)
-        return list(MY_TOOL_NAMES)
+        return [*MY_TOOL_NAMES, "create_event", "send_email"]
 
     def list_connectable(self, space_id: int) -> dict:
         data = {"w1": [{"server_id": 5, "server_name": "Google Calendar API（模擬）", "connected": False}],

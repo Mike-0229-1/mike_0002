@@ -30,11 +30,11 @@ def same_settings(one: dict, other: dict) -> bool:
     return all(same_text(one[key], other[key]) for key in FIELD_NAMES)
 
 
-def was_changed(agent: dict, record: dict, settings: Settings | None) -> bool:
+def was_changed(agent: dict, record: dict, settings: Settings | None, work: dict | None = None) -> bool:
     """Did somebody change the agent on the platform? Not when it has what VCStage read last, or what the file says."""
     now = texts_now(agent)
     known = same_texts(now, record["platform"]) or settings is not None and has_settings(agent, record, settings)
-    return not known or bool(lost_names(agent, record))
+    return not known or bool(lost_names(agent, record, work))
 
 
 def has_settings(agent: dict, record: dict, settings: Settings) -> bool:
@@ -43,10 +43,11 @@ def has_settings(agent: dict, record: dict, settings: Settings) -> bool:
         or same_settings(asdict(from_platform(agent, record, settings)), asdict(settings))
 
 
-def lost_names(agent: dict, record: dict) -> list[str]:
+def lost_names(agent: dict, record: dict, work: dict | None = None) -> list[str]:
     """The tools that VCStage added and that the platform does not have any more. Without an answer about the tools,
-    or about which ones the vans-mcp has, nobody knows, so nothing is lost."""
-    if "tools" not in agent:
+    or about which ones the vans-mcp has, nobody knows, so nothing is lost.
+    work: the half-done work. When it sent tools, VCStage can have taken them out itself."""
+    if "tools" not in agent or work and "tools_before" in work:
         return []
     entries = (agent["tools"] or {}).get("mcps") or []
     entry = next((entry for entry in entries if entry.get("mcp_id") == record.get("mcp_id")), None)

@@ -1,4 +1,4 @@
-"""The button "send" of a row: 繼續, 看差別 and so on (docs/design/make-agent.md, section 4.2).
+"""The button "send" of a row: 繼續, 看差別, 接上工具 and so on (docs/design/make-agent.md, section 4.2).
 
 The state of the agent says which window opens, not the address of the window.
 """

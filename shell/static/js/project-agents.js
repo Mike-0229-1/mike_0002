@@ -28,7 +28,8 @@ function projectRow(a, i, ready, firstUnused){
     ? `<button class="save ghost small nologin" onclick="goToLogin()">先登入</button>` : "";
   const buttons = (ready ? change(true) + talk + change(false) : login)
     + (a.to_copy ? `<button class="save ghost small nologin" onclick="copyForAgent(this, SET.project[${i}].to_copy)">複製給 Coding Agent</button>` : "");
-  return `<li>${firstUnused ? `<p class="sub">還沒有網頁用到</p>` : ""}<span class="who">${esc(a.name)}</span>${a.label ? ` <span class="badge">${esc(a.label)}</span>` : ""}
+  return `<li>${firstUnused ? `<p class="sub">還沒有網頁用到</p>` : ""}<span class="who">${esc(a.name)}</span>${
+      a.other_project ? ` <span class="no">（別的專案做的）</span>` : ""}${a.label ? ` <span class="badge">${esc(a.label)}</span>` : ""}
     ${a.purpose ? `<p class="does">${esc(a.purpose)}</p>` : ""}
     ${[a.text, ...a.notes].filter(Boolean).map(text => `<p class="small">${esc(text)}</p>`).join("")}
     ${pagesOfAgent(a)}
@@ -56,7 +57,7 @@ function renderProjectAgents(){
 
 // During a reply nobody can change the agent of the chat. dock.js calls this when that changes.
 function syncTalkButtons(){
-  document.querySelectorAll("#project-agents .talk").forEach(button => { button.disabled = busy(); });
+  document.querySelectorAll("#project-agents .talk, #space-agents .talk").forEach(button => { button.disabled = busy(); });
   document.querySelectorAll("#project-agents .talk-why").forEach(text => {
     text.hidden = !SENDING; text.textContent = waitToSwitch();
   });
@@ -65,7 +66,8 @@ function syncTalkButtons(){
 // Read the list again: first from the files, then with what the platform says. Call it after each change of an agent.
 let PROJECT_READ = 0;   // only the newest read may show its answer
 let PROJECT_CHECK = null;   // the last question to the platform
-async function loadProjectAgents(){
+// query: "" uses the answers that VCStage has. "?opened=1" and "?again=1": server.py, check_project_agents.
+async function loadProjectAgents(query = ""){
   const read = ++PROJECT_READ;
   const show = (r, failed) => {
     if (read !== PROJECT_READ) return false;
@@ -78,11 +80,13 @@ async function loadProjectAgents(){
   const files = await getJSON("/api/project-agents");
   if (files.ok && read === PROJECT_READ) SET.projectFiles = files.data.agents;
   if (!show(files, files.data.error || "讀不到清單。") || !STATUS || !STATUS.logged_in || files.data.error) return;
-  PROJECT_CHECK = getJSON("/api/project-agents/check");
+  if (read === PROJECT_READ && files.data.space) showSpaceAgents(files);
+  PROJECT_CHECK = getJSON("/api/project-agents/check" + query);
   const checked = await PROJECT_CHECK;
   if (read === PROJECT_READ && checked.status === 401) return handleAuthFail(checked);
+  if (read === PROJECT_READ) showSpaceAgents(checked);
   show(checked, "現在連不到平台，所以先照專案裡的檔案顯示。");
-  renderWhoBar();
+  renderWhoBar(); loadPartnerTools();
 }
 
 // agents-change of the stage events: a file of the agents changed, or a page asks another agent now.
@@ -99,9 +103,10 @@ async function projectFilesChanged(){
   const rows = files.data.agents;
   SET.project = rows.map(withPlatformAnswer);
   SET.projectFiles = rows; SET.pages = files.data.pages; SET.window = files.data.window;
+  if (files.data.space) SET.space = {...files.data.space, agents: files.data.space.agents.map(withSpaceNotes)};
   if (!SET.dirty && list.ok && list.data.list){ SET.list = list.data.list; setDrafts(savedDrafts()); }
   renderSettings();
-  renderProjectAgents();   // also while the student types above the list
+  renderProjectAgents(); renderSpaceAgents();   // also while the student types above the list
 }
 
 const PAGE_FIELDS = ["used", "pages", "unnamed_pages", "maybe_pages", "unloaded_files"];

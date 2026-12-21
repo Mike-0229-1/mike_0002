@@ -11,12 +11,12 @@ from dataclasses import asdict, dataclass, replace
 from . import agent_files
 from .agent_compare import TITLES, last_sent, lost_names, platform_texts, texts_now, was_changed
 from .agent_files import Settings, same_text
+from .agent_tools import Found, find_tools
+from .agent_tools_send import Sending, Sent, check_tools
 from .agent_work import (Desk, Plan, Stop, check_file_name, default_model, no_such_file, not_ready_yet, stops,
                          success, write_agent)
 from .mitac import AuthError, MitacClient, MitacError, NetworkError, NotFoundError
 from .platform_errors import UPDATE_AGENT
-
-TOOLS_OUT = "平台上少了「我的工具」，這次還沒有接回去。"
 
 
 @dataclass(frozen=True)
@@ -81,15 +81,20 @@ def check_ready(record: dict, settings: Settings) -> None:
     """The changes that other tickets own."""
     if settings.name != record["sent"]["name"]:
         raise not_ready_yet("改名")
-    if settings.tools != record["sent"]["tools"]:
-        raise not_ready_yet("改工具")
 
 
 def update(desk: Desk, file: str, record: dict, settings: Settings, agent: dict) -> dict:
     """Send what is different, read it back, and write the files. agent: what the platform has now.
 
     Without a difference it sends nothing and only writes the files, for example after a PUT with no answer."""
-    client, target = desk.client, platform_texts(settings)
+    client, target, found = desk.client, platform_texts(settings), None
+    lost = lost_names(agent, record, agent_files.find_work(desk.place, file))
+    if lost:   # somebody took them out on the platform, so they wait again
+        record = {**record, "tools_waiting": True}
+    if settings.tools != record["sent"]["tools"]:   # before the first PUT: it can stop the work
+        found = check_tools(client, record["space_id"], settings.tools, record["mcp_id"])
+    elif record["tools_waiting"]:
+        found = find_tools(client, record["space_id"], settings.tools, record["mcp_id"])
     changes = changed_texts(record, target, texts_now(agent))
     after = agent
     if changes:
@@ -98,13 +103,26 @@ def update(desk: Desk, file: str, record: dict, settings: Settings, agent: dict)
     different = [title for key, title in TITLES.items()
                  if key in changes and not same_text(after.get(key) or "", target[key])]
     notes = [f"平台存的和你寫的不完全一樣：{'、'.join(different)}。"] if different else []
-    lost = lost_names(after, record)
-    if lost:   # somebody took them out on the platform. They wait again, as after a 建立 with no tools
-        notes.append(TOOLS_OUT)
-        record = {**record, "tool_names": [name for name in record["tool_names"] if name not in lost], "tools_waiting": True}
     record = {**record, "sent": {**record["sent"], **asdict(settings)}, "platform": texts_now(after)}
+    tools = send_tools(desk, file, record, agent, found) if found else Sent({})
+    record = {**record, **tools.fields}
     write_agent(client, desk.place, file, record)
-    return success(file, record, notes)
+    return success(file, record, notes + tools.notes, tools.details)
+
+
+def send_tools(desk: Desk, file: str, record: dict, agent: dict, found: Found) -> Sent:
+    """Connect the tools of record["sent"]. The half-done work remembers what the agent had before.
+
+    A new work has no file_version: the file is not the reason for it, so the row does not become half_updated."""
+    work = agent_files.find_work(desk.place, file) or {
+        "kind": "update", "file": file, "space_id": record["space_id"], "agent_id": record["agent_id"],
+        "platform_name": record["platform_name"], "sent": record["sent"]}
+
+    def save(**changes) -> None:
+        work.update(changes)
+        agent_files.put_work(desk.place, work)
+    return Sending(desk.client, record["space_id"], record["agent_id"], work, save, record).run(
+        agent.get("tools") or {}, record["sent"]["tools"], found)
 
 
 def changed_texts(record: dict, target: dict[str, str], now: dict[str, str]) -> dict[str, str]:
@@ -171,7 +189,7 @@ def retry(desk: Desk, file: str) -> dict:
     try:
         with stops(desk.client, mine.record["space_id"]):
             mine, agent = read_mine(desk, mine)
-            if was_changed(agent, mine.record, mine.settings):
+            if was_changed(agent, mine.record, mine.settings, mine.work):
                 raise Stop("platform_moved")
             return update(desk, file, mine.record, mine.settings, agent)
     except Stop as stop:

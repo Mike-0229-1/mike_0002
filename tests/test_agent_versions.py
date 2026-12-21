@@ -4,7 +4,7 @@ through the port of the window and the list. The rules are at the end."""
 import subprocess
 
 import pytest
-from test_edit_agent import NEW, Made, made  # noqa: F401 (fixture)
+from test_edit_agent import NEW, Made
 from window_project import FIELDS, folder, platform, project, row  # noqa: F401 (fixtures)
 
 from shell import agent_compare, agent_files, project_agents, server
@@ -12,6 +12,7 @@ from shell import agent_compare, agent_files, project_agents, server
 MEMBER = "你是一位很兇的海盜。"
 SEE_AND_MAKE = {"text": "看內容並建立", "do": "send"}
 SEE_AND_UPDATE = {"text": "看差別並更新", "do": "send"}
+ALL = "vans-mcp 全部"
 SEE = {"text": "看差別", "do": "send"}
 
 
@@ -28,9 +29,27 @@ def previous(made):
     return made.project.root / ".vcstage" / "previous-agents" / made.path.name
 
 
-def is_latest(made):
-    shown = row(check=True)
-    return shown["state"] == "tools_waiting" and row(check=False)["state"] == "tools_waiting"   # no vans-mcp in the Space
+def is_latest(_made):
+    return row(check=True)["state"] == row(check=False)["state"] == "latest"
+
+
+class MadeWithTools(Made):
+    def is_updated(self, result):
+        assert result["ok"], result
+        assert self.agent["description"] == f"海盜店長：{NEW['purpose']}"
+        assert self.record["sent"] == {**FIELDS, **NEW} and self.text() == agent_files.Settings(**{**FIELDS, **NEW})
+        assert self.project.names()["agents"][0]["purpose"] == NEW["purpose"]
+        return is_latest(self) and agent_files.all_work(server.this_place()) == []
+
+
+@pytest.fixture
+def made(project, platform):
+    platform.mcp_servers = [{"id": 3, "mcp_name": "vans-mcp", "url": "https://mcp.vanscoding.com/mcp"}]
+    platform.mcp_tools = {3: ["list_my_tools", "use_my_tool", "calendar"]}
+    platform.connected_mcps = {3}
+    made = MadeWithTools(project, platform)
+    assert made.record["tool_names"] == ["list_my_tools", "use_my_tool"] and is_latest(made)
+    return made
 
 
 # --- 看內容並建立
@@ -286,19 +305,8 @@ def test_a_file_that_is_in_use(made, monkeypatch):
 # --- a tool that somebody took out on the platform
 
 
-@pytest.fixture
-def with_tools(project, platform):
-    platform.mcp_servers = [{"id": 3, "mcp_name": "vans-mcp", "url": "https://mcp.vanscoding.com/mcp"}]
-    platform.mcp_tools = {3: ["list_my_tools", "use_my_tool", "other"]}
-    platform.connected_mcps = {3}
-    made = Made(project, platform)
-    assert made.record["tool_names"] == ["list_my_tools", "use_my_tool"] and row()["state"] == "latest"
-    return made
-
-
-@pytest.mark.parametrize("left", [["use_my_tool", "other"], None], ids=["one", "all"])
-def test_use_the_platform_with_fewer_tools(with_tools, left):
-    made = with_tools
+@pytest.mark.parametrize("left", [["use_my_tool", "calendar"], None], ids=["one", "all"])
+def test_use_the_platform_with_fewer_tools(made, left):
     made.agent["tools"] = {"mcps": [{"mcp_id": 3, "tool_filter": left}] if left else []}
     assert row()["state"] == "platform_changed"
     plan, text = open_row(made), made.path.read_bytes()
@@ -309,13 +317,80 @@ def test_use_the_platform_with_fewer_tools(with_tools, left):
     assert (row()["state"], row()["notes"]) == ("latest", [])
 
 
-def test_use_the_project_says_that_the_tools_are_not_there(with_tools):
-    made = with_tools
+def test_use_the_project_puts_the_tools_back(made):
+    tools = made.agent["tools"]
     made.agent.update(tools={"mcps": []}, instruction=MEMBER)
-    result = press(made, open_row(made), "use_project")
-    assert result["ok"] and "這次還沒有接回去" in result["notes"][0]
-    assert (made.record["tools_waiting"], made.record["tool_names"]) == (True, [])
-    assert row()["state"] == "tools_waiting"
+    assert press(made, open_row(made), "use_project")["ok"]
+    assert made.agent["tools"] == tools and made.agent["instruction"] == FIELDS["personality"]
+    assert is_latest(made)
+
+
+def test_the_tools_that_vcstage_changes_itself_are_not_a_change_of_a_member(made, platform):
+    assert made.save(tools=ALL)["ok"] and made.agent["tools"]["mcps"][0]["tool_filter"][-1] == "calendar"
+
+    def refuse(method, path, body):
+        if method == "PUT":
+            platform.failures["GET", f"/agents/{made.number}"] = (500, {})
+    platform.refuse = refuse   # the tools change, and nobody can read it back
+    assert not made.save()["ok"]
+    platform.failures.clear()
+    platform.refuse = lambda *_: None
+    assert made.agent["tools"]["mcps"][0]["tool_filter"] == ["list_my_tools", "use_my_tool"]
+    assert row()["state"] == "half_updated" and open_row(made)["window"] == "continue"
+    assert made.again()["ok"] and is_latest(made)
+
+
+# --- the student chooses other tools in the preview (sections 2.3 and 7.1)
+
+
+def test_other_tools_change_only_their_line_of_the_file(made):
+    text = "---\r\n工具 : 我的工具\r\n用途：新的\r\n\r\n名字：海盜店長\r\n---\r\n\r\n你是一位海盜。\r\n"
+    made.path.write_bytes(text.encode())
+    plan = open_row(made)
+    assert press(made, plan, "send", fields={"tools": ALL})["ok"]
+    assert made.path.read_bytes() == text.replace("工具 : 我的工具", f"工具：{ALL}").encode()
+    assert previous(made).read_bytes() == text.encode()
+    assert made.agent["tools"]["mcps"][0]["tool_filter"] == ["list_my_tools", "use_my_tool", "calendar"]
+    assert is_latest(made)
+
+
+def test_a_file_without_the_line_gets_it_under_the_purpose(project, platform):
+    path = agent_files.settings_path(project.root, "pirate")
+    path.parent.mkdir()
+    path.write_bytes("\ufeff---\n用途：聊天\n名字：海盜店長\n---\n用途：是個性\n".encode())
+    platform.mcp_servers = [{"id": 3, "mcp_name": "vans-mcp", "url": "https://mcp.vanscoding.com/mcp"}]
+    platform.mcp_tools = {3: ["calendar"]}
+    result = project.answer(project.plan("send", "pirate"), "send", space_id=2, fields={"tools": ALL})
+    assert result["ok"] and platform.agents[result["agent_id"]]["tools"]["mcps"][0]["tool_filter"] == ["calendar"]
+    assert path.read_bytes() == f"\ufeff---\n用途：聊天\n工具：{ALL}\n名字：海盜店長\n---\n用途：是個性\n".encode()
+
+
+@pytest.mark.parametrize("tools, code", [(ALL, "need_auth"), ("別的", "fields_wrong")])
+def test_tools_that_cannot_be_used_change_nothing(made, platform, tools, code):
+    made.write(**NEW)
+    plan = open_row(made)
+    platform.failures["GET", "/mcp_servers/3/tools"] = (428, {})
+    assert made.nothing_changed(lambda: press(made, plan, "send", fields={"tools": tools}))["code"] == code
+
+
+def test_the_tools_of_a_new_file_wait_when_the_student_uses_the_platform(made):
+    plan = differ(made, tools=ALL)
+    assert press(made, plan, "use_platform")["ok"]
+    assert (made.text().tools, made.record["sent"]["tools"], row()["state"]) == (ALL, FIELDS["tools"], "changed")
+
+
+# --- the tools wait, and somebody changed the platform
+
+
+def test_the_tools_wait_until_the_student_chose_a_version(made):
+    path = agent_files.record_path(made.project.root, made.file)
+    agent_files.write_record(made.project.root, made.file, {**made.record, "tools_waiting": True})
+    assert path.exists() and open_row(made)["window"] == "connect"
+    old = open_row(made)
+    made.agent["instruction"] = MEMBER
+    assert open_row(made)["window"] == "different"
+    result = made.nothing_changed(lambda: press(made, old, "go_on"))
+    assert (result["code"], result["plan"]["window"]) == ("platform_moved", "different")
 
 
 # --- 修改, when the platform or the file changed
@@ -474,7 +549,7 @@ def test_only_the_record_goes_back(made):
     old = agent_files.record_path(made.project.root, made.file).read_bytes()
     made.save(**NEW)
     agent_files.record_path(made.project.root, made.file).write_bytes(old)
-    assert row(check=True)["state"] == "tools_waiting"
+    assert row(check=True)["state"] == "latest"
     assert open_row(made)["window"] == "same"
 
 

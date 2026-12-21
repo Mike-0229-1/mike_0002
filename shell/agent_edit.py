@@ -9,8 +9,10 @@ from contextlib import suppress
 from dataclasses import asdict, replace
 
 from . import agent_files
-from .agent_files import Settings
 from .agent_compare import lost_names, platform_texts, same_texts, texts_now, was_changed
+from .agent_files import Settings
+from .agent_tools import NEEDS_CONFIRMATION, needs_confirmation
+from .agent_tools_send import check_tools
 from .agent_update import Mine, check_model, check_ready, find_mine, not_updated, read_mine, update
 from .agent_versions import is_unsent, new_plan, plan_different
 from .agent_work import Desk, Plan, Stop, not_ready_yet, settings_from, stops
@@ -22,12 +24,13 @@ def plan(desk: Desk, file: str | None) -> Plan:
     mine = find_mine(desk, file)
     with stops(desk.client, mine.record["space_id"]):
         mine, agent = read_mine(desk, mine)
-    if was_changed(agent, mine.record, mine.settings):
+    if was_changed(agent, mine.record, mine.settings, mine.work):
         return plan_different(desk, mine, agent, "edit", {"save": save})
     check_model(desk.client, mine.record["space_id"], agent)
+    notes = [NEEDS_CONFIRMATION] if needs_confirmation(agent.get("tools") or {}, mine.record["mcp_id"]) else []
     return new_plan(desk, mine, agent, "edit", "edit", {
-        "file": file, "name": mine.settings.name, "fields": asdict(mine.settings), "unsent": is_unsent(mine)},
-        {"save": save})
+        "file": file, "name": mine.settings.name, "fields": asdict(mine.settings), "unsent": is_unsent(mine),
+        "notes": notes}, {"save": save})
 
 
 def save(desk: Desk, plan: Plan, given: dict) -> dict:
@@ -45,14 +48,17 @@ def save(desk: Desk, plan: Plan, given: dict) -> dict:
     try:
         with stops(desk.client, space_id):
             mine, agent = read_mine(desk, mine)
+            if settings.tools != mine.record["sent"]["tools"]:
+                check_tools(desk.client, space_id, settings.tools, mine.record["mcp_id"])
     except Stop as stop:
-        if stop.code == "not_ready_yet":   # the platform answered, and it has another agent or none
+        # The platform has another agent or none, or it cannot give vans-mcp 全部: the student can choose again.
+        if stop.code in ("not_ready_yet", "need_auth", "tools_unreachable"):
             raise
         late = stop   # no answer, or the login ended: the words still go into the file
     else:
         now = texts_now(agent)
         if not same_texts(now, plan.seen["platform"]) and not same_texts(now, platform_texts(settings)) \
-                or lost_names(agent, mine.record) != plan.seen["lost"]:
+                or lost_names(agent, mine.record, mine.work) != plan.seen["lost"]:
             here = mine if mine.settings else replace(mine, settings=settings)   # the file is gone
             raise Stop("platform_moved", plan=plan_different(desk, here, agent, "edit", {"save": save}))
     try:

@@ -239,12 +239,35 @@ def replace(root: Path, file: str, settings: Settings, seen: str | None) -> None
     student knows that the file is gone. FileChanged when it is another one.
 
     The old file stays in .vcstage/previous-agents/, only the last one."""
+    write_over(root, file, seen, lambda old: replaced(old or b"", settings))
+
+
+def change_tools(root: Path, file: str, tools: str, seen: str) -> None:
+    """The same as replace(), but only the line of 工具 changes."""
+    write_over(root, file, seen, lambda old: with_tools_line(old, tools))
+
+
+def with_tools_line(old: bytes, tools: str) -> bytes:
+    """A good file with this value of 工具. Without that line, it goes under 用途."""
+    lines = old.decode("utf-8").split("\n")   # the BOM and each \r stay
+    end = next(number for number, line in enumerate(lines[1:], start=1) if line.rstrip() == "---")
+    places = {re.split("[：:]", line)[0].strip(" \t"): number for number, line in enumerate(lines[:end]) if number}
+    number, purpose = places.get(FIELD_NAMES["tools"]), places[FIELD_NAMES["purpose"]]
+    new = f"{FIELD_NAMES['tools']}：{tools}" + ("\r" if lines[purpose].endswith("\r") else "")
+    if number is None:
+        lines.insert(purpose + 1, new)
+    else:
+        lines[number] = new
+    return "\n".join(lines).encode("utf-8")
+
+
+def write_over(root: Path, file: str, seen: str | None, change: Callable[[bytes | None], bytes]) -> None:
     path = settings_path(root, file)
     with LOCK:
         old = bytes_or_none(path)
         if (None if old is None else version_of(old)) != seen:
             raise FileChanged(file)
-        new = replaced(old or b"", settings)
+        new = change(old)
         if old is not None:
             replace_file(root / ".vcstage" / "previous-agents" / path.name, old)
         replace_file(path, new)
@@ -548,11 +571,14 @@ def chat_is_good(data: dict) -> bool:
         and fits(data.get("name"), TEXT)
 
 
-def write_chat(place: Place, space_id: int, agent_id: int | None, app_id: int, name: str) -> None:
+def write_chat(place: Place, space_id: int, agent_id: int | None, app_id: int, name: str,
+               from_space: bool = False) -> None:
+    """from_space: the agent is not one of this project. The file has the field only then."""
     path = chat_path(place.root)
     with LOCK:
         old = read_json(path, lambda _data: True) or {}
-        write_json(path, {**old, "base_url": place.base_url, "account": place.account, "space_id": space_id,
+        old.pop("from_space", None)
+        write_json(path, {**old, **({"from_space": True} if from_space else {}), "base_url": place.base_url, "account": place.account, "space_id": space_id,
                           "agent_id": agent_id, "app_id": app_id, "name": name})
 
 

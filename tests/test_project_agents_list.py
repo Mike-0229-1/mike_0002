@@ -11,6 +11,7 @@ from shell import agent_files, server
 from shell.agent_files import Settings
 
 SNACK = Settings("點心師傅", "推薦點心", "你會做點心")
+SEE_AND_MAKE, SEE_AND_UPDATE, SEE = ({"text": text, "do": "send"} for text in ("看內容並建立", "看差別並更新", "看差別"))
 EDIT, GO_ON = {"text": "修改", "do": "edit"}, {"text": "繼續", "do": "send"}
 
 
@@ -60,7 +61,7 @@ def project(tmp_path, monkeypatch):
 
 
 def listed(check=False):
-    answer = this_computer().get("/api/project-agents" + ("/check" if check else ""))
+    answer = this_computer().get("/api/project-agents" + ("/check?again=1" if check else ""))
     assert answer.status_code == 200, answer.text
     return answer.json()
 
@@ -74,7 +75,7 @@ def only(check=False):
 
 
 def test_a_new_project_has_an_empty_list(project):
-    assert listed() == listed(check=True) == {"agents": [], "note": None, "details": None, "error": None,
+    assert listed() == listed(check=True) == {"agents": [], "note": None, "details": None, "space": None, "error": None,
                                              "pages": {"unnamed": None, "unclear": None, "unreadable": []},
                                              "window": {"url": None, "problem": "「建立 agent」的視窗沒有啟動。", "made": None}}
 
@@ -123,8 +124,9 @@ def test_a_state_of_the_second_batch_says_that_it_is_not_ready(project, state, c
     project.make()
     change(project)
     agent = only()
-    assert (agent["state"], agent["buttons"]) == (state, [EDIT] if state == "changed" else [])
-    assert state == "file_gone" or "這個還沒做好" in agent["text"]
+    buttons = {"not_sent": [SEE_AND_MAKE], "changed": [SEE_AND_UPDATE, EDIT]}.get(state, [])
+    assert (agent["state"], agent["buttons"]) == (state, buttons)
+    assert buttons or state == "file_gone" or "這個還沒做好" in agent["text"]
     assert agent["can_chat"] is (state not in ("not_sent", "other_space"))
 
 
@@ -174,7 +176,8 @@ def test_the_check_adds_what_the_platform_says(project, state, change):
     if state == "app_gone":   # the App is not in the list, and the platform has no Sessions of it
         project.platform.failures["sessions"] = (404, {})
     agent = only(check=True)
-    assert agent["state"] == state and "這個還沒做好" in agent["text"]
+    assert agent["state"] == state
+    assert agent["buttons"] == [SEE] if state == "platform_changed" else "這個還沒做好" in agent["text"]
     assert agent["can_chat"] is (state not in ("gone", "app_gone"))
     assert only()["state"] == "latest"
     assert project.platform.sent == []   # the list changes nothing
@@ -272,7 +275,8 @@ def test_an_agent_without_tools_says_why(project, servers, tools, failures, reas
     assert only()["notes"] == ["它可以聊天，但是還沒接上工具。"]
     agent = only(check=True)
     assert (agent["state"], agent["can_chat"]) == ("tools_waiting", True)
-    assert reason in agent["notes"][0] and "再按" not in agent["notes"][0]
+    assert reason in agent["notes"][0]
+    assert [one["text"] for one in agent["buttons"]] == ["接上工具", "修改"]
 
 
 # --- who can read it

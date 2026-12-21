@@ -7,12 +7,12 @@ project_agents.py calls it. This module knows nothing about HTTP entries or .env
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
 from . import agent_files, agent_list
-from .agent_files import ALL_TOOLS, MY_TOOLS, Place, Settings
+from .agent_files import MY_TOOLS, Place, Settings
 from .mitac import (AuthError, BadAnswerError, ForbiddenError, MitacClient, MitacError, NetworkError, NotFoundError,
                     TooManyError)
 
@@ -35,11 +35,13 @@ MESSAGES = {
     "platform_moved": "平台上的內容剛剛改過了，所以沒有送出。請再看一次。",
     "plan_old": "這個視窗開太久了。請再看一次。",
     "not_yours": "它是別的地方做的，所以這裡不能改，也不能刪。要改請到 Agent Builder。",
+    "need_auth": "「vans-mcp 全部」要先授權，所以什麼都沒有送。請先做第 3 步授權，或改選「我的工具」。",
+    "tools_unreachable": "現在讀不到 vans-mcp 有哪些工具，所以什麼都沒有送。請等一下再按一次，或改選「我的工具」。",
     "tools_stuck": "接上工具以後它不能聊天，而且 VCStage 拿不掉工具。請到 Agent Builder 拿掉它的 vans-mcp。",
 }
 # The student can press again with no other step first.
 RETRY = {"busy", "model_unknown", "agent_unhealthy", "too_many", "network", "not_sure", "platform_error",
-         "not_written", "not_applied", "tools_stuck"}
+         "not_written", "not_applied", "tools_stuck", "tools_unreachable"}
 
 
 class Stop(Exception):
@@ -205,14 +207,32 @@ def settings_from(fields: dict) -> Settings:
     wrong = agent_files.problems(settings)
     if wrong:
         raise Stop("fields_wrong", fields=wrong)
-    if settings.tools == ALL_TOOLS:
-        raise not_ready_yet(f"「{ALL_TOOLS}」")
     return settings
 
 
-def success(file: str, record: dict, notes: list[str]) -> dict:
+def with_chosen_tools(settings: Settings, given: dict) -> Settings:
+    """The settings of a file, with the 工具 that the student chose in the window that showed it."""
+    chosen = replace(settings, tools=(given.get("fields") or {}).get("tools") or settings.tools)
+    wrong = agent_files.problems(chosen)
+    if wrong:
+        raise Stop("fields_wrong", fields=wrong)
+    return chosen
+
+
+def write_tools(desk: Desk, file: str, seen, settings: Settings) -> None:
+    """Put the chosen 工具 into the file. seen: its version and its settings from before."""
+    if settings.tools != seen.settings.tools:
+        try:
+            agent_files.change_tools(desk.root, file, settings.tools, seen.version)
+        except agent_files.FileChanged:
+            raise Stop("file_changed")
+
+
+def success(file: str, record: dict, notes: list[str], details: dict | None = None) -> dict:
+    """details: why something in the notes did not work, from the platform."""
     return {"ok": True, "file": file, "name": record["sent"]["name"], "space_id": record["space_id"],
-            "agent_id": record["agent_id"], "app_id": record["app_id"], "notes": notes}
+            "agent_id": record["agent_id"], "app_id": record["app_id"], "notes": notes,
+            **({"details": details} if details else {})}
 
 
 def default_model(client: MitacClient, space_id: int) -> tuple[int, str]:

@@ -6,29 +6,31 @@ plan() is for 看差別並更新 and 看差別. It decides from the files and th
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
-from . import agent_files
+from . import agent_connect, agent_files
 from .agent_compare import (from_platform, has_settings, lost_names, not_usable_reason, same_settings, same_texts,
                             texts_now, was_changed)
+from .agent_tools_send import check_tools
 from .agent_update import Mine, check_ready, find_mine, plan_retry, read_mine, update
-from .agent_work import Desk, Plan, Stop, not_ready_yet, stops, success, write_agent
+from .agent_work import Desk, Plan, Stop, not_ready_yet, stops, success, with_chosen_tools, write_agent, write_tools
 
 
 def plan(desk: Desk, file: str) -> Plan:
     mine = find_mine(desk, file)
     half = agent_files.is_saved_version(mine.work, mine.version)
+    go_on = plan_retry(desk, mine) if half else agent_connect.plan(desk, file) if mine.record["tools_waiting"] else None
     try:
         with stops(desk.client, mine.record["space_id"]):
             mine, agent = read_mine(desk, mine)
     except Stop as stop:
-        if half and stop.code != "not_ready_yet":
-            return plan_retry(desk, mine)   # the press says why it does not work
+        if go_on and stop.code != "not_ready_yet":
+            return go_on   # the press says why it does not work
         raise
-    if was_changed(agent, mine.record, mine.settings):
+    if was_changed(agent, mine.record, mine.settings, mine.work):
         return plan_different(desk, mine, agent, "send")
-    if half:
-        return plan_retry(desk, mine)
+    if go_on:
+        return go_on
     fields, sent = asdict(mine.settings), {key: mine.record["sent"][key] for key in agent_files.FIELD_NAMES}
     show = {"file": file, "name": mine.settings.name, "fields": fields}
     same_text_on_both = has_settings(agent, mine.record, mine.settings) and fields["tools"] == sent["tools"]
@@ -37,7 +39,7 @@ def plan(desk: Desk, file: str) -> Plan:
             raise not_ready_yet("把它接上")
         return new_plan(desk, mine, agent, "send", "same", show, {"go_on": keep_both})
     check_ready(mine.record, mine.settings)
-    return new_plan(desk, mine, agent, "send", "review", {**show, "before": sent}, {"send": use_project})
+    return new_plan(desk, mine, agent, "send", "review", {**show, "before": sent}, {"send": send_reviewed})
 
 
 def is_listed(desk: Desk, record: dict) -> bool:
@@ -48,7 +50,7 @@ def is_listed(desk: Desk, record: dict) -> bool:
 def plan_different(desk: Desk, mine: Mine, agent: dict, do: str, more: dict | None = None) -> Plan:
     """The two versions. more: other choices, for the words that the student typed."""
     platform = asdict(from_platform(agent, mine.record, mine.settings))
-    lost = lost_names(agent, mine.record)
+    lost = lost_names(agent, mine.record, mine.work)
     if lost:
         platform["tools"] = f"少了 {'、'.join(lost)}"
     show = {"file": mine.file, "name": mine.settings.name, "fields": asdict(mine.settings), "platform": platform,
@@ -60,7 +62,7 @@ def plan_different(desk: Desk, mine: Mine, agent: dict, do: str, more: dict | No
 def new_plan(desk: Desk, mine: Mine, agent: dict, do: str, window: str, show: dict, choices: dict) -> Plan:
     return Plan(window, show, choices, do=do, kind="update", place=desk.place, file=mine.file, name=mine.settings.name,
                 seen={"file": mine.version, "settings": mine.settings, "agent_id": mine.record["agent_id"],
-                      "platform": texts_now(agent), "lost": lost_names(agent, mine.record)})
+                      "platform": texts_now(agent), "lost": lost_names(agent, mine.record, mine.work)})
 
 
 def is_unsent(mine: Mine) -> bool:
@@ -80,14 +82,29 @@ def look_again(desk: Desk, plan: Plan) -> tuple[Mine, dict]:
         raise Stop("platform_moved")
     with stops(desk.client, mine.record["space_id"]):
         mine, agent = read_mine(desk, mine)
-    if not same_texts(texts_now(agent), plan.seen["platform"]) or lost_names(agent, mine.record) != plan.seen["lost"]:
+    if not same_texts(texts_now(agent), plan.seen["platform"]) \
+            or lost_names(agent, mine.record, mine.work) != plan.seen["lost"]:
         raise Stop("platform_moved")
     return mine, agent
 
 
 def use_project(desk: Desk, plan: Plan, _given: dict) -> dict:
-    """用專案的, and 送出: the platform gets what the file says."""
+    """用專案的: the platform gets what the file says."""
+    return send_file(desk, *look_again(desk, plan))
+
+
+def send_reviewed(desk: Desk, plan: Plan, given: dict) -> dict:
+    """送出 of 看差別並更新. The student can choose other tools in this window: they go into the file first."""
     mine, agent = look_again(desk, plan)
+    settings = with_chosen_tools(mine.settings, given)
+    if settings.tools != mine.record["sent"]["tools"]:
+        with stops(desk.client, mine.record["space_id"]):
+            check_tools(desk.client, mine.record["space_id"], settings.tools, mine.record["mcp_id"])
+    write_tools(desk, mine.file, mine, settings)
+    return send_file(desk, replace(mine, settings=settings), agent)
+
+
+def send_file(desk: Desk, mine: Mine, agent: dict) -> dict:
     check_ready(mine.record, mine.settings)
     with stops(desk.client, mine.record["space_id"]):
         result = update(desk, mine.file, mine.record, mine.settings, agent)
@@ -120,9 +137,12 @@ def keep_both(desk: Desk, plan: Plan, _given: dict) -> dict:
 
 
 def write_as_it_is(desk: Desk, mine: Mine, settings: agent_files.Settings, agent: dict) -> dict:
-    """The 建立記錄 of what the platform has now. The next update does not add a tool that somebody took out."""
-    lost = lost_names(agent, mine.record)
-    record = {**mine.record, "sent": {**mine.record["sent"], **asdict(settings)}, "platform": texts_now(agent),
-              "tool_names": [name for name in mine.record["tool_names"] if name not in lost]}
+    """The 建立記錄 of what the platform has now. The next update does not add a tool that somebody took out.
+    The 工具 of the file were maybe never sent, so sent.tools stays."""
+    old = mine.record
+    lost = lost_names(agent, old, mine.work)
+    left = [name for name in old["tool_names"] if name not in lost]
+    record = {**old, "sent": {**old["sent"], **asdict(settings), "tools": old["sent"]["tools"]},
+              "platform": texts_now(agent), "tool_names": left, "made_mcp_entry": old["made_mcp_entry"] and (bool(left) or not lost)}
     write_agent(desk.client, desk.place, mine.file, record)
     return success(mine.file, record, [])

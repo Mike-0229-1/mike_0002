@@ -7,8 +7,9 @@
     agent_update.py   更新 the agent on the platform, and 再試一次
     agent_versions.py 看差別: the file and the platform are not the same
     agent_compare.py  the rules for that
+    agent_connect.py  接上工具
     agent_send.py     which of them the button of a row starts, from the state of the agent
-    agent_tools.py    the tools of an agent
+    agent_tools.py    the rules for the tools of an agent. agent_tools_send.py sends them
 
 A new action is a new file with a function that gives a Plan, and one line in PLANS (or in agent_send.WINDOWS).
 The plan has the choices of the student, so nothing else changes here. This module knows nothing about HTTP entries
@@ -24,7 +25,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from . import agent_edit, agent_make, agent_send
+from . import agent_edit, agent_make, agent_send, my_tools
 from .agent_work import Desk, Plan, Stop, not_ready_yet, stops
 from .mitac import MitacClient
 
@@ -74,7 +75,12 @@ class ProjectAgents:
 
     def _shown(self, plan: Plan) -> dict:
         return {"ok": True, "do": plan.do, "plan_id": self._remember(plan), "window": plan.window, "kind": plan.kind,
-                **plan.show}
+                "my_tool": self._example_tool(), **plan.show}
+
+    def _example_tool(self) -> str | None:
+        """The Chinese name of the first tool of this project, for the text of 我的工具 in the form."""
+        return next((tool.title for tool in my_tools.find_tools(self._root)
+                     if not tool.broken and tool.title != tool.tool_name), None)
 
     def answer(self, plan_id: str, choice: str, given: dict) -> dict:
         """The button that the student pressed in the window of this plan. given: fields, space_id and agent_id.

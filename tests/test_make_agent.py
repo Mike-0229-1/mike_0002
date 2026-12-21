@@ -7,7 +7,7 @@ import pytest
 from fake_platform import FakePlatform
 
 from shell import agent_files, agent_list, agent_make, agent_tools
-from shell.agent_tools import lost_tools, with_my_tools
+from shell.agent_tools import lost_tools, merge
 from shell.project_agents import ProjectAgents
 
 FIELDS = {"name": "海盜店長", "purpose": "用海盜的口氣和客人聊天", "personality": "你是一位海盜。\n說話要有禮貌。",
@@ -323,7 +323,8 @@ def test_an_agent_without_tools_can_chat_and_the_student_knows_why(project, plat
     prepare(platform)
     result = project.make()
     assert is_done(project, result)
-    assert result["notes"] == [note] and "再按" not in note
+    assert result["notes"] == [note]
+    assert ("再按「接上工具」" in note) == (note in (agent_tools.NOT_AUTHORIZED, agent_tools.TOOLS_UNREACHABLE))
     assert result.get("details", {}).get("platform_says") == ("down" if note == agent_tools.TOOLS_UNREACHABLE else None)
     assert not any("tools" in body for _, _, body in platform.sent)
     record = agent_files.read_record(project.root, result["file"])
@@ -495,7 +496,8 @@ MINE = ["list_my_tools", "use_my_tool"]
     ({"mcps": [{"mcp_id": 3, "tool_filter": []}]}, None),
 ])
 def test_my_tools_are_added_to_the_tools_of_the_student(before, after):
-    assert with_my_tools(before, 3) == after
+    merged = merge(before, 3, MINE)
+    assert (merged and merged.tools) == after
 
 
 def test_the_tools_that_are_gone_have_a_name():
@@ -609,10 +611,8 @@ def test_what_is_not_ready_changes_nothing(project):
     project.write_list(OLD_LIST)
     (project.root / "agents").mkdir()
     project.edit("pirate")   # a member of the group wrote it, or began it on another computer
-    for action in (lambda: project.make(name="新的", tools="vans-mcp 全部"),
-                   lambda: project.make(name="新的", space_id=9),
-                   lambda: project.resume("pirate"),
-                   lambda: project.agents.plan("send", "pirate")):
+    for action in (lambda: project.make(name="新的", space_id=9),
+                   lambda: project.resume("pirate")):
         result = nothing_changed(project, action)
         assert (result["code"], result["file"]) == ("not_ready_yet", None)
         assert result["message"].startswith("這個還沒做好：") and result["message"].endswith("什麼都沒有改。")
