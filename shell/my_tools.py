@@ -8,6 +8,7 @@ Only use_my_tool and try_my_tool run a tool, in the same way: each time in a new
 from __future__ import annotations
 
 import ast
+import hashlib
 import io
 import json
 import os
@@ -15,6 +16,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,10 +24,13 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from . import process_tree
+from .agent_list import with_file
 from .my_tool_process import clean, find_returns
 
 ROOT = Path(__file__).resolve().parent.parent
 RUN_SECONDS = 30
+MAX_TEXT_CHARS = 100_000   # of a program that the student saves on the page
+SAVE_LOCK = threading.Lock()   # one save at a time
 TYPES = {"str": "text", "int": "integer", "float": "decimal", "bool": "yes_no"}
 NO_TOOLS = ("這個專案還沒有「我的工具」。請使用者在自己的電腦上對 Coding Agent 說："
             "「先讀 tools/README.md，再幫我做一個工具：（想讓工具做的事）」。")
@@ -43,6 +48,14 @@ class Broken(Exception):
         super().__init__(reason)
         self.line = line or 1   # some Python errors have no line
         self.reason = reason
+
+
+class OtherName(Broken):
+    """The file has no function with the name of the file."""
+
+
+class FileChanged(Exception):
+    """The file does not have the version that the student started from."""
 
 
 @dataclass
@@ -70,6 +83,7 @@ class MyTool:
     line: int = 1   # of the function
     broken: Broken | None = None
     text: str | None = None   # the whole file, or None when it is not readable as UTF-8
+    version: str | None = None   # of the file, or None when nobody can read it, or when the text is not from the file
     function: ast.FunctionDef | None = None   # None when the tool is broken
 
     @property
@@ -93,11 +107,14 @@ def list_my_tools(root: Path = ROOT) -> dict:
 
 
 def list_with_programs(root: Path = ROOT) -> dict:
-    """The list for the 我的工具 page: each tool also has its file, the text of it, and the places in it.
+    """The list for the 我的工具 page: each tool also has its file, the text and the version of it, and the places in it.
     Each value also has its default as the program writes it, or None when it is required."""
-    return {"ok": True, "tools": [{**describe(tool), "values": describe_with_defaults(tool),
-                                   "file": f"tools/{tool.path.name}", "text": tool.text,
-                                   "places": find_places(tool)} for tool in find_tools(root)]}
+    return {"ok": True, "tools": [describe_with_program(tool) for tool in find_tools(root)]}
+
+
+def describe_with_program(tool: MyTool) -> dict:
+    return {**describe(tool), "values": describe_with_defaults(tool), "file": f"tools/{tool.path.name}",
+            "text": tool.text, "version": tool.version, "places": find_places(tool)}
 
 
 def describe_with_defaults(tool: MyTool) -> list[dict]:
@@ -172,6 +189,137 @@ def check(tool_name, values, root: Path) -> tuple[MyTool | None, dict]:
     return tool, {"ok": True, "tool_name": tool.tool_name, "title": tool.title,
                   "values": [{"name": value.name, "label": value.label, "value": filled[value.name]}
                              for value in tool.values if value.name in filled]}
+
+
+def check_text(tool_name, text, root: Path = ROOT) -> dict:
+    """Can save_text save this text as the program of this tool? It runs nothing and writes nothing."""
+    return read_new_text(tool_name, text, root)[1]
+
+
+def read_new_text(tool_name, text, root: Path) -> tuple[MyTool | None, dict]:
+    """(the tool with the new text, the answer of check_text)."""
+    if not (isinstance(tool_name, str) and is_json(tool_name) and isinstance(text, str)):
+        return None, refuse("invalid_request", "要求的格式不對。請重新整理網頁再試。")
+    path = next((path for path in tool_files(root) if path.stem == tool_name), None)   # a name, never a path
+    if path is None:
+        return None, refuse("tool_not_found", f"tools/ 裡沒有名字是 {tool_name} 的工具，所以不能存檔。")
+    if len(text) > MAX_TEXT_CHARS:
+        return None, refuse("too_long", f"程式有 {len(text):,} 個字，最多只能有 {MAX_TEXT_CHARS:,} 個字，所以不能存檔。")
+    tool = read_tool(path, text)
+    if tool.broken:
+        reason = tool.broken.reason
+        if isinstance(tool.broken, OtherName):
+            reason += "要改英文名字，請告訴 Coding Agent。"
+        return None, refuse("tool_broken", f"第 {tool.broken.line} 行：{reason}", tool,
+                            line=tool.broken.line, reason=reason)
+    return tool, {"ok": True, "tool_name": tool.tool_name, "title": tool.title, "places": find_places(tool)}
+
+
+def save_text(tool_name, text, version, root: Path = ROOT) -> dict:
+    """Save this text as the program of this tool, when it is a good program and the file still has this version.
+
+    The answer has the tool as list_with_programs gives it. After an error, the file is as before."""
+    if not isinstance(version, str):
+        return refuse("invalid_request", "要求的格式不對。請重新整理網頁再試。")
+    new, answer = read_new_text(tool_name, text, root)
+    if new is None:
+        return answer
+    with SAVE_LOCK:
+        try:
+            data = with_file(lambda: read_version(new.path, version))
+            try:
+                old = data.decode("utf-8")   # not utf-8-sig: the BOM must stay
+            except UnicodeDecodeError:
+                return refuse("not_utf8", "沒有存檔：這個檔案不是 UTF-8 編碼，不能在這裡改。請告訴 Coding Agent。", new)
+            new_data = with_old_marks(text, old).encode()
+            if new_data != data:
+                replace_program(new.path, version, old, new_data, root)
+        except FileChanged:
+            return refuse("file_changed", "沒有存檔：Coding Agent 或別的程式剛剛改了這個檔案。", new)
+        except PermissionError:
+            return refuse("file_locked", "沒有存檔：別的程式正在使用這個檔案，或這個檔案是唯讀的。"
+                                         "請關掉那個程式，再按一次「存檔」。", new)
+        except OSError as error:
+            return refuse("not_saved", f"沒有存檔：{error.strerror or error}。", new)
+    return {"ok": True, "tool_name": new.tool_name, "title": new.title,
+            "tool": describe_with_program(read_tool(new.path))}
+
+
+def with_old_marks(text: str, old: str) -> str:
+    """The text with the BOM and the newlines of the old one, because a text box in a browser has only LF.
+
+    When the old text has two kinds of newlines, the same lines at the start and at the end keep theirs."""
+    bom = "\ufeff" if old.startswith("\ufeff") else ""
+    # [line, newline, line, newline, ..., line]
+    before, after = (re.split(r"(\r\n|\r|\n)", program) for program in (old.removeprefix(bom), text))
+    old_lines, old_ends, lines = before[::2], before[1::2], after[::2]
+    most = max(["\n", "\r\n", "\r"], key=old_ends.count)
+    ends = [most] * (len(lines) - 1)
+    shared = min(len(old_ends), len(ends))
+    start = 0
+    while start < shared and lines[start] == old_lines[start]:
+        ends[start] = old_ends[start]
+        start += 1
+    back = 1
+    while back <= shared - start and lines[-back] == old_lines[-back]:   # each end is the one before this line
+        ends[-back] = old_ends[-back]
+        back += 1
+    return bom + "".join(line + end for line, end in zip(lines, [*ends, ""]))
+
+
+def read_version(path: Path, version: str) -> bytes:
+    data = path.read_bytes()
+    if version_of(data) != version:
+        raise FileChanged
+    return data
+
+
+def replace_program(path: Path, version: str, old: str, new: bytes, root: Path) -> None:
+    """Write the new program and keep the old one as the 上一版, or change nothing and raise OSError or FileChanged.
+
+    The 上一版 is .vcstage/previous/<tool_name>.json. It has the text, with its BOM and newlines, and saved_version:
+    the version of the file after this save. Another version in tools/ means that another program changed the file.
+    A broken program is no 上一版: then the older one stays, if there is one."""
+    folder = root / ".vcstage" / "previous"
+    folder.mkdir(parents=True, exist_ok=True)
+    note, part = folder / f"{path.stem}.json", folder / f"{path.name}.tmp"
+    before = with_file(note.read_bytes) if note.exists() else None
+    previous = old if read_tool(path, old.removeprefix("\ufeff")).broken is None else previous_text(before)
+    try:
+        part.write_bytes(new)   # first a second file: a crash in the middle must not leave half a program
+        if previous is not None:
+            write_note(note, json.dumps({"text": previous, "saved_version": version_of(new)}).encode())
+
+        def replace() -> None:
+            read_version(path, version)   # again at each try: the program that had the file can have changed it
+            os.replace(part, path)
+
+        try:
+            with_file(replace)
+        except (OSError, FileChanged):
+            if previous is not None:   # this save did not happen
+                note.unlink() if before is None else write_note(note, before)
+            raise
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def previous_text(note: bytes | None) -> str | None:
+    """The program in the note of a 上一版, or None when there is no note that somebody can read."""
+    try:
+        text = json.loads(note)["text"] if note else None
+    except (ValueError, KeyError, TypeError):
+        return None
+    return text if isinstance(text, str) else None
+
+
+def write_note(note: Path, data: bytes) -> None:
+    part = note.with_name(note.name + ".tmp")
+    try:
+        part.write_bytes(data)
+        with_file(lambda: os.replace(part, note))
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def refuse(error: str, message: str, tool: MyTool | None = None, **more) -> dict:
@@ -269,7 +417,11 @@ def describe_value(value: Value) -> dict:
 
 def find_tools(root: Path = ROOT) -> list[MyTool]:
     """Every tool in tools/, in the order of the names, also the broken ones. A file that starts with _ is no tool."""
-    return [read_tool(path) for path in sorted((root / "tools").glob("*.py"))
+    return [read_tool(path) for path in tool_files(root)]
+
+
+def tool_files(root: Path) -> list[Path]:
+    return [path for path in sorted((root / "tools").glob("*.py"))
             if path.is_file() and not path.name.startswith("_")]
 
 
@@ -293,10 +445,15 @@ def activity_text(tool: str, tool_name: str | None = None, root: Path = ROOT) ->
     return f"正在使用：{title}" if title else None
 
 
-def read_tool(path: Path) -> MyTool:
+def read_tool(path: Path, text: str | None = None) -> MyTool:
+    """The tool in this file. With a text: the tool that the file would be with this text."""
     tool = MyTool(path, title=path.stem)
     try:
-        tool.text = read_text(path)
+        if text is None:
+            data = read_bytes(path)
+            tool.version = version_of(data)
+            text = decode(data)
+        tool.text = text
         function = find_function(parse(tool.text, path.name), path.stem)
         tool.line = function.lineno
         title = find_title(function)
@@ -311,15 +468,23 @@ def read_tool(path: Path) -> MyTool:
     return tool
 
 
-def read_text(path: Path) -> str:
+def read_bytes(path: Path) -> bytes:
     try:
-        data = path.read_bytes()
+        return with_file(path.read_bytes)
     except OSError as error:
         raise Broken(1, f"讀不到這個檔案：{error.strerror}") from error
+
+
+def decode(data: bytes) -> str:
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError as error:
         raise Broken(data.count(b"\n", 0, error.start) + 1, "這個檔案不是 UTF-8 編碼。請用 UTF-8 重新存檔。") from error
+
+
+def version_of(data: bytes) -> str:
+    """The version of a file: another content is another version."""
+    return hashlib.sha256(data).hexdigest()
 
 
 def parse(text: str, file_name: str) -> ast.Module:
@@ -355,8 +520,8 @@ def find_function(tree: ast.Module, name: str) -> ast.FunctionDef:
     functions = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
     same_name = [node for node in functions if node.name == name]
     if not same_name:
-        raise Broken(functions[0].lineno if functions else 1,
-                     f"找不到名字是 {name} 的函式。函式的名字要和檔名相同：def {name}(...)。")
+        raise OtherName(functions[0].lineno if functions else 1,
+                        f"找不到名字是 {name} 的函式。函式的名字要和檔名相同：def {name}(...)。")
     function = same_name[-1]   # Python also uses the last one
     if isinstance(function, ast.AsyncFunctionDef):
         raise Broken(function.lineno, "工具不能用 async def。請改成 def。")

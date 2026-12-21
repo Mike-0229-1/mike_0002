@@ -1,11 +1,13 @@
 // The right column 「Python 函式」: the file name and the whole program, one element for each line.
+// While the student changes the program, edit.js has this column.
 
 function showCodeSide(tool){
+  if (EDIT) return;
   document.getElementById("code-side").replaceChildren(
     el("h2", {}, "Python 函式"),
     el("p", {class: "file"}, tool.file),
-    tool.text === null ? el("p", {class: "note"}, `不能顯示程式：${tool.reason}`)
-                       : codeLines(tool.text, tool.usable ? null : tool.line, placeList(tool.places)));
+    ...(tool.text === null ? [el("p", {class: "note"}, `不能在這裡顯示和修改程式：${tool.reason}`)]
+      : [editButton(tool), codeLines(tool.text, tool.usable ? null : tool.line, placeList(tool.places))]));
 }
 
 // Python and this split count the lines in the same way. The number is only in CSS, so a copy of the text has no numbers.

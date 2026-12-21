@@ -54,6 +54,7 @@ def tools(page) -> list[dict]:
 def test_the_list_has_what_the_agent_sees_and_the_whole_program(page):
     [tool] = tools(page)
     del tool["places"]   # tests/test_my_tools_places.py
+    del tool["version"]   # tests/test_my_tools_save.py
     assert tool == {
         "tool_name": "order_snack",
         "title": "登記點心",

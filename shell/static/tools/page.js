@@ -7,17 +7,26 @@ let TOOLS = null;      // the last /api/tools list; null = no answer yet
 let CHOSEN = null;     // tool_name of the tool on the screen
 let SHOWN = "";        // the JSON of that tool, to draw only a change
 let ASKING = false;
+let SAVES = 0;         // how many saves changed TOOLS: an older list must not replace them
 
 const chosenTool = () => TOOLS.find(tool => tool.tool_name === CHOSEN);
 
 async function refresh(){
   if (ASKING || document.hidden) return;
   ASKING = true;
+  const saves = SAVES;
   const r = await getJSON("/api/tools");
   ASKING = false;
   say(r.ok ? "" : r.data.message || r.data.error || `VCStage 回覆了錯誤（HTTP ${r.status}）。`);
-  if (!r.ok || JSON.stringify(r.data.tools) === JSON.stringify(TOOLS)) return;
+  if (!r.ok || saves !== SAVES || JSON.stringify(r.data.tools) === JSON.stringify(TOOLS)) return;
   TOOLS = r.data.tools;
+  show();
+}
+
+// The answer of a save has the tool as the list gives it. Show it now, not after the next list.
+function replaceTool(tool){
+  SAVES++;
+  TOOLS = TOOLS.map(old => old.tool_name === tool.tool_name ? tool : old);
   show();
 }
 
@@ -28,9 +37,12 @@ function say(problem){
 }
 
 function show(){
-  if (!chosenTool()) CHOSEN = TOOLS.length ? TOOLS[0].tool_name : null;
+  if (EDIT) EDIT.gone = !chosenTool();   // the file is not there: the text of the student stays on the screen
+  else if (!chosenTool()) CHOSEN = TOOLS.length ? TOOLS[0].tool_name : null;
   showNoTools();
   showList();
+  updateEdit();
+  if (EDIT && EDIT.gone) return;
   const tool = chosenTool(), now = JSON.stringify(tool) || "";
   document.getElementById("tool").hidden = !tool;
   if (now === SHOWN) return;   // the change was in another tool: keep the scroll and the selection
@@ -50,6 +62,12 @@ function showList(){
 }
 
 function choose(name){
+  if (EDIT){
+    if (name === CHOSEN || EDIT.saving) return;
+    if (hasUnsaved()) return showLeave(TOOLS.find(tool => tool.tool_name === name));
+    endEdit();
+  }
+  SAVED = "";
   CHOSEN = name;
   show();
 }

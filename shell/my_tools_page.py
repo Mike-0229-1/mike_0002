@@ -65,6 +65,20 @@ def make_app(root: Path, connection: ToolConnection | None = None) -> FastAPI:
         return await anyio.to_thread.run_sync(
             my_tools.try_my_tool, given.get("tool_name"), given.get("values"), root)
 
+    @app.post("/api/tools/check")
+    async def check_text(request: Request):
+        """A text that is not saved: is it a good program? Nothing runs, and no file changes."""
+        given = await read_object(request)
+        return await anyio.to_thread.run_sync(
+            my_tools.check_text, given.get("tool_name"), given.get("text"), root)
+
+    @app.post("/api/tools/save")
+    async def save_text(request: Request):
+        """version: the one in the list when the student began to change the program."""
+        given = await read_object(request)
+        return await anyio.to_thread.run_sync(
+            my_tools.save_text, given.get("tool_name"), given.get("text"), given.get("version"), root)
+
     if connection is not None:
         add_connection(app, connection)
     return app

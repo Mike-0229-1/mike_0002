@@ -22,9 +22,10 @@ async function copyText(text){
   }
 }
 
+// text: a string, or a function that gives it at the click.
 function copyButton(label, text){
   const button = el("button", {class: "save ghost small", type: "button", onclick: async () => {
-    button.textContent = await copyText(text) ? "已複製" : "複製不了，請自己選取文字";
+    button.textContent = await copyText(typeof text === "function" ? text() : text) ? "已複製" : "複製不了，請自己選取文字";
     setTimeout(() => { button.textContent = label; }, 2000);
   }}, label);
   return button;
