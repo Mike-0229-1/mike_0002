@@ -78,7 +78,7 @@ def test_each_agent_has_its_name_its_number_and_its_purpose(space):
     add(space, 88)
     assert block() == {"notes": [], "failed": False, "details": None, "agents": [{
         "agent_id": 88, "app_id": 1088, "name": "quiz_teacher", "purpose": "出選擇題", "notes": [], "can_chat": True,
-        "use_text": "請讓我的網頁用 Space 裡的「quiz_teacher」（編號 88）。先問我要放在哪一頁。",
+        "must_prepare": False, "use_text": "請讓我的網頁用 Space 裡的「quiz_teacher」（編號 88）。先問我要放在哪一頁。",
         "linked": None}]}
 
 
@@ -170,14 +170,14 @@ def test_a_template_and_a_part_of_another_agent_come_last_with_a_mark(space):
     add(space, 84, "not_ready", app=False)
     add(space, 85, "team", type="sequential", sub_agent=[{"id": 82}], tools={"agents": [83]})
     assert [(row["name"], row["notes"], row["can_chat"]) for row in rows()] == [
-        ("team", [], True), ("not_ready", ["還沒準備好，現在不能聊天。"], False),
+        ("team", [], True), ("not_ready", ["還沒準備好。按「和它聊」時，會先問你。"], False),
         ("part", ["是別的 agent 的一部分"], True), ("tool_part", ["是別的 agent 的一部分"], True),
         ("sample", ["範本"], True)]
 
 
-def test_an_agent_that_cannot_chat_yet_has_no_button(space):
+def test_an_agent_that_cannot_chat_yet_must_be_prepared_first(space):
     add(space, 88, app=False)
-    assert (only()["can_chat"], only()["use_text"]) == (False, None)
+    assert (only()["can_chat"], only()["must_prepare"]) == (False, True) and "編號 88" in only()["use_text"]
 
 
 def test_a_list_that_is_not_complete_says_so(space):
@@ -316,7 +316,7 @@ def test_no_answer_at_all_is_not_gone(space):
     connect(space, 88)
     space.platform.lose_answer = ("GET", "")
     answer = check()
-    assert answer["agents"][0]["state"] == "ready"
+    assert answer["agents"][0]["state"] == "unknown"
     assert answer["space"]["failed"] is True
 
 
@@ -419,7 +419,7 @@ def test_an_agent_that_the_project_uses_keeps_its_name(space):
 def test_an_agent_that_is_not_ready_changes_nothing(space):
     add(space, 88, app=False)
     answer = talk(agent_id=88)
-    assert (answer.status_code, answer.json()["code"]) == (409, "not_ready_yet")
+    assert (answer.status_code, answer.json()["code"]) == (409, "not_prepared")
     assert not (space.root / ".vcstage" / "chat.json").exists() and space.platform.sent == []
 
 
@@ -428,7 +428,7 @@ def test_an_app_that_has_another_agent_now_is_not_used(space):
     add(space, 89, app=False)
     check()
     space.platform.apps[1088]["parent_agent_id"] = 89   # after VCStage read the list
-    assert talk(agent_id=88, app_id=1088).json()["code"] == "not_ready_yet"
+    assert talk(agent_id=88, app_id=1088).json()["code"] == "not_prepared"
 
 
 def test_nobody_changes_the_agent_during_a_reply(space, monkeypatch):

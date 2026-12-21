@@ -37,7 +37,7 @@ def plan(desk: Desk, file: str) -> Plan:
     if same_settings(fields, sent) or same_text_on_both:
         if not is_listed(desk, mine.record):
             raise not_ready_yet("把它接上")
-        return new_plan(desk, mine, agent, "send", "same", show, {"go_on": keep_both})
+        return new_plan(desk, mine, agent, "send", "equal", show, {"go_on": keep_both})
     check_ready(mine.record, mine.settings)
     return new_plan(desk, mine, agent, "send", "review", {**show, "before": sent}, {"send": send_reviewed})
 

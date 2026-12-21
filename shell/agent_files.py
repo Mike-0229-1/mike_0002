@@ -185,6 +185,11 @@ def problems(settings: Settings, places: dict[str, int] | None = None) -> dict[s
     return found
 
 
+def name_problem(name: str) -> str | None:
+    """What is wrong with the name of an agent, or None."""
+    return problems(Settings(name, "-", "-")).get("name")
+
+
 def as_text(settings: Settings) -> str:
     """The whole file. ValueError when the settings have a problem: then a file could not hold them."""
     wrong = problems(settings)
@@ -503,13 +508,32 @@ def is_saved_version(work: dict | None, version: str | None) -> bool:
 
 
 def put_work(place: Place, work: dict) -> None:
-    """Remember half-done work before the next step. It takes the place of the older work for the same file."""
-    put(place, "work", {**work, **place.fields()}, ("file",))
+    """Remember half-done work before the next step. It takes the place of the older work for the same file.
+    A prepare has no file: there the agent on the platform counts."""
+    put(place, "work", {**work, **place.fields()}, ("file",) if "file" in work else PREPARE_KEYS)
 
 
 def remove_work(place: Place, file: str) -> None:
     def change(data: dict) -> None:
         data["work"] = [item for item in data["work"] if not (place.has(item) and item.get("file") == file)]
+    change_made(place.root, change)
+
+
+PREPARE_KEYS = ("kind", "space_id", "agent_id")
+
+
+def is_prepare(item: dict, space_id: int, agent_id: int) -> bool:
+    return tuple(item.get(key) for key in PREPARE_KEYS) == ("prepare", space_id, agent_id)
+
+
+def find_prepare(place: Place, space_id: int, agent_id: int) -> dict | None:
+    """The half-done 準備好 of an agent that was made somewhere else, or None (section 11.6)."""
+    return next((item for item in all_work(place) if is_prepare(item, space_id, agent_id)), None)
+
+
+def remove_prepare(place: Place, space_id: int, agent_id: int) -> None:
+    def change(data: dict) -> None:
+        data["work"] = [item for item in data["work"] if not (place.has(item) and is_prepare(item, space_id, agent_id))]
     change_made(place.root, change)
 
 

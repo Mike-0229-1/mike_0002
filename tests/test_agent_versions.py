@@ -133,7 +133,7 @@ def test_a_name_that_another_agent_has_stops_before_the_window(made):
 
 def test_nobody_changed_anything(made):
     plan = made.nothing_changed(lambda: open_row(made))
-    assert plan["window"] == "same"
+    assert plan["window"] == "equal"
     result = press(made, plan, "go_on")
     assert (result["ok"], result["unchanged"], made.puts()) == (True, True, [])
 
@@ -163,7 +163,7 @@ def test_both_changed_to_the_same_text(made):
     made.agent.update(description=f"海盜店長：{NEW['purpose']}", instruction=NEW["personality"])
     assert row()["state"] == "changed"   # only the 建立記錄 is old
     plan = made.nothing_changed(lambda: open_row(made))
-    assert plan["window"] == "same"
+    assert plan["window"] == "equal"
     assert made.is_updated(press(made, plan, "go_on")) and made.puts() == []
 
 
@@ -173,7 +173,7 @@ def test_only_newlines_and_spaces_around_the_text_are_no_difference(made):
     made.agent["instruction"] = "\r\n第一行\r\n第二行  \r\n"
     made.path.write_bytes(made.path.read_bytes().replace(b"\n", b"\r\n") + b"\r\n")
     assert is_latest(made)
-    assert (open_row(made)["window"], made.plan()["window"]) == ("same", "edit")
+    assert (open_row(made)["window"], made.plan()["window"]) == ("equal", "edit")
 
 
 # --- 用專案的
@@ -259,7 +259,7 @@ def test_a_description_with_no_name_is_the_purpose(made):
     made.agent["description"] = "組員改的用途"
     assert press(made, open_row(made), "use_platform")["ok"]
     assert (made.text().name, made.text().purpose) == ("海盜店長", "組員改的用途")
-    assert is_latest(made) and open_row(made)["window"] == "same"
+    assert is_latest(made) and open_row(made)["window"] == "equal"
 
 
 def test_the_bom_and_the_newlines_of_the_file_stay(made):
@@ -550,7 +550,7 @@ def test_only_the_record_goes_back(made):
     made.save(**NEW)
     agent_files.record_path(made.project.root, made.file).write_bytes(old)
     assert row(check=True)["state"] == "latest"
-    assert open_row(made)["window"] == "same"
+    assert open_row(made)["window"] == "equal"
 
 
 # --- the plan

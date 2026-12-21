@@ -54,13 +54,13 @@ WINDOWS.review = {
 };
 
 // The file and the platform say the same already, so there is nothing to ask. Only the 建立記錄 can be old.
-WINDOWS.same = {
+WINDOWS.equal = {
   heading: () => `正在看「${name}」`,
   go: "繼續",
   working: "正在看…",
   cannot: "現在不能送出",
   open: () => send({choice: "go_on"}),
-  sameAs: plan => plan.window === "same",
+  sameAs: plan => plan.window === "equal",
   done: result => doneBox(`「${name}」已經是最新`, "專案和平台的內容一樣，沒有送出東西。", result, ""),
 };
 

@@ -7,23 +7,19 @@ and does not make a second one. Nothing here changes or deletes an agent that th
 
 from __future__ import annotations
 
-import secrets
-import string
 from dataclasses import asdict
 from typing import Callable
 
 from . import agent_files
 from .agent_files import ALL_TOOLS, Place, same_text
+from .agent_steps import NO_ANSWER, Steps, is_refusal, platform_name
 from .agent_tools import find_tools
 from .agent_tools_send import Sending, check_tools
 from .agent_work import (Desk, Plan, Stop, cannot_match, check_file_name, default_model, explain, no_such_file,
                          not_ready_yet, settings_from, success, with_chosen_tools, write_agent, write_tools)
-from .mitac import AuthError, BadAnswerError, MitacClient, MitacError, NetworkError, NotFoundError
-from .platform_errors import ATTACH, MAKE_AGENT, MAKE_APP
+from .mitac import AuthError, MitacClient, MitacError, NetworkError, NotFoundError
+from .platform_errors import ATTACH, MAKE_AGENT
 
-LOOK_AGAIN_SECONDS = 5.0   # after a call with no answer, the platform can need a moment to finish it
-NAME_TRIES = 4             # the first name on the platform, and at most 3 other ones
-NO_ANSWER = (NetworkError, BadAnswerError)   # nobody knows if the platform did it
 MODEL_WRITTEN = "平台要寫明模型，所以寫了現在的預設。老師以後換模型時，它不會跟著換。"
 FILE_CHANGED = "Agent 設定在中斷以後改過。平台上是改以前的內容，所以還要再更新一次。"
 
@@ -33,9 +29,12 @@ FILE_CHANGED = "Agent 設定在中斷以後改過。平台上是改以前的內�
 
 def plan_create(desk: Desk, _file: str | None) -> Plan:
     def plan(space_id: int | None, spaces: list[dict]) -> Plan:
-        return Plan("create", {"space_id": space_id, "spaces": spaces},
+        return Plan("create", {"space_id": space_id, "spaces": spaces, "fields": {"name": wanted}},
                     {"make": lambda desk, _plan, given: make(desk, given.get("fields") or {}, given.get("space_id"))},
                     do="create", kind="make", place=desk.place)
+    wanted = desk.asked.name or ""   # a name that a page writes. The student can change it
+    if agent_files.name_problem(wanted):
+        wanted = ""
     return plan(*space_to_use(desk, desk.agents()))
 
 
@@ -196,20 +195,14 @@ def already_done(root, place: Place, agents: dict | None, file: str) -> dict | N
     return success(file, record, [])
 
 
-def platform_name(file: str) -> str:
-    return f"{file}_" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(8))
-
-
-class Making:
+class Making(Steps):
     """One 建立 on the platform, from the start or from the place where the last one stopped (section 6.2).
 
     It writes each step to the half-done work. A MitacError or a Stop ends it, and the work stays."""
 
     def __init__(self, place: Place, client: MitacClient, work: dict, sleep: Callable[[float], None]):
-        self._place, self._client, self._work, self._sleep = place, client, work, sleep
-        self._space: int = work["space_id"]
         self._sent: dict = work["sent"]
-        self._description = f"{self._sent['name']}：{self._sent['purpose']}"
+        super().__init__(place, client, work, sleep, f"{self._sent['name']}：{self._sent['purpose']}")
         self._notes: list[str] = []
 
     def run(self) -> dict:
@@ -232,10 +225,6 @@ class Making:
         record = self._record(agent, tools.fields)
         write_agent(self._client, self._place, self._work["file"], record)
         return success(self._work["file"], record, self._notes, tools.details)
-
-    def _save(self, **changes) -> None:
-        self._work.update(changes)
-        agent_files.put_work(self._place, self._work)
 
     # --- the agent and the App
 
@@ -278,81 +267,6 @@ class Making:
             if not self._different(agent):
                 return agent["id"]
         raise cannot_match(name)
-
-    def _make_app(self) -> None:
-        if self._work.get("app_id") is not None:
-            try:
-                self._client.get_app(self._space, self._work["app_id"], MAKE_APP)
-                return
-            except NotFoundError:
-                self._save(app_id=None)
-        if not self._work.get("app_name"):
-            self._save(app_name=self._work["platform_name"])
-        self._make_once("app", "app_name", lambda: self._client.create_app(
-            self._space, self._work["app_name"], self._description), self._find_app)
-
-    def _find_app(self) -> int | None:
-        name = self._work["app_name"]
-        found = [item for item in self._client.list_apps(self._space, name=name, step=MAKE_APP) if item["name"] == name]
-        if not found:
-            return None
-        if len(found) == 1:
-            app = self._client.get_app(self._space, found[0]["id"], MAKE_APP)
-            if app.get("parent_agent_id") in (None, self._work["agent_id"]) \
-                    and same_text(app.get("description") or "", self._description):
-                return app["id"]
-        raise cannot_match(name)
-
-    def _make_once(self, kind: str, name_key: str, post: Callable[[], int], find: Callable[[], int | None]) -> None:
-        """POST, but first look for the result of an older POST that maybe worked. So there is never a second one."""
-        asked = f"{kind}_asked"
-        asked_before = bool(self._work.get(asked))
-        number = find() if asked_before else None
-        tries = 0
-        while number is None:
-            tries += 1
-            self._save(**{asked: True})
-            try:
-                number = post()
-            except NO_ANSWER as error:
-                number = self._look_twice(find, error)
-            except MitacError as error:
-                if error.status == 409:
-                    try:
-                        number = find()
-                    except Stop:
-                        if asked_before:
-                            raise
-                    if number is None:
-                        if asked_before or tries == NAME_TRIES:   # another name could make a second one
-                            raise cannot_match(self._work[name_key])
-                        self._save(**{name_key: platform_name(self._work["file"])})
-                    continue
-                if is_refusal(error):   # surely not made
-                    self._save(**{asked: asked_before})
-                raise
-        self._save(**{f"{kind}_id": number})
-
-    def _look_twice(self, find: Callable[[], int | bool | None], error: MitacError):
-        """What find() gives after a call with no answer. Stop when nobody can tell if the platform did it."""
-        try:
-            found = find()
-            if not found:
-                self._sleep(LOOK_AGAIN_SECONDS)
-                found = find()
-        except AuthError:
-            raise
-        except MitacError as second:
-            raise Stop("not_sure", details=second.details)
-        if not found:
-            raise Stop("not_sure", details=error.details)
-        return found
-
-    def _is_attached(self) -> bool:
-        parent = self._client.get_app(self._space, self._work["app_id"], ATTACH).get("parent_agent_id")
-        if parent not in (None, self._work["agent_id"]):
-            raise cannot_match(self._work["app_name"])
-        return parent is not None
 
     def _attach(self) -> None:
         if self._is_attached():
@@ -418,8 +332,3 @@ class Making:
             "platform": {"description": agent["description"], "instruction": agent["instruction"]},
             **tools,
         }
-
-
-def is_refusal(error: MitacError) -> bool:
-    """The platform answered that it did not do it."""
-    return error.status is not None and 400 <= error.status < 500

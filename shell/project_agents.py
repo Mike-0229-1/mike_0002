@@ -10,6 +10,8 @@
     agent_connect.py  接上工具
     agent_send.py     which of them the button of a row starts, from the state of the agent
     agent_tools.py    the rules for the tools of an agent. agent_tools_send.py sends them
+    agent_link.py     接上: a name of a page gets an agent of the Space. Also 是同一個, and the rules of the command use
+    agent_ready.py    準備好: an agent of the Space that cannot chat yet gets its App
 
 A new action is a new file with a function that gives a Plan, and one line in PLANS (or in agent_send.WINDOWS).
 The plan has the choices of the student, so nothing else changes here. This module knows nothing about HTTP entries
@@ -25,15 +27,17 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from . import agent_edit, agent_make, agent_send, my_tools
-from .agent_work import Desk, Plan, Stop, not_ready_yet, stops
+from . import agent_edit, agent_link, agent_make, agent_send, my_tools
+from .agent_work import Asked, Desk, Plan, Stop, not_ready_yet, stops
 from .mitac import MitacClient
+from .page_agents import Found
 
 PLAN_SECONDS = 600   # a plan is good for 10 minutes, and only in memory
 PLANS: dict[str, Callable[[Desk, str | None], Plan]] = {
     "create": agent_make.plan_create,
     "edit": agent_edit.plan,
     "send": agent_send.plan,
+    "connect": agent_link.plan,
 }
 
 
@@ -42,13 +46,14 @@ class ProjectAgents:
 
     client: gives the login of the student, or None.
     old_project: does .env have a Space and an App? It counts only when the project has no agent 名單.
-    login_ended: gets the client whose login the platform does not accept any more."""
+    login_ended: gets the client whose login the platform does not accept any more.
+    pages: which page asks which agent now."""
 
     def __init__(self, root: Path, client: Callable[[], MitacClient | None], old_project: Callable[[], bool],
                  login_ended: Callable[[MitacClient], None], sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, pages: Callable[[], Found] = Found):
         self._root, self._client, self._old_project = root, client, old_project
-        self._login_ended, self._sleep, self._clock = login_ended, sleep, clock
+        self._login_ended, self._sleep, self._clock, self._pages = login_ended, sleep, clock, pages
         self._lock = threading.Lock()   # held for the whole work
         self._running: dict | None = None
         self._last: dict | None = None
@@ -59,14 +64,15 @@ class ProjectAgents:
         """The work that runs now, and the last result. The window reads it again after F5."""
         return {"running": self._running, "last": self._last}
 
-    def plan(self, do: str, file: str | None = None) -> dict:
-        """What the window shows before the student presses a button. It changes nothing.
+    def plan(self, do: str, file: str | None = None, name: str | None = None, agent_id: int | None = None,
+             want: str | None = None) -> dict:
+        """What the window shows before the student presses a button. It changes nothing. name, agent_id, want: Asked.
         plan_id: for answer(), 10 minutes long."""
         def look(desk: Desk) -> Plan:
             if do not in PLANS:
                 raise not_ready_yet("這個動作")
             desk.client   # a window opens only with a login
-            return PLANS[do](desk, file)
+            return PLANS[do](replace(desk, asked=Asked(name, agent_id, want)), file)
         try:
             plan = self._run(look)
         except Stop as stop:
@@ -83,7 +89,7 @@ class ProjectAgents:
                      if not tool.broken and tool.title != tool.tool_name), None)
 
     def answer(self, plan_id: str, choice: str, given: dict) -> dict:
-        """The button that the student pressed in the window of this plan. given: fields, space_id and agent_id.
+        """The button that the student pressed in the window of this plan. given: fields, space_id, agent_id and app_id.
         When the file or the platform changed since the plan, nothing is sent, and the result has the next "plan"."""
         plan = self._find(plan_id)
         if plan is None:
@@ -130,7 +136,8 @@ class ProjectAgents:
         client = self._client()
         try:
             with stops(client):
-                return action(Desk(self._root, client, self._old_project, self._sleep, self._tell))
+                return action(Desk(self._root, client, self._old_project, self._sleep, self._tell,
+                                   pages=self._pages))
         except Stop as stop:
             if stop.code == "login_ended" and client is not None:
                 self._login_ended(client)
