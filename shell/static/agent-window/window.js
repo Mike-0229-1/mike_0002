@@ -20,6 +20,7 @@
 const WINDOWS = {};
 const WIN = document.getElementById("win");
 const asked = new URLSearchParams(location.hash.slice(1));
+tell("now" + location.hash);   // 接回去 and 繼續刪除 change it (delete.js, otherWay), and F5 must open the same window
 const DO = asked.get("do") || "", FILE = asked.get("file");
 const NUMBER = asked.get("agent_id");
 const ASKED = {name: asked.get("name") || undefined, agent_id: NUMBER ? Number(NUMBER) : undefined, want: asked.get("want") || undefined};
@@ -45,7 +46,7 @@ let lost = false;     // VCStage did not answer, so the work can still run
 let request = null;   // the name of what the window sent last, to find its answer again
 let pressed = null;   // the body of the last press, to send it again with a new plan
 
-// The only thing that the window tells VCStage. word: pressed, done, close or chat.
+// The only thing that the window tells VCStage. word: pressed, done, close, chat, or now#… (its address, at each start).
 function tell(word){ parent.postMessage(`agent-window:${word}`, "*"); }
 
 async function leave(word = "close"){

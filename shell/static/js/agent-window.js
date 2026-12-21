@@ -124,6 +124,13 @@ window.addEventListener("message", event => {
   if (!AGENT_WINDOW || event.source !== AGENT_WINDOW.contentWindow
       || event.origin !== new URL(AGENT_WINDOW.src).origin) return;
   if (event.data === "agent-window:pressed"){ AGENT_REQUEST = null; sessionStorage.setItem(WINDOW_PRESSED, AGENT_WINDOW.src); }
+  if (String(event.data).startsWith("agent-window:now#")){   // the student can go from one window to another. F5 opens the last one
+    const url = AGENT_WINDOW.src.split("#")[0] + event.data.slice("agent-window:now".length);
+    if (url !== sessionStorage.getItem(WINDOW_OPEN)){
+      sessionStorage.setItem(WINDOW_OPEN, url);
+      sessionStorage.removeItem(WINDOW_PRESSED);
+    }
+  }
   if (event.data === "agent-window:done") agentsChanged();
   if (event.data === "agent-window:close") closeAgentWindow();
   if (event.data === "agent-window:chat"){ closeAgentWindow(); chatWithMadeAgent(); }
