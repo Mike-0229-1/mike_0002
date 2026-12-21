@@ -52,7 +52,9 @@ def tools(page) -> list[dict]:
 
 # --- the list
 def test_the_list_has_what_the_agent_sees_and_the_whole_program(page):
-    assert tools(page) == [{
+    [tool] = tools(page)
+    del tool["places"]   # tests/test_my_tools_places.py
+    assert tool == {
         "tool_name": "order_snack",
         "title": "登記點心",
         "purpose": "幫一位同學登記點心。",
@@ -61,7 +63,7 @@ def test_the_list_has_what_the_agent_sees_and_the_whole_program(page):
         "usable": True,
         "file": "tools/order_snack.py",
         "text": ORDER_SNACK,
-    }]
+    }
 
 
 def test_a_broken_tool_has_its_program_with_the_line_and_the_reason(root, page):
