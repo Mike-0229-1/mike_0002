@@ -30,7 +30,7 @@ class BrokenFile(BadList):
 
 
 def with_file(action: Callable):
-    """Read or replace agents.json. It tries again for a short time when another program has the file."""
+    """Read or replace a file, such as agents.json. It tries again for a short time when another program has the file."""
     for seconds in (*RETRY_SECONDS, None):
         try:
             with FILE_LOCK:
