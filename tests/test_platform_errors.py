@@ -78,6 +78,48 @@ def test_a_text_without_a_secret_stays(text):
     assert hide(text) == text
 
 
+# Made-up values. They are put together here, so no scanner takes them for real ones.
+MIXED = "aB3x" + "Qz9K" * 2 + "m7Lp" * 3 + "Rt2v"
+LOWER = "q7w2" * 4 + "k9d3" * 4
+HEX = "0a1b2c3d" * 4
+PREFIXES = ["sk-" + "proj-" + "abc123def456", "sk_" + "live_" + LOWER, "gsk" + "_" + MIXED, "hf" + "_" + MIXED,
+            "AKIA" + "ABCD1234EFGH5678", "ASIA" + "ABCD1234EFGH5678", "github" + "_pat_" + MIXED, "glpat" + "-" + "abcDEF123456",
+            "ya29" + "." + "abcDEF123456", "xai" + "-" + MIXED, "pplx" + "-" + MIXED, "nvapi" + "-" + MIXED, "npm" + "_" + MIXED,
+            "xapp" + "-1-" + "ABC123DEF456"]
+
+
+@pytest.mark.parametrize("secret", [*PREFIXES, MIXED, LOWER, HEX, MIXED[:12] + "-" + MIXED[12:] + "_" + MIXED[:9],
+                                    MIXED[:10] + "/" + MIXED[:9] + "+" + MIXED[:19]])
+def test_a_key_without_a_name_is_hidden_by_its_form(secret):
+    assert hide(f"provider said {secret} is not valid") == f"provider said {HIDDEN} is not valid"
+    assert secret not in hide(f"key {secret}") and secret not in hide(f'{{"value": "{secret}"}}')
+
+
+@pytest.mark.parametrize("text, shown", [
+    ("Server=db;pwd=" + "abc", f"Server=db;pwd={HIDDEN}"),
+    ("DB_PWD: two words", f"DB_PWD: {HIDDEN}"),
+    ("Cookie: a=b; session=" + "xyz", f"Cookie: {HIDDEN}"),
+    ("set-cookie: sid=" + "abc; Path=/\nnext line", f"set-cookie: {HIDDEN}\nnext line"),
+    ('{"cookies": "a=b; c=d", "n": 1}', f'{{"cookies": {HIDDEN}, "n": 1}}'),
+    ("JSESSIONID=" + "abc123; x", f"JSESSIONID={HIDDEN}; x"),
+])
+def test_a_short_password_and_a_cookie_are_hidden_by_their_name(text, shown):
+    assert hide(text) == shown
+
+
+@pytest.mark.parametrize("text", [
+    "agent 0f8fad5b-d9cb-469f-a165-70867728950e not found", "Session-0F8FAD5B-D9CB-469F-A165-70867728950E",
+    "agent_k3f9_ab12cd34", "agent_k3f9_ab12cd34_x9y8z7w6 already exists", "pirate_shop_for_homework_2026_k3f9a2c7",
+    "123456789012345678901234567890", "2026-12-22T10:20:30.123456+08:00", "OAuth2AuthenticationError",
+    "Sha256WithRsa2048EncryptionNotSupportedException", "claude-opus-4-5-20251101", "claude4sonnet20250514version1",
+    "meta-llama/Llama-3.1-70B-Instruct-2024-Turbo", "http://platform.test/api/v1/spaces/2/agents/104/attach_agent",
+    "https://platform.test/a/0f8fad5b-d9cb-469f-a165-70867728950e", "npm_package_name is missing", "hf_model not found",
+    "cookies are off in this browser", "/api/v1/spaces/2/mcp_servers/3/tools", "gemini-2.5-flash-preview-05-20",
+])
+def test_a_long_word_a_number_and_an_address_stay(text):
+    assert hide(text) == text
+
+
 def test_the_secrets_go_before_the_text_is_cut():
     text = hide("x" * 480 + " " + EMAIL + " " + "y" * 500, (EMAIL,))
     assert len(text) == 500 and "student" not in text
