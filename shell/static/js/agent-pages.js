@@ -42,16 +42,15 @@ function otherPages(ready){
 }
 
 // 改問別人: only the default of agents.json changes.
-function chooseForUnnamed(){
-  const {pages, default: now} = SET.pages.unnamed;
+function chooseForUnnamed(rows = SET.project, {pages, default: now} = SET.pages.unnamed){
   chooseAgent({
     title: "沒有寫要問誰的網頁，要問哪一個？",
-    text: `有 ${pages.length} 頁：${pages.map(page => page.title).join("、")}。`,
-    agents: SET.project.filter(a => a.listed && a.can_chat), now,
+    text: pages.length ? `有 ${pages.length} 頁：${pages.map(page => page.title).join("、")}。` : "",
+    agents: rows.filter(a => a.listed && a.can_chat), now,
     choose: async a => {
       const r = await postJSON("/api/project-agents/unnamed", {name: a.name});
       if (r.status === 401) handleAuthFail(r);
-      else if (r.ok) projectFilesChanged();   // do not wait for the watcher
+      else if (r.ok) { projectFilesChanged(); loadPageHint(); }   // do not wait for the watcher
       return r.ok || r.status === 401 ? "" : r.data.error || "沒有改。請再試一次。";
     }});
 }

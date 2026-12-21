@@ -22,7 +22,7 @@ WINDOWS.ready = {
     const notes = result.notes || [], forChat = PLAN ? PLAN.for_chat : result.in_space;
     if (forChat && !notes.length) return leave("chat");
     const close = button("關閉", () => leave());
-    show(`「${name}」準備好了，現在可以找它。`, notes.map(note => el("p", {}, note)),
+    show(`「${name}」準備好了${nowAsk(result)}`, notes.map(note => el("p", {}, note)),
          [close, button("和它聊", () => leave("chat"), "main")],
          {hint: MOCK ? "模擬完成，沒有真的準備。" : result.in_space ? "" : "請把 agents.json commit。", focus: close});
   },

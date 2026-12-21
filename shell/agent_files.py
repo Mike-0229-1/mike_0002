@@ -106,6 +106,21 @@ def read_one(path: Path) -> AgentFile:
     return AgentFile(path.stem, None, problem, version)
 
 
+def problem_of_name(root: Path, name: str) -> str | None:
+    """Why the Agent 設定 with this name cannot be used, or None. A broken file can still say its name."""
+    for path in md_files(root):
+        try:
+            text = with_file(path.read_bytes).decode("utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        line = re.search(r"^[ \t]*名字[ \t]*[：:](.*)$", text, re.MULTILINE)
+        if line and line[1].strip() == name:
+            problem = read_all(root)[path.stem].problem
+            if problem:
+                return f"{path.name}：{problem}"
+    return None
+
+
 def version_of(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 

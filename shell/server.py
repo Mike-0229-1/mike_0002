@@ -17,6 +17,7 @@ import threading
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import uvicorn
@@ -27,8 +28,8 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import (agent_files, agent_list, agent_window, chat_partner, db, my_tools, my_tools_page, page_question,
-               my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
+from . import (agent_files, agent_list, agent_window, chat_partner, db, my_tools, my_tools_page, page_hint,
+               page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .my_tool_calls import MyToolCalls
@@ -79,6 +80,7 @@ class State:
 
 STATE = State()
 SPACE_MEMORY = space_agents.Memory()   # what the platform said about the agents of the Space, for step 2
+PAGE_HINT = page_hint.PageHint()   # 「這個網頁需要…」 on the right
 MY_TOOL_CALLS = MyToolCalls()   # 停止 tells it which calls it ended, and the tool port refuses them
 REPLY_LOCK = threading.Lock()   # for STATE.reply, STATE.stopped_reply and STATE.messages
 
@@ -307,7 +309,7 @@ def check_db(force: bool = False) -> int:
         return DB_VERSION
 
 
-# --- agents watcher: agents/, the agent 名單, the 聊天對象 and which page asks which agent. A change bumps
+# --- agents watcher: agents/, the agent 名單, the 聊天對象, which page asks which agent, and the hint. A change bumps
 # AGENTS_VERSION, and the event stream sends agents-change with only this number: classmates can read the stream.
 # The right side then reads GET /api/project-agents. The stage does not reload (docs/design/make-agent.md, section 4.3).
 PAGE_AGENTS = PageAgents()
@@ -329,7 +331,7 @@ def agents_snapshot() -> tuple:
             stamps[str(path)] = (st.st_mtime_ns, st.st_size)
         except OSError:
             pass
-    return stamps, pages_now()
+    return stamps, pages_now(), PAGE_HINT.number
 
 
 def check_project_files() -> int:
@@ -487,6 +489,7 @@ def login(body: LoginBody):
     call(client.login, body.email.strip(), body.password)
     STATE.client, STATE.chat_session = client, None
     SPACE_MEMORY.forget()
+    PAGE_HINT.close()   # it was for the last login
     save_env(MITAC_BASE_URL=base, MITAC_EMAIL=body.email.strip())  # 不存密碼
     page_question_cleanup.start(client, apps_of_project)
     return {"ok": True}
@@ -622,6 +625,7 @@ def project_agents():
     """The list in step 2, from the files only. error: why agents.json cannot be used, or None.
     window: the address of the 確認視窗, or the problem that stopped it. made: the last agent that it made, for 和它聊.
     pages: the pages that name no agent (project_agents_list.other_pages), or None with an error.
+    needed: the hint of the newest page that nobody could answer, or None.
     space: 「Space 裡其他的」 as the last check of the platform said, or None when there was none."""
     def from_files(place: agent_files.Place, found: dict | None, pages: Found) -> dict:
         listed = {"agents": project_agents_list.from_files(place, found, pages), "note": None}
@@ -652,12 +656,14 @@ def check_project_agents(opened: bool = False, again: bool = False):
         space = found["space_id"] if found else project_space()
         if space is None:
             return {"agents": project_agents_list.from_files(place, found, pages), "note": None}
-        reads = space_reads(c, space, opened, again)
+        reads, (number, need) = space_reads(c, space, opened, again), PAGE_HINT.now()
         with ThreadPoolExecutor(max_workers=1) as pool:   # the two lists do not wait for each other
             pool.submit(reads.list_all_agents, space)
             listed = {"agents": project_agents_list.from_files(place, found, pages), "note": None} if found is None \
                 else call(project_agents_list.with_platform, reads, place, found, missing_app_state, my_tool_titles(),
                           pages)
+        if need and listed["note"] is None and page_hint.solved(need, listed["agents"]):
+            PAGE_HINT.close(number)
         return with_space(listed, place, space, found, call(space_agents.ask, SPACE_MEMORY, reads, space))
     return list_of_agents(checked)
 
@@ -675,6 +681,37 @@ def my_tool_titles() -> list[str] | None:
         return None
 
 
+def needed_by_page(agents: dict | None) -> dict | None:
+    """The hint 「這個網頁需要…」 for the right side (page_hint.shown) with its number, or None. A solved one goes away."""
+    number, need = PAGE_HINT.now()
+    if need is None or not (STATE.client and STATE.client.token):
+        return None
+    hint = page_hint.shown(need, this_place(), agents, old_app())
+    if hint is None:
+        PAGE_HINT.close(number)
+        return None
+    return {**hint, "number": number, "ask_platform": need.checked}
+
+
+def old_app() -> int | None:
+    try:
+        return old_project_ids()[1]
+    except HTTPException:
+        return None
+
+
+class HintBody(BaseModel):
+    number: int
+
+
+@app.post("/api/project-agents/needed/close")
+def close_hint(body: HintBody):
+    """先不要. A newer hint stays."""
+    PAGE_HINT.close(body.number)
+    check_project_files()
+    return {"ok": True}
+
+
 def list_of_agents(read) -> dict:
     last = STATE.agents and STATE.agents.work()["last"] or {}
     window = {"url": STATE.agent_window.url if STATE.agent_window else None,
@@ -686,11 +723,11 @@ def list_of_agents(read) -> dict:
         found = read_agents()
     except HTTPException as e:
         return {"agents": [], "note": None, "details": None, "space": None, "error": e.detail, "window": window,
-                "pages": None}
+                "pages": None, "needed": None}
     pages = pages_now()
     try:
         answer = {"details": None, "space": None, **read(this_place(), found, pages), "error": None, "window": window,
-                  "pages": project_agents_list.other_pages(found, pages)}
+                  "pages": project_agents_list.other_pages(found, pages), "needed": needed_by_page(found)}
     except OSError as e:
         raise HTTPException(500, f"讀不到 .vcstage/made-agents.json（{e.strerror}）。請關掉正在使用它的程式，再試一次。")
     for agent in answer["agents"]:   # why the last work with this agent stopped, also after the window is closed
@@ -1092,26 +1129,54 @@ def agents_for_question() -> dict | None:
     try:
         return read_agents()
     except HTTPException as e:
-        raise PageQuestionError("list_broken", e.detail)
+        # The reason can have the names of other agents, so only the right side shows it.
+        raise PageQuestionError("list_broken", "agent 名單（agents.json）壞了。請打開右邊的「連線設定」。") from e
 
 
-def agent_for_question(client, agents: dict | None, name: str | None) -> tuple[str | None, int, int]:
+def agent_for_question(agents: dict | None, name: str | None) -> tuple[str | None, int, int]:
     """這次要問的 Remote Agent：(名字, Space, App)。沒寫名字時是預設 agent。不可以偷偷換成別的。"""
+    need = page_hint.Need(name, unnamed=name is None)
     if agents is None:   # 舊專案：只有 .env 的 App，它沒有名字，所以不可以用它代替網頁寫的名字
         if name is not None:
-            raise PageQuestionError("no_list")
+            raise page_hint.CannotAsk(
+                "agent_not_created" if page_hint.has_no_agent_yet(this_place(), None, name) else "no_list", need)
         try:
             return None, *old_project_ids()
         except HTTPException:
-            raise PageQuestionError("no_list")
+            raise page_hint.CannotAsk("no_list", need)
     agent = agent_list.default_agent(agents) if name is None else agent_list.find(agents, name)
     if agent is None and name is None:
-        raise PageQuestionError("no_name")
+        raise page_hint.CannotAsk("no_name", need)
     if agent is None:
-        raise page_question.agent_not_found(client, agents, name.strip())
+        is_new = page_hint.has_no_agent_yet(this_place(), agents, name)
+        raise page_hint.CannotAsk("agent_not_created" if is_new else "agent_not_found", need)
     if agent["app_id"] is None:
-        raise PageQuestionError("agent_no_app", f"「{agent['name']}」還沒有選 App，請到「連線設定」選一個。")
+        raise page_hint.CannotAsk("agent_no_app", replace(need, name=name or agent["name"]))
     return agent["name"], agents["space_id"], agent["app_id"]
+
+
+def why_not(client, agents: dict | None, name: str | None, app_id: int, error: PageQuestionError) -> page_hint.CannotAsk:
+    """The platform refused the App of this question with a 403 or a 404. Ask it what is wrong with the agent."""
+    code, asked, state = error.code, name, None
+    refused = "no_access" if code == "agent_no_access" else "gone"
+    if agents is not None:
+        asked = agents["default"] if name is None else name
+        state = project_agents_list.problem_on_platform(client, this_place(), agents, asked,
+                                                        "no_access" if refused == "no_access" else "not_found")
+        code = {"gone": "agent_not_found", "no_access": "agent_no_access", "app_gone": "agent_no_app",
+                "not_ready": "agent_no_app"}.get(state, code)
+    details = getattr(error.__cause__, "details", None)
+    return page_hint.CannotAsk(code, page_hint.Need(asked, name is None, app_id, state or refused, state is not None,
+                                                    details))
+
+
+def show_hint(need: page_hint.Need | None) -> None:
+    if need is None:
+        return
+    if need.app_id is not None:
+        SPACE_MEMORY.forget()   # the platform says something new about this agent
+    PAGE_HINT.show(need)
+    check_project_files()   # do not wait for the watcher
 
 
 @app.post("/api/agent/ask")
@@ -1123,17 +1188,22 @@ async def agent_ask(body: AskBody, request: Request):
     if not c or not c.token:
         raise PageQuestionError("not_logged_in")
     agents = await page.run(agents_for_question)   # a read of the file can wait for another program
-    name, space, app_id = await page.run(agent_for_question, c, agents, body.agent)
+    written = None if body.agent is None else body.agent.strip()
     try:
-        answer = await page_question.ask(c, space, app_id, body.question, page, request.state.hold.start)
-    except PageQuestionError as e:
-        if e.code == "not_logged_in" and STATE.client is c:   # 等回答時，學生可能已經重新登入
-            STATE.client, STATE.chat_session = None, None
-        if name is not None and e.code == "agent_no_access":
-            raise PageQuestionError(e.code, f"你的帳號不能用「{name}」，請到「連線設定」換成自己的 App。") from e
-        if name is not None and e.code == "agent_not_found":
-            raise await page.run(page_question.agent_not_found, c, agents, name, app_id) from e
+        name, space, app_id = await page.run(agent_for_question, agents, written)
+        try:
+            answer = await page_question.ask(c, space, app_id, body.question, page, request.state.hold.start)
+        except PageQuestionError as e:
+            if e.code == "not_logged_in" and STATE.client is c:   # 等回答時，學生可能已經重新登入
+                STATE.client, STATE.chat_session = None, None
+            if e.code in ("agent_no_access", "agent_not_found"):
+                raise await page.run(why_not, c, agents, written, app_id, e) from e
+            raise
+    except page_hint.CannotAsk as e:
+        if STATE.client is c:   # not for another login that came during the question
+            await run_in_threadpool(show_hint, e.need)
         raise
+    PAGE_HINT.answered(app_id)
     return {"answer": answer, "agent": name}
 
 

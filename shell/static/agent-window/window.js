@@ -23,6 +23,7 @@ const DO = asked.get("do") || "", FILE = asked.get("file");
 const NUMBER = asked.get("agent_id");
 const ASKED = {name: asked.get("name") || undefined, agent_id: NUMBER ? Number(NUMBER) : undefined, want: asked.get("want") || undefined};
 const MOCK = asked.has("mock");
+const FROM_PAGE = asked.has("page");   // the student came from 「這個網頁需要…」
 const KEEP = "agent-window";   // what the student sent, for F5. It goes away when the window closes
 const LOST = "lost";           // the code when VCStage itself did not answer
 
@@ -174,6 +175,11 @@ async function follow(now){
   }
   finish((mine ? now.request && now.request.answer : now.last) || noAnswer());
 }
+
+// The end of the title when the agent works. VCStage does not ask the question of the page again. When the agent got
+// another name than the page wrote, the page still cannot ask it.
+const nowAsk = result => FROM_PAGE && (!ASKED.name || result.name === ASKED.name)
+  ? "。請回到網頁，再按一次。" : "，現在可以找它。";
 
 // ---------- the result
 function finish(result){
