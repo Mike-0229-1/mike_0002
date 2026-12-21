@@ -9,6 +9,7 @@ from fake_platform import FakePlatform
 
 from shell import agent_files, server
 from shell.agent_files import Settings
+from shell.page_hint import PageHint
 
 SNACK = Settings("點心師傅", "推薦點心", "你會做點心")
 EDIT, GO_ON = {"text": "修改", "do": "edit"}, {"text": "繼續", "do": "send"}
@@ -48,6 +49,7 @@ class Project:
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     platform = FakePlatform()
+    monkeypatch.setattr(server, "PAGE_HINT", PageHint())
     monkeypatch.setattr(server, "STAGE", tmp_path / "stage")   # no pages
     monkeypatch.setattr(server, "ROOT", tmp_path)
     monkeypatch.setattr(server, "AGENTS_FILE", tmp_path / "agents.json")
@@ -75,7 +77,7 @@ def only(check=False):
 
 def test_a_new_project_has_an_empty_list(project):
     assert listed() == listed(check=True) == {"agents": [], "note": None, "details": None, "space": None, "error": None,
-                                             "pages": {"unnamed": None, "unclear": None, "unreadable": []},
+                                             "pages": {"unnamed": None, "unclear": None, "unreadable": []}, "needed": None,
                                              "window": {"url": None, "problem": "「建立 agent」的視窗沒有啟動。", "made": None}}
 
 
