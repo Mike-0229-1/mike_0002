@@ -3,7 +3,7 @@
 const isMake = () => !!PLAN && PLAN.kind === "make";   // no plan: F5, and VCStage cannot give one now
 
 WINDOWS.review = {
-  heading: () => isMake() ? `把「${name}」建立到 Agent Builder？` : `把「${name}」更新到 Agent Builder？`,
+  heading: () => isMake() ? `把「${name}」建立到 Agent Builder？` : `把${called()}更新到 Agent Builder？`,
   go: "送出",
   get working(){ return isMake() ? WINDOWS.create.working : WINDOWS.edit.working; },
   cannot: "現在不能送出",
@@ -24,10 +24,14 @@ WINDOWS.review = {
     const rows = ["name", "purpose", "personality"].map(key =>
       el("div", {}, el("dt", {}, FIELD_TITLES[key]), reviewed(key, fields[key], before && before[key])));
     const wasTools = before && before.tools !== fields.tools ? [el("p", {}, `工具原來是：${before.tools}`)] : [];
+    const same = kind === "make" || before && before.name !== fields.name ? sameInSpace(PLAN, fields.name) : [];
+    const about = [renameText(PLAN, fields.name),
+                   same.length ? sameText(same) + (kind === "make" ? "送出會再做一個。" : "") : ""].filter(Boolean);
     show(this.heading(), [
       ...why ? [el("p", {class: "note", role: "alert"}, why)] : [],
       kind === "make" ? el("p", {}, "請先看一次。建立後，右邊和你的網頁就能找它。")
         : el("p", {}, "檔案改過了。", el("mark", {}, "有底色的"), "是這次改的，其他都一樣。"),
+      ...about.map(text => el("p", {class: "note"}, text)),
       ...this.spaceParts(spaces || [], check), el("dl", {class: "review"}, ...rows),
       el("div", {class: "form"}, toolsField({chosen: this.tools, myTool: PLAN.my_tool, onChoose: value => { this.tools = value; }})),
       ...wasTools, ...(failure ? [failedBox(failure)] : [])],
@@ -65,7 +69,7 @@ WINDOWS.equal = {
 };
 
 function doneBox(title, text, result, hint = "請把 agents/ 和 agents.json 一起 commit。", more = []){
-  const close = button("關閉", () => leave());
-  show(title, [main(text), ...(result.notes || []).map(note => el("p", {}, note)), ...details(result.details)],
-       [close, ...more], {hint: MOCK ? "模擬完成，沒有真的更新。" : hint, focus: close});
+  const close = button("關閉", () => leave()), {parts, buttons} = renameParts(result);
+  show(title, [main(text), ...(result.notes || []).map(note => el("p", {}, note)), ...details(result.details), ...parts],
+       [close, ...more, ...buttons], {hint: MOCK ? "模擬完成，沒有真的更新。" : hint, focus: buttons[0] || close});
 }

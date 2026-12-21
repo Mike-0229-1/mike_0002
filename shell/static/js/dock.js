@@ -105,13 +105,13 @@ function renderWhoBar(){
   const item = (agent, i) => {
     const why = cannotChat(agent), on = usable && isPartner(agent);
     return `<button type="button" role="menuitemradio" aria-checked="${!!on}" tabindex="-1"
-      ${why ? `aria-disabled="true"` : `onclick="talkTo(PARTNER.agents[${i}])"`}><i>${on ? "✓" : ""}</i><span>${esc(agent.name)}${
+      ${why ? `aria-disabled="true"` : `onclick="talkTo(PARTNER.agents[${i}])"`}><i>${on ? "✓" : ""}</i><span>${esc(agent.name)}${numberOf(agent)}${
       why ? `<small>${esc(why)}</small>` : ""}</span></button>`;
   };
   const html = !shown ? "" :
     `<div class="line"><span class="lab" id="who-lab">和誰聊</span><button type="button" class="whobtn" id="whobtn"
       aria-haspopup="menu" aria-expanded="${MENU_OPEN}" aria-controls="whomenu" aria-labelledby="who-lab who-now"
-      onclick="toggleWhoMenu(!MENU_OPEN)" ${busy() ? "disabled" : ""}><span id="who-now">${usable ? esc(now.name) : "請選一個"}</span
+      onclick="toggleWhoMenu(!MENU_OPEN)" ${busy() ? "disabled" : ""}><span id="who-now">${usable ? esc(now.name) + numberOf(now) : "請選一個"}</span
       ><span aria-hidden="true">▾</span></button></div>
     ${usable && PARTNER_TOOLS ? `<p>${esc(PARTNER_TOOLS)}</p>` : ""}
     ${SENDING ? `<p>${esc(waitToSwitch())}</p>` : ""}${PARTNER_NOTE ? `<p role="status">${esc(PARTNER_NOTE)}</p>` : ""}
@@ -174,7 +174,7 @@ async function talkTo(agent, sayWhyNot = showPartnerNote){
 // Who the student can choose in place of the agent that does not work.
 function otherAgents(){
   const picks = PARTNER.agents.map((agent, i) => isPartner(agent) || cannotChat(agent) ? "" :
-    `<button type="button" onclick="talkTo(PARTNER.agents[${i}])"><b>${esc(agent.name)}</b></button>`).join("");
+    `<button type="button" onclick="talkTo(PARTNER.agents[${i}])"><b>${esc(agent.name)}</b>${numberOf(agent)}</button>`).join("");
   return picks && `<div class="talkto">${picks}</div>`;
 }
 

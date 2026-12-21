@@ -284,12 +284,13 @@ def test_a_platform_text_that_no_file_can_have(made, change, reason):
     assert result["message"].endswith("。請先在平台改好，或選「用專案的」。") and "。。" not in result["message"]
 
 
-def test_another_name_on_the_platform_is_for_another_ticket(made):
+def test_another_name_on_the_platform_is_a_new_name_here(made):
     made.agent["description"] = "海盜船長：用海盜的口氣和客人聊天"
     plan = open_row(made)
     assert plan["platform"]["name"] == "海盜船長"
-    assert made.nothing_changed(lambda: press(made, plan, "use_platform"))["code"] == "not_ready_yet"
-    assert press(made, plan, "use_project")["ok"]
+    assert press(made, plan, "use_platform")["name"] == made.text().name == "海盜船長"
+    [entry] = made.project.names()["agents"]
+    assert (entry["name"], entry["other_names"], made.project.names()["default"]) == ("海盜船長", ["海盜店長"], "海盜船長")
 
 
 def test_a_file_that_is_in_use(made, monkeypatch):

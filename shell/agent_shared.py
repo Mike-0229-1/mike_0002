@@ -52,6 +52,6 @@ def share(desk: Desk, plan: Plan, _given: dict) -> dict:
     return {**success(mine.file, mine.record, []), "shared": True}
 
 
-def own(desk: Desk, plan: Plan, given: dict) -> dict:
+def own(desk: Desk, plan: Plan, given: dict, agreed: str = "") -> dict:
     """建立自己的: a new agent with a new App from the same Agent 設定. Nobody touches the old App."""
-    return agent_make.make_in_place(desk, agent_repair.same_mine(desk, plan, may_be_first=True), given)
+    return agent_make.make_in_place(desk, plan, agent_repair.same_mine(desk, plan, may_be_first=True), given, own, agreed)

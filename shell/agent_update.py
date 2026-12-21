@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 
-from . import agent_app, agent_files
+from . import agent_app, agent_files, agent_names
 from .agent_compare import TITLES, last_sent, lost_names, platform_texts, texts_now, was_changed
 from .agent_files import Settings, same_text
 from .agent_tools import Found, find_tools
@@ -93,12 +93,6 @@ def read_mine(desk: Desk, mine: Mine) -> tuple[Mine, dict]:
     return replace(mine, record=last_sent(mine.record, copy, agent)), agent
 
 
-def check_ready(record: dict, settings: Settings) -> None:
-    """The changes that other tickets own."""
-    if settings.name != record["sent"]["name"]:
-        raise not_ready_yet("改名")
-
-
 def update(desk: Desk, file: str, record: dict, settings: Settings, agent: dict) -> dict:
     """Send what is different, read it back, and write the files. agent: what the platform has now.
 
@@ -121,9 +115,10 @@ def update(desk: Desk, file: str, record: dict, settings: Settings, agent: dict)
     notes = [f"平台存的和你寫的不完全一樣：{'、'.join(different)}。"] if different else []
     record = {**record, "sent": {**record["sent"], **asdict(settings)}, "platform": texts_now(after)}
     tools = send_tools(desk, file, record, agent, found) if found else Sent({})
+    name = agent_names.listed_name(desk, record)
     record, app_notes = agent_app.with_app(desk, {**record, **tools.fields})
     write_agent(client, desk.place, file, record)
-    return success(file, record, notes + tools.notes + app_notes, tools.details)
+    return agent_names.with_reminder(desk, name, success(file, record, notes + tools.notes + app_notes, tools.details))
 
 
 def send_tools(desk: Desk, file: str, record: dict, agent: dict, found: Found) -> Sent:
@@ -196,12 +191,13 @@ def plan_retry(desk: Desk, mine: Mine) -> Plan:
                 do="send", kind="update", place=desk.place, file=mine.file, name=mine.settings.name)
 
 
-def retry(desk: Desk, file: str) -> dict:
+def retry(desk: Desk, file: str, agreed: str = "") -> dict:
     """Update the platform with the file that 儲存 wrote."""
     mine = find_mine(desk, file)
     if not agent_files.is_saved_version(mine.work, mine.version):
         raise Stop("file_changed")
-    check_ready(mine.record, mine.settings)
+    agent_names.check_own(desk, file, mine.record, mine.settings.name, lambda desk, agreed: retry(desk, file, agreed),
+                          "send", agreed or mine.work.get("agreed", ""))
     try:
         with stops(desk.client, mine.record["space_id"]):
             mine, agent = read_mine(desk, mine)

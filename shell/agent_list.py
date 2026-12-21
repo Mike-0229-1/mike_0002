@@ -105,7 +105,8 @@ def write(path: Path, agents: dict) -> None:
 
 
 def save(path: Path, space_id: int, default: str, agents: list[dict], rebuild: bool = False,
-         made_here: Callable[[dict], list[dict]] = lambda old: []) -> Saved:
+         made_here: Callable[[dict], list[dict]] = lambda old: [],
+         is_written: Callable[[str], bool] = lambda name: False) -> Saved:
     """Check the new agent 名單 and write it. The fields that VCStage does not know stay.
 
     Each agent can have old_name, its name in the file now. So a new name does not lose the other fields.
@@ -113,6 +114,7 @@ def save(path: Path, space_id: int, default: str, agents: list[dict], rebuild: b
     the new list takes its place. Then the broken file stays as a .bak file.
     made_here gets the old list ({} when there is none that works) and gives the entries that this project made.
     They stay in the list as they are. Another Space raises SpaceStays then.
+    After 改名 a page can still write the old name (other_names). is_written: does a page write this name?
     """
     with SAVE_LOCK:
         try:
@@ -127,6 +129,7 @@ def save(path: Path, space_id: int, default: str, agents: list[dict], rebuild: b
         if made and old and old["space_id"] != space_id:
             raise SpaceStays("名單裡有這個專案做的 agent，還不能換 Space")
         merged, kept, new_default = merge(old, made, agents, default)
+        merged = with_free_names(old, merged, is_written)
         new = check({**old, "space_id": space_id, "default": new_default, "agents": merged})
         backup = keep_broken(path) if broken else None
         try:
@@ -150,6 +153,8 @@ def merge(old: dict, made: list[dict], agents: list[dict], default: str) -> tupl
                      or old_name is None and entry["app_id"] is not None and entry["app_id"] == agent["app_id"]), None)
         if mine is None:
             entry = {**before.get(old_name, {}), **agent}
+            if old_name in before and old_name != entry["name"]:
+                entry = with_other_names(entry, [old_name, *entry.get("other_names", [])])
             if old_name in before and before[old_name]["app_id"] != agent["app_id"]:
                 for field in AGENT_FIELDS:   # they tell about the agent of the old App
                     entry.pop(field, None)
@@ -167,6 +172,19 @@ def merge(old: dict, made: list[dict], agents: list[dict], default: str) -> tupl
     return merged, kept, default
 
 
+def with_free_names(old: dict, entries: list[dict], is_written: Callable[[str], bool]) -> list[dict]:
+    """A name means one agent, so the name of an entry is no other name of another one. The pages that write it would
+    ask another agent then, and this screen cannot ask the student first."""
+    names = {entry["name"] for entry in entries}
+    for entry in old.get("agents", []):
+        for name in entry.get("other_names", []):
+            taken = next((one for one in entries if one["name"] == name and one["app_id"] != entry["app_id"]), None)
+            if taken and is_written(name):
+                raise BadList(f"還有網頁用「{name}」問「{entry['name']}」，它是舊名字。請換一個名字，或先改網頁")
+    return [with_other_names(entry, [name for name in entry["other_names"] if name not in names])
+            if set(entry.get("other_names", [])) & names else entry for entry in entries]
+
+
 def keep_broken(path: Path) -> Path:
     """Copy the broken file to the first free name: agents.json.bak, agents.json.bak.2, and so on.
 
@@ -181,6 +199,23 @@ def keep_broken(path: Path) -> Path:
             return backup
         except FileExistsError:
             pass
+
+
+def with_other_names(entry: dict, names: list[str]) -> dict:
+    """The entry with these other names. Without one the field is not there."""
+    names = [name for name in dict.fromkeys(names) if name != entry["name"]]
+    return {**{key: value for key, value in entry.items() if key != "other_names"}, **({"other_names": names} if names else {})}
+
+
+def without_name(entry: dict, name: str) -> dict:
+    """The entry without this other name: from now on it means another agent."""
+    others = entry.get("other_names", [])
+    return with_other_names(entry, [one for one in others if one != name]) if name in others else entry
+
+
+def key_of(owner: dict, name: str) -> str:
+    """Which agent loses this name. The student agrees to exactly this."""
+    return f"{name}/{owner['name']}/{owner['app_id']}"
 
 
 def default_agent(agents: dict) -> dict | None:

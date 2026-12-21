@@ -24,9 +24,14 @@ function openRowWindow(i, n){
   openAgentWindow(one.do, a.file, a.file === null ? {name: a.name, want: one.want} : {});
 }
 
-// Two agents with the same name show their numbers (docs/design/make-agent.md, section 3.3).
-const sameName = a => a.agent_id !== null && [...SET.project, ...(SET.space ? SET.space.agents : [])]
-  .filter(other => other.name === a.name && other.agent_id !== null && other.agent_id !== a.agent_id).length > 0;
+// Two agents with the same name show their numbers, in the lists and in the menu of the chat (docs/design/make-agent.md,
+// sections 3.3 and 7.8). It gives HTML.
+function numberOf(a){
+  const all = [...(SET.project || []), ...(SET.space ? SET.space.agents : []), ...PARTNER.agents, ...(PARTNER.partner ? [PARTNER.partner] : [])];
+  const isTwo = isNumber(a.agent_id) && all.some(other => other.name === a.name && isNumber(other.agent_id) && other.agent_id !== a.agent_id);
+  return isTwo ? ` <span class="no">編號 ${esc(a.agent_id)}</span>` : "";
+}
+const isNumber = value => typeof value === "number";   // an old 名單 has no number of the agent
 
 // a.buttons: what the backend allows for this state. Its text and its "do" are for openAgentWindow().
 function projectRow(a, i, ready, firstUnused){
@@ -40,11 +45,13 @@ function projectRow(a, i, ready, firstUnused){
   const buttons = (ready ? change(true) + talk + change(false) : login)
     + (a.to_copy ? `<button class="save ghost small nologin" onclick="copyForAgent(this, SET.project[${i}].to_copy)">複製給 Coding Agent</button>` : "");
   return `<li>${firstUnused ? `<p class="sub">還沒有網頁用到</p>` : ""}<span class="who">${esc(a.name)}</span>${
-      sameName(a) ? ` <span class="no">編號 ${esc(a.agent_id)}</span>` : ""}${
+      numberOf(a)}${
       a.other_project ? ` <span class="no">（別的專案做的）</span>` : ""}${a.label ? ` <span class="badge">${esc(a.label)}</span>` : ""}
     ${a.purpose ? `<p class="does">${esc(a.purpose)}</p>` : ""}
     ${[a.text, ...a.notes].filter(Boolean).map(text => `<p class="small">${esc(text)}</p>`).join("")}
     ${pagesOfAgent(a)}
+    ${a.rename ? `<div class="note">${esc(a.rename.text)}<div class="row"><button class="save ghost small nologin" id="rename-${esc(a.file || a.name)}"
+      onclick="copyForAgent(this, SET.project[${i}].rename.say)">複製給 Coding Agent 的話</button></div></div>` : ""}
     ${projectDetails(a.file || a.name, a.details)}
     ${buttons ? `<div class="row">${buttons}</div>` : ""}</li>`;
 }
@@ -121,7 +128,7 @@ async function projectFilesChanged(){
   renderProjectAgents(); renderSpaceAgents();   // also while the student types above the list
 }
 
-const PAGE_FIELDS = ["used", "pages", "unnamed_pages", "maybe_pages", "unloaded_files"];
+const PAGE_FIELDS = ["used", "pages", "unnamed_pages", "maybe_pages", "unloaded_files", "rename"];
 const isSameAgent = (one, other) => one.file || other.file ? one.file === other.file : one.name === other.name && one.app_id === other.app_id;
 const withoutPages = row => JSON.stringify(Object.entries(row).filter(([field]) => !PAGE_FIELDS.includes(field)));
 

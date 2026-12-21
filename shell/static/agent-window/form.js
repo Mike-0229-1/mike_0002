@@ -66,7 +66,9 @@ function makeForm({spaces = [], start = {}, typed = {}, myTool = null, onType}){
     placeholder: "例：你是一位海盜，開了一間小點心店。說話要像海盜，但是要有禮貌。"});
   purpose.onkeydown = event => { if (event.key === "Enter" && !event.isComposing) event.preventDefault(); };   // one line
   notes.tools = el("p", {class: "wrong", "aria-live": "polite"});
-  const element = el("div", {class: "form"}, ...spaceField(), ...field("name", "名字", name),
+  const aboutName = el("div", {class: "about-name", "aria-live": "polite", hidden: ""});
+  let aboutNow = "";
+  const element = el("div", {class: "form"}, ...spaceField(), ...field("name", "名字", name), aboutName,
     ...field("purpose", "用途", purpose), ...field("personality", "個性", personality),
     toolsField({chosen: words.tools, myTool, onChoose: value => {
       words.tools = value;
@@ -85,8 +87,16 @@ function makeForm({spaces = [], start = {}, typed = {}, myTool = null, onType}){
     first: name,
     hasName: () => !!name.value.trim(),
     changed: () => !sameFields(fields(), begin),
+    // What the student reads under the name: texts, and then buttons. The same texts keep the focus in a button.
+    aboutName(texts, buttons = []){
+      const next = JSON.stringify([texts, buttons.map(one => one.textContent)]);
+      if (next === aboutNow) return;
+      aboutNow = next;
+      aboutName.hidden = !texts.length;
+      aboutName.replaceChildren(...texts.map(text => el("p", {}, text)), ...(buttons.length ? [el("div", {class: "row"}, ...buttons)] : []));
+    },
     space: () => spaces.length === 1 ? spaces[0].id : boxes.space && boxes.space.value ? Number(boxes.space.value) : null,
-    lock(on){ for (const box of element.querySelectorAll("input, textarea, select")) box.disabled = on; },
+    lock(on){ for (const box of element.querySelectorAll("input, textarea, select, button")) box.disabled = on; },
     // Show the text under each wrong field, and give the first of them.
     show(problems){
       for (const key of Object.keys(notes)) problem(key, problems[key] || "");

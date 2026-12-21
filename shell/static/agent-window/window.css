@@ -51,6 +51,14 @@ body{background:rgba(0,0,0,.42);padding:20px;overflow-y:auto}   /* VCStage stays
 .win .note-top{background:var(--accent-soft);color:var(--ink);border-radius:8px;padding:9px 12px;margin:0 0 14px}
 .review small{display:block;color:var(--ink2);font-size:12px;margin-top:3px}
 
+/* the names (names.js) */
+.about-name{background:var(--warn-soft);border-radius:8px;padding:7px 11px;margin:-6px 0 12px}
+.about-name[hidden]{display:none}
+.win .about-name p{color:var(--ink);margin:0;font-size:13px}
+.win .about-name p + p{margin-top:4px}
+.about-name .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:7px}
+.win .say{border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--ink);padding:10px 13px;margin-top:10px}
+
 /* the two choices (shared.js) */
 .choice{display:block;width:100%;text-align:left;font:inherit;color:var(--ink);background:var(--panel);cursor:pointer;
   border:1px solid var(--line2);border-radius:10px;padding:13px 15px;margin-top:10px}

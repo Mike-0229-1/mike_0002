@@ -7,6 +7,7 @@
     agent_update.py   更新 the agent on the platform, and 再試一次
     agent_versions.py 看差別: the file and the platform are not the same
     agent_compare.py  the rules for that
+    agent_names.py    改名, and what the student must read when another agent has the name
     agent_connect.py  接上工具
     agent_shared.py   the first change of an agent that somebody else made: 和組員用同一個 or 建立自己的
     agent_again.py    重新建立, when the platform does not have the agent any more
