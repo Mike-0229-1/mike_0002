@@ -194,6 +194,13 @@ def test_use_the_one_of_the_project(made):
     assert made.agent["instruction"] == FIELDS["personality"] and is_latest(made)
 
 
+def test_use_the_project_without_a_model_names_the_button_of_the_row(made, platform):
+    plan = differ(made)
+    platform.space["default_llm_model_name"] = None
+    result = made.nothing_changed(lambda: press(made, plan, "use_project"))
+    assert (result["code"], result["no_model"]["button"]) == ("no_model", "看差別")   # not ＋ 建立 agent
+
+
 @pytest.mark.parametrize("choice", ["use_project", "use_platform"])
 def test_the_platform_changed_once_more(made, choice):
     plan = differ(made)

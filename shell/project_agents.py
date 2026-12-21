@@ -43,6 +43,7 @@ from .mitac import MitacClient
 from .page_agents import Found
 
 MAKE, EDIT = "＋ 建立 agent", "修改"   # the buttons of step 2 that are not "send" of a row
+SEE_CHANGES = project_agents_list.BUTTONS["platform_changed"][0][0]
 PLAN_SECONDS = 600   # a plan is good for 10 minutes, and only in memory
 PLANS: dict[str, Callable[[Desk, str | None], Plan]] = {
     "create": agent_make.plan_create,
@@ -195,8 +196,11 @@ class ProjectAgents:
 
         def button(desk: Desk) -> str:
             rows = project_agents_list.from_files(desk.place, desk.agents())
-            row = next((row for row in rows if row["file"] == file), {"buttons": []})
-            return next((one["text"] for one in row["buttons"] if one["do"] == "send"), MAKE)
+            row = next((row for row in rows if row["file"] == file), None)
+            if row is None:
+                return MAKE
+            # The files cannot show that the platform changed, so a row without a button for "send" is that one.
+            return next((one["text"] for one in row["buttons"] if one["do"] == "send"), SEE_CHANGES)
         try:
             pressed = pressed or (self._run(button) if file else MAKE)
         except Stop:
