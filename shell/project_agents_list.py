@@ -7,6 +7,7 @@ Both only read. The states of the second batch say 這個還沒做好, and the l
 
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,6 +17,7 @@ from . import agent_files
 from .agent_files import AgentFile, BrokenRecord, Place, Settings
 from .chat_partner import same_agent
 from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError
+from .page_agents import EXAMPLE, Found, Page
 from .project_agents import (MY_TOOL_NAMES, NO_VANS_MCP, NOT_AUTHORIZED, NOT_OPEN, TOOLS_UNCLEAR, TOOLS_UNREACHABLE,
                              find_vans_mcp)
 
@@ -45,6 +47,7 @@ MADE_STATES = {
     "latest": ("", ""),
 }
 CONNECTED_STATES = {
+    "not_connected": ("還沒接上", "網頁寫了這個名字，但是還沒有接上。請在上面選一個，再取一樣的名字。"),
     "not_chosen": ("還沒接上", "這個 Space 裡還沒有選它是誰。請在上面選。"),
     "no_access": ("你的帳號看不到它", "請問組員，或在上面換成別的。"),
     "gone": ("平台上找不到", "它可能被刪掉了。請在上面換成別的。"),
@@ -74,6 +77,15 @@ class Row:
     text: str = ""             # the reason of a broken file or a broken 建立記錄
     notes: list[str] = field(default_factory=list)
     details: dict | None = None   # the 詳細內容, when the platform gave an error for this agent
+    listed: bool = False       # it is in the 名單
+    pages: tuple[Page, ...] = ()           # they write its name
+    unnamed_pages: tuple[Page, ...] = ()   # they write no name, and it is the default
+    maybe_pages: tuple[Page, ...] = ()     # they do not say their agent, but have its name as a text
+    unloaded_files: tuple[str, ...] = ()   # they write its name, and no page loads them
+
+    @property
+    def used(self) -> bool:
+        return bool(self.pages or self.unnamed_pages or self.maybe_pages or self.unloaded_files)
 
     def shown(self) -> dict:
         table = CONNECTED_STATES if self.file is None else MADE_STATES
@@ -82,12 +94,19 @@ class Row:
         return {"file": self.file, "name": self.name, "purpose": self.purpose, "agent_id": self.agent_id,
                 "app_id": self.app_id, "state": code, "label": label, "text": text or self.text, "notes": self.notes, "details": self.details,
                 "can_chat": self.reachable and self.app_id is not None and not self.states & CANNOT_CHAT,
-                "can_continue": code == "half"}
+                "can_continue": code == "half", "listed": self.listed, "used": self.used, "pages": as_json(self.pages),
+                "unnamed_pages": as_json(self.unnamed_pages), "maybe_pages": as_json(self.maybe_pages),
+                "unloaded_files": list(self.unloaded_files)}
 
 
-def from_files(place: Place, agents: dict | None) -> list[dict]:
-    """The list without the platform. agents: the loaded agent 名單, or None. OSError: made-agents.json is closed."""
-    return [row.shown() for row in read_rows(place, agents)]
+def as_json(pages: tuple[Page, ...]) -> list[dict]:
+    return [{"file": page.file, "title": page.title} for page in pages]
+
+
+def from_files(place: Place, agents: dict | None, found: Found = Found()) -> list[dict]:
+    """The list without the platform. agents: the loaded agent 名單, or None. found: what the pages ask.
+    OSError: made-agents.json is closed."""
+    return [row.shown() for row in with_pages(read_rows(place, agents), agents, found)]
 
 
 # --- the files
@@ -128,7 +147,8 @@ def made_row(file: str, agent: AgentFile | None, record, work: dict | None, entr
     settings = agent.settings if agent else None
     sent = good["sent"] if good else {}
     known = entry or sent or (vars(settings) if settings else None) or (work or {}).get("sent") or {}
-    row = Row(str(known.get("name") or file), str(known.get("purpose") or ""), file, record=good, settings=settings)
+    row = Row(str(known.get("name") or file), str(known.get("purpose") or ""), file, record=good, settings=settings,
+              listed=entry is not None)
     if entry or good:
         numbers = entry or agent_files.list_entry(good)
         row.agent_id, row.app_id = numbers.get("agent_id"), numbers["app_id"]
@@ -162,22 +182,72 @@ def made_row(file: str, agent: AgentFile | None, record, work: dict | None, entr
 
 def connected_row(entry: dict) -> Row:
     return Row(entry["name"], entry["purpose"], None, entry.get("agent_id"), entry["app_id"], entry.get("agent_name"),
-               reachable=True, states={"ready"} if entry["app_id"] is not None else {"ready", "not_chosen"})
+               reachable=True, listed=True, states={"ready"} if entry["app_id"] is not None else {"ready", "not_chosen"})
 
 
 def same_settings(one: dict, other: dict) -> bool:
     return all(agent_files.same_text(one[key], other[key]) for key in agent_files.FIELD_NAMES)
 
 
+# --- the pages (sections 10.1 to 10.3)
+
+
+def with_pages(rows: list[Row], agents: dict | None, found: Found) -> list[Row]:
+    """The rows with the pages that ask them. A name that has no row gets one. The rows that no page uses come last."""
+    rows, default = list(rows), (agents or {}).get("default")
+    names = dict.fromkeys([*found.names, *found.unloaded])
+    for name in names:
+        row = row_of(rows, name)
+        if row is None:
+            row = Row(name, "", states={"not_connected"})
+            rows.append(row)
+        # two names can belong to one row: the one of the 名單 and the one of its Agent 設定
+        row.pages = tuple(dict.fromkeys([*row.pages, *found.names.get(name, ())]))
+        row.unloaded_files = tuple(dict.fromkeys([*row.unloaded_files, *found.unloaded.get(name, ())]))
+    for row in rows:
+        maybe = [page for name in names_of(row) if row_of(rows, name) is row for page in found.maybe(name)]
+        row.maybe_pages = tuple(page for page in dict.fromkeys(maybe) if page not in row.pages)
+        if default and row.listed and row.name == default:
+            row.unnamed_pages = found.unnamed
+    return sorted(rows, key=lambda row: not row.used)
+
+
+def names_of(row: Row) -> list[str]:
+    """The names that can mean this row: the one of the 名單, and the one that its Agent 設定 has now."""
+    return list(dict.fromkeys([row.name, *([row.settings.name] if row.settings else [])]))
+
+
+def row_of(rows: list[Row], name: str) -> Row | None:
+    """The row of the agent that a page means with this name. The 名單 decides, and then the Agent 設定."""
+    listed = next((row for row in rows if row.listed and row.name == name), None)
+    return listed or next((row for row in rows if row.settings and row.settings.name == name),
+                          next((row for row in rows if not row.listed and row.name == name), None))
+
+
+def other_pages(agents: dict | None, found: Found) -> dict:
+    """The lines under the list: the pages without a name, the pages that do not say it, and the files nobody read.
+    say: what the student can tell the Coding Agent."""
+    entries = (agents or {"agents": []})["agents"]
+    files = dict.fromkeys(file for one in found.unclear for file in one.files)
+    name = json.dumps(entries[0]["name"] if entries else EXAMPLE, ensure_ascii=False)
+    return {
+        "unnamed": {"pages": as_json(found.unnamed), "default": agents["default"]} if found.unnamed and entries else None,
+        "unclear": {"pages": as_json(tuple(one.page for one in found.unclear)),
+                    "say": f"請在 {'、'.join(files)} 直接寫出 agent 的名字，例如 agent.ask(問題, {{ agent: {name} }})，"
+                           "不要用變數。"} if found.unclear else None,
+        "unreadable": list(found.unreadable)}
+
+
 # --- the platform
 
 
-def with_platform(client, place: Place, agents: dict, why_missing: Callable[[object, int, int], str]) -> dict:
+def with_platform(client, place: Place, agents: dict, why_missing: Callable[[object, int, int], str],
+                  found: Found = Found()) -> dict:
     """The same list with what the platform says: {"agents": [...], "note": text or None, "details": of the note}.
     AuthError goes out.
 
     why_missing(client, space, app): no_access | not_found | unknown, for an App that is not in the App list."""
-    rows, space = read_rows(place, agents), agents["space_id"]
+    rows, space = with_pages(read_rows(place, agents), agents, found), agents["space_id"]
     here = [row for row in rows if row.reachable and row.app_id is not None]
     note = details = None
     if here:

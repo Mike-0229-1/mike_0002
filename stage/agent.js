@@ -3,8 +3,8 @@
 // 提問的規則都在殼層（shell/page_question.py）。要改這個檔案，也要一起看那裡。
 //
 // 用法：
-//   const answer = await agent.ask("推薦一個配紅茶的點心");   // 問預設 agent：回傳回答的文字
-//   const answer = await agent.ask("推薦一個配紅茶的點心", { agent: "海盜店長" });   // 用名字指定 agent
+//   const answer = await agent.ask("推薦一個配紅茶的點心", { agent: "海盜店長" });   // 回傳回答的文字
+// 一定要直接寫出 agent 的名字，不要用變數。這樣 VCStage 才看得出哪一頁用到誰。
 // 失敗時丟出 Error：message 是可以直接給學生看的中文說明，code 給程式判斷（例如 "busy"）。
 //
 // 規則：
@@ -21,7 +21,7 @@
 //     button.disabled = true;
 //     output.textContent = "店長正在想…";
 //     try {
-//       output.textContent = await agent.ask("推薦一個配紅茶的點心");
+//       output.textContent = await agent.ask("推薦一個配紅茶的點心", { agent: "海盜店長" });
 //     } catch (e) {
 //       output.textContent = e.message;
 //     } finally {
