@@ -25,6 +25,7 @@ const NUMBER = asked.get("agent_id");
 const ASKED = {name: asked.get("name") || undefined, agent_id: NUMBER ? Number(NUMBER) : undefined, want: asked.get("want") || undefined};
 const MOCK = asked.has("mock");
 const BY_AGENT = asked.has("agent");   // the Coding Agent asked for this window
+const REQUEST = Number(asked.get("agent")) || null;   // the number of what it asked (agent_command.WindowRequests)
 const FROM_PAGE = asked.has("page");   // the student came from 「這個網頁需要…」
 const KEEP = "agent-window";   // what the student sent, for F5. It goes away when the window closes
 const LOST = "lost";           // the code when VCStage itself did not answer
@@ -44,11 +45,12 @@ let lost = false;     // VCStage did not answer, so the work can still run
 let request = null;   // the name of what the window sent last, to find its answer again
 let pressed = null;   // the body of the last press, to send it again with a new plan
 
-// The only thing that the window tells VCStage. word: done, close or chat.
+// The only thing that the window tells VCStage. word: pressed, done, close or chat.
 function tell(word){ parent.postMessage(`agent-window:${word}`, "*"); }
 
-function leave(word = "close"){
+async function leave(word = "close"){
   sessionStorage.removeItem(KEEP);
+  if (REQUEST) await api("POST", "/window/cancel", {agent: REQUEST});   // the backend knows if the student chose already
   tell(word);
 }
 
@@ -97,7 +99,8 @@ async function send(body){
   sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED, without_old: withoutOld, request, name, fields: body.fields || kept().fields,
     space_id: body.space_id ?? kept().space_id, from: (isTyping() && EDITED || PLAN).fields || kept().from, window: windowName(current)}));
   showWorking();
-  finish(await ask("POST", "/window/answer", {...body, plan_id: PLAN.plan_id, request}));
+  if (REQUEST) tell("pressed");   // before the backend tells the other tabs to close theirs
+  finish(await ask("POST", "/window/answer", {...body, plan_id: PLAN.plan_id, request, ...(REQUEST ? {agent: REQUEST} : {})}));
 }
 
 // VCStage did not answer the last press. Send it again only when VCStage did not get it.

@@ -79,7 +79,8 @@ def only(check=False):
 
 def test_a_new_project_has_an_empty_list(project):
     assert listed() == listed(check=True) == {"agents": [], "note": None, "details": None, "space": None, "error": None,
-                                             "pages": {"unnamed": None, "unclear": None, "unreadable": []}, "needed": None, "no_answer": False,
+                                             "pages": {"unnamed": None, "unclear": None, "unreadable": []}, "needed": None, "request": None,
+                                             "no_answer": False,
                                              "window": {"url": None, "problem": "「建立 agent」的視窗沒有啟動。", "made": None}}
 
 

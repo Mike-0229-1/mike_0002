@@ -168,12 +168,14 @@ def test_when_it_still_does_not_work_the_reason_is_the_new_one(waiting, platform
     assert (shown["state"], shown["notes"], shown["buttons"]) == ("tools_waiting", [reason], CONNECT)
 
 
-def test_a_newer_file_is_not_sent_with_the_tools(waiting, project):
-    settings = agent_files.Settings(**{**FIELDS, "personality": "新的", "tools": ALL})
+def test_a_newer_file_is_shown_before_it_goes_out_with_the_tools(waiting, project):
+    settings = agent_files.Settings(**{**FIELDS, "personality": "新的"})
     agent_files.settings_path(project.root, waiting.file).write_text(agent_files.as_text(settings), encoding="utf-8")
-    assert waiting.connect()["ok"]
-    assert waiting.sent() == [{"tools": {"mcps": [vans(*MINE)]}}]
-    assert row(check=True)["state"] == "changed"
+    plan = project.plan("send", waiting.file)
+    assert (plan["window"], plan["fields"]["personality"], waiting.sent()) == ("review", "新的", [])
+    assert project.answer(plan, "send")["ok"]
+    assert waiting.sent() == [{"instruction": "新的"}, {"tools": {"mcps": [vans(*MINE)]}}]
+    assert row(check=True)["state"] == "latest"
 
 
 def test_the_window_changes_nothing(waiting, project):
