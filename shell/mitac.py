@@ -506,7 +506,8 @@ def shutdown_socket(sock: socket.socket) -> None:
 
 def reply_items(lines: Iterator[str]) -> Iterator[dict]:
     """把 run_sse 的 SSE 行變成回覆的項目：{"delta": "<文字>"}，或 agent 動態
-    {"activity": "thinking"} / {"activity": "tool", "tool": "<functionCall.name>"}。
+    {"activity": "thinking"} / {"activity": "tool", "tool": "<functionCall.name>"}，
+    參數裡有 tool_name 時，多一個 "tool_name"。其他參數不帶出來。
 
     規則（VC-103）：
     - event: display：text → delta；thought → thinking；functionCall → tool；functionResponse → thinking。
@@ -557,7 +558,9 @@ def reply_items(lines: Iterator[str]) -> Iterator[dict]:
 def _part_item(part: dict, display_mode: str, skip_text: bool) -> dict | None:
     """平台事件的一個 part 變成回覆的一個項目，或 None。"""
     if part.get("functionCall"):
-        return tool_item(part["functionCall"].get("name") or "")
+        args = part["functionCall"].get("args")   # 平台文件沒有寫，所以可能沒有
+        return tool_item(part["functionCall"].get("name") or "",
+                         args.get("tool_name") if isinstance(args, dict) else None)
     if part.get("functionResponse"):
         return thinking_item()
     if skip_text:
@@ -580,6 +583,7 @@ def thinking_item() -> dict:
     return {"activity": "thinking"}
 
 
-def tool_item(name: str) -> dict:
-    """agent 動態：使用工具，name 是工具名稱。"""
-    return {"activity": "tool", "tool": name}
+def tool_item(name: str, tool_name: str | None = None) -> dict:
+    """agent 動態：使用工具，name 是工具名稱。tool_name 是參數裡的「我的工具」英文名字。"""
+    item = {"activity": "tool", "tool": name}
+    return {**item, "tool_name": tool_name} if tool_name and isinstance(tool_name, str) else item
