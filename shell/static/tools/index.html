@@ -1,1 +1,25 @@
 <!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>我的工具</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/style.css">
+<link rel="stylesheet" href="/static/tools/tools.css"></head>
+<!-- The 我的工具 page (docs/adr/0009). shell/my_tools_page.py serves it on its own port, and VCStage shows it in a
+     frame. No program of a tool is in this file: page.js asks for the tools. -->
+<body>
+<header><h1>我的工具</h1></header>
+<div class="note" id="problem" role="status" hidden></div>
+<div id="no-tools" hidden></div>
+<div id="tool-list" role="group" aria-label="工具清單"></div>
+<div id="tool" hidden>
+  <section id="agent-side" aria-label="agent 看到的"></section>
+  <section id="code-side" aria-label="Python 函式"></section>
+</div>
+<!-- Classic scripts, one shared global scope, no build step. page.js loads last. -->
+<script src="/static/js/util.js"></script>
+<script src="/static/tools/dom.js"></script>
+<script src="/static/tools/agent-side.js"></script>
+<script src="/static/tools/code-side.js"></script>
+<script src="/static/tools/page.js"></script>
+</body></html>
