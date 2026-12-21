@@ -31,6 +31,7 @@ from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacErr
 from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError, WaitingPage
 from .stage_version import QuestionHold, StageVersion
 from .this_computer import ThisComputerOnly
+from .tool_connection import ToolConnection
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
@@ -811,20 +812,47 @@ def reset_database() -> None:
     print("  完成：已經依照 Migration 重建 stage/db/app.db。執行 uv run app 開始使用。\n")
 
 
-def start_tool_port():
-    """Open the tool port of 我的工具 (docs/adr/0006). When it cannot start, say why; the stage opens anyway."""
+def start_tool_port() -> tuple:
+    """Open the tool port of 我的工具 (docs/adr/0006): (port, ""). When it cannot start, say why and give
+    (None, reason); the stage opens anyway."""
     try:
         from . import tool_port   # here, so that a missing package does not stop the stage
-        return tool_port.start(ROOT)
+        return tool_port.start(ROOT), ""
     except Exception as error:
         print(f"\n  「我的工具」沒有啟動：{error}\n  舞台和對話照常能用。")
-        return None
+        return None, str(error)
 
 
-def start_tools_page(stage_port: int):
+def why_no_connection_test() -> str | None:
+    """Why the student cannot use 測試連線 now, or None."""
+    if not STATE.client or not STATE.client.token:
+        return "還沒登入。請先打開右邊的「Agent 設定」登入。"
+    if STATE.reply is not None:
+        return "右邊正在回覆。請等它回答完再測。"
+    return None
+
+
+async def ask_for_connection_test(question: str, page: WaitingPage, on_start, on_item) -> None:
+    """Ask the 預設 agent once for 測試連線, in a temporary Session. It runs on the thread of the 我的工具 page."""
+    c = STATE.client
+    if not c or not c.token:
+        raise PageQuestionError("not_logged_in")
+    agents = await page.run(agents_for_question)
+    _, space, app_id = await page.run(agent_for_question, c, agents, None)
+    try:
+        await page_question.ask(c, space, app_id, question, page, on_start, on_item)
+    except PageQuestionError as e:
+        if e.code == "not_logged_in" and STATE.client is c:   # the student can have a new login by now
+            STATE.client, STATE.chat_session = None, None
+        if e.code in ("agent_no_access", "agent_not_found"):
+            raise PageQuestionError(e.code, await page.run(default_problem, e.status)) from e
+        raise
+
+
+def start_tools_page(stage_port: int, connection: ToolConnection):
     """Open the 我的工具 page (docs/adr/0009). When it cannot start, the menu says why; the stage opens anyway."""
     try:
-        STATE.tools_page = my_tools_page.start(ROOT, stage_port)
+        STATE.tools_page = my_tools_page.start(ROOT, stage_port, connection)
     except Exception as error:
         STATE.tools_page = None
         STATE.tools_page_problem = f"「我的工具」的畫面沒有啟動：{error}"
@@ -843,7 +871,9 @@ def main() -> None:
     if args.reset_db:
         reset_database()
         return
-    ports = [port for port in (start_tool_port(), start_tools_page(args.port)) if port is not None]
+    tool_port, problem = start_tool_port()
+    connection = ToolConnection(tool_port, problem, why_no_connection_test, ask_for_connection_test)
+    ports = [port for port in (tool_port, start_tools_page(args.port, connection)) if port is not None]
     url = f"http://127.0.0.1:{args.port}/"
     print(f"\n  打開瀏覽器：{url}" + ("   （模擬模式）" if MOCK else "") + "\n  按 Ctrl+C 結束\n")
     if not args.no_browser:

@@ -59,12 +59,13 @@ CHECK_SECONDS = 0.2              # 等待時，多久看一次網頁還在不在
 class WaitingPage:
     """等回答的網頁。收到要求時就建立，因為 3 分鐘從這時開始算。"""
 
-    def __init__(self, has_left: Callable[[], Awaitable[bool]]):
-        self._arrived, self._has_left = time.monotonic(), has_left
+    def __init__(self, has_left: Callable[[], Awaitable[bool]], limit: float | None = None):
+        """limit：自己的時間上限（秒）。沒有寫時是 TIME_LIMIT。"""
+        self._arrived, self._has_left, self._limit = time.monotonic(), has_left, limit
 
     async def check(self) -> None:
         """超過時間時丟 time_limit，網頁離開時丟 PageLeft。"""
-        if time.monotonic() - self._arrived >= TIME_LIMIT:
+        if time.monotonic() - self._arrived >= (self._limit or TIME_LIMIT):
             raise PageQuestionError("time_limit")
         if await self._has_left():
             raise PageLeft
@@ -81,14 +82,15 @@ class WaitingPage:
 
 
 async def ask(client, space: int, app_id: int, question: str, page: WaitingPage,
-              on_start: Callable[[], None]) -> str:
+              on_start: Callable[[], None], on_item: Callable[[dict], None] = lambda item: None) -> str:
     """問一次，回傳回答的文字。已經有一個提問時，馬上丟 busy。不會自動重試，因為工具可能會重做。
-    佔到「進行中」的位置時呼叫 on_start，所以 busy 時不會呼叫。"""
+    佔到「進行中」的位置時呼叫 on_start，所以 busy 時不會呼叫。
+    on_item 看每一個回覆項目（mitac.reply_items），在別的 thread 呼叫。"""
     if not IN_PROGRESS.acquire(blocking=False):
         raise PageQuestionError("busy")
     try:
         on_start()
-        running = PageQuestion(client, space, app_id, question)
+        running = PageQuestion(client, space, app_id, question, on_item)
         try:
             while not await asyncio.to_thread(running.finished.wait, CHECK_SECONDS):
                 await page.check()
@@ -104,7 +106,8 @@ class PageQuestion:
 
     stop() 以後不用等它結束。正在建立 Session 時沒辦法中斷，所以建好後才刪掉，而且不送出問題。"""
 
-    def __init__(self, client, space: int, app_id: int, question: str):
+    def __init__(self, client, space: int, app_id: int, question: str, on_item: Callable[[dict], None]):
+        self._on_item = on_item
         self._client, self._space, self._app_id, self._question = client, space, app_id, question
         self._session_id: str | None = None
         self._stream = None
@@ -163,6 +166,7 @@ class PageQuestion:
         texts = []
         try:
             for item in stream:
+                self._on_item(item)
                 if item.get("tool") == CONFIRMATION_TOOL:
                     raise PageQuestionError("needs_confirmation")
                 texts.append(item.get("delta", ""))

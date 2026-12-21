@@ -99,6 +99,8 @@
 要檢查的事：Agent Builder 的 agent 有沒有加入 Vans MCP，並勾選 `list_my_tools` 和 `use_my_tool`；VansPod 有沒有打開，並允許 Agent 使用這台電腦；VansPod 選的是不是這個資料夾。都對的時候，請學生問老師：這個帳號可能還沒有開放我的工具。
 
 - `list_my_tools` 不執行學生的工具，所以不會跳出確認視窗。
+- 平台出錯，或超過 60 秒沒有回答完時，測試沒有結果。畫面說明原因，狀態和測試以前一樣，按鈕可以再按。
+- 網頁提問和測試連線一次只能有一個在進行。
 - 測試要用學生的平台登入。登入在 VCStage 的主程式裡，所以主程式啟動這個畫面時，把需要的函式交給它。
 - 還沒登入，或右邊正在回覆時，按鈕不能按，旁邊寫原因。
 - 只有學生按的時候才測，不自動測。
@@ -146,6 +148,7 @@ Vans 在 2026-12-21 決定：agent 用兩個共用工具 `list_my_tools` 和 `us
 - `shell/my_tool_process.py`：試用成功時，多回答執行到哪一個 `return`。
 - `shell/server.py`：啟動這個畫面，並交給它測試連線用的函式。
 - `shell/static/tools/`（新）：畫面的 HTML、CSS 和 JS。沒有建置步驟，也不加套件。
+- `shell/tool_connection.py`（新）：工具連線的狀態和測試連線的規則。不 import `mcp`。
 - `shell/tool_port.py`：記住有沒有收到代碼正確的要求。
 - `shell/mitac.py`：`tool_item` 多帶參數裡的 `tool_name`。
 

@@ -1,0 +1,97 @@
+"""工具連線: what VCStage last saw of the path from VansPod to 我的工具, and 測試連線 (docs/adr/0009).
+
+The rules are in docs/design/my-tools-page.md, section 6. The entries are in my_tools_page.py. server.py has the
+login, so it gives the function that asks the 預設 agent. This file must not import mcp: the page opens also when
+the tool port cannot start.
+"""
+
+from __future__ import annotations
+
+from typing import Awaitable, Callable, Protocol
+
+from .page_question import PageQuestionError, WaitingPage
+
+TEST_SECONDS = 60.0   # a test is one short reply, so it does not wait as long as a 網頁提問
+LIST_TOOL = "list_my_tools"
+QUESTION = f"這是連線測試。請執行一次 {LIST_TOOL} 工具，不要執行其他工具。看到清單以後，只回答「好」。"
+
+CHECKS = [
+    "Agent Builder 的 agent 有沒有加入 Vans MCP，並勾選 list_my_tools 和 use_my_tool。",
+    "VansPod 有沒有打開，並允許 Agent 使用這台電腦。",
+    "VansPod 選的是不是這個資料夾。",
+    "都對的時候，請問老師：這個帳號可能還沒有開放我的工具。",
+]
+
+
+class Port(Protocol):
+    """The part of tool_port.ToolPort that counts here."""
+    reached: bool
+
+
+# (question, the page that waits, on_start, on_item): ask the 預設 agent once. Raises PageQuestionError.
+AskAgent = Callable[[str, WaitingPage, Callable[[], None], Callable[[dict], None]], Awaitable[None]]
+
+
+class ToolConnection:
+    """port: the running tool port, or None with the reason in problem.
+    cannot_test: why the student cannot test now, or None."""
+
+    def __init__(self, port: Port | None, problem: str, cannot_test: Callable[[], str | None], ask: AskAgent):
+        self._port, self._problem, self._cannot_test, self._ask = port, problem, cannot_test, ask
+        self._reached_before = False   # only during a test: port.reached from before it
+        self._failed = False           # the last finished test did not pass
+
+    def state(self) -> dict:
+        """state: off (with message) | waiting | connected. checks: what to look at after a failed test."""
+        if self._port is None:
+            return {"ok": True, "state": "off", "message": self._problem, "checks": [], "cannot_test": self._problem}
+        connected = self._port.reached or self._reached_before
+        return {"ok": True, "state": "connected" if connected else "waiting",
+                "checks": CHECKS if self._failed and not connected else [], "cannot_test": self._cannot_test()}
+
+    async def test(self, has_left: Callable[[], Awaitable[bool]]) -> dict:
+        """測試連線. The answer is the new state(), or a problem that says nothing about the tools."""
+        reason = self.state()["cannot_test"]
+        if reason:
+            return {"ok": False, "error": "cannot_test", "message": reason}
+        started = tool_seen = False
+
+        def start() -> None:   # not for a second test: it gets busy, and the first one goes on
+            nonlocal started
+            started = True
+            self._reached_before, self._port.reached = self._port.reached, False
+
+        def look(item: dict) -> None:
+            nonlocal tool_seen
+            tool_seen = tool_seen or item.get("tool") == LIST_TOOL
+
+        try:
+            await self._ask_agent(WaitingPage(has_left, TEST_SECONDS), start, look)
+            self._failed = not (tool_seen and self._port.reached)
+            self._port.reached, self._reached_before = not self._failed, False
+        except PageQuestionError as error:
+            return {"ok": False, "error": error.code, "message": explain(error)}
+        finally:
+            if started:   # no result, also when the student left the page: keep what VCStage saw before the test
+                self._port.reached, self._reached_before = self._port.reached or self._reached_before, False
+        return self.state()
+
+    async def _ask_agent(self, page: WaitingPage, start: Callable[[], None], look: Callable[[dict], None]) -> None:
+        try:
+            await self._ask(QUESTION, page, start, look)
+        except PageQuestionError as error:
+            if error.code != "empty_answer":   # the agent can use the tool and say nothing
+                raise
+
+
+def explain(error: PageQuestionError) -> str:
+    """The reason for the student. The texts of a 網頁提問 speak about the stage and about work that is half done."""
+    if error.code == "time_limit":
+        return f"agent 超過 {TEST_SECONDS:.0f} 秒沒有回答完，所以不知道有沒有接通。請過一下再測一次。"
+    if error.code == "busy":
+        return "舞台的網頁正在問 agent，或另一個測試還沒做完。請等一下再測。"
+    if error.code == "needs_confirmation":
+        return "agent 要先得到確認才能繼續，所以測不了。請問老師。"
+    if error.code in ("network", "agent_error"):
+        return str(error.__cause__)
+    return error.message
