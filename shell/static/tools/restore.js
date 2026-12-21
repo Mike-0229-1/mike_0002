@@ -37,7 +37,8 @@ async function restoreTool(tool){
   else {
     if (r.ok) await refresh();   // the file can have changed: then the row must be next to the new program
     const now = TOOLS.find(found => found.tool_name === name);
-    const say = r.status === 0 ? "VCStage 沒有回應，不知道有沒有還原。VCStage 重新開始以後，請重新整理網頁，再看程式。"
+    const noAnswer = r.status === 0 || (r.ok && r.data.ok === undefined);   // or nobody can read the answer
+    const say = noAnswer ? "VCStage 沒有回應，不知道有沒有還原。VCStage 重新開始以後，請重新整理網頁，再看程式。"
       : r.data.message || r.data.error || `沒有還原：VCStage 回覆了錯誤（HTTP ${r.status}）。`;
     if (now && now.no_restore !== say) DONE = {version: now.version, say};   // the row says no_restore already
   }
