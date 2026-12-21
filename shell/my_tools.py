@@ -236,6 +236,26 @@ def find_tools(root: Path = ROOT) -> list[MyTool]:
             if path.is_file() and not path.name.startswith("_")]
 
 
+def activity_text(tool: str, tool_name: str | None = None, root: Path = ROOT) -> str | None:
+    """The agent 動態 when the agent uses a 我的工具, or None when the tool is no 我的工具.
+
+    tool: the name in the platform event. tool_name: the one in its args, if the event has it."""
+    if tool == "list_my_tools":
+        return "正在看我的工具"
+    if tool == "use_my_tool":
+        if not tool_name:
+            return "正在使用：我的工具"   # the args can come in a later event
+    elif tool.startswith("my_"):
+        tool_name = tool.removeprefix("my_")   # a direct tool, with MY_TOOLS_DIRECT in vans-mcp-server
+    else:
+        return None
+    try:
+        title = next((found.title for found in find_tools(root) if found.tool_name == tool_name), None)
+    except OSError:   # nobody can read tools/: the reply must go on
+        return None
+    return f"正在使用：{title}" if title else None
+
+
 def read_tool(path: Path) -> MyTool:
     tool = MyTool(path, title=path.stem)
     try:

@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import agent_list, db, my_tools_page, page_question, page_question_cleanup
+from . import agent_list, db, my_tools, my_tools_page, page_question, page_question_cleanup
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError, WaitingPage
@@ -515,6 +515,15 @@ def sse(obj: dict) -> str:
     return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
 
 
+def for_browser(item: dict) -> dict:
+    """The reply item with the text of its agent 動態, when the agent uses a 我的工具."""
+    if item.get("activity") != "tool":
+        return item
+    shown = {"activity": "tool", "tool": item["tool"]}
+    text = my_tools.activity_text(item["tool"], item.get("tool_name"), ROOT)
+    return {**shown, "text": text} if text else shown
+
+
 def stream_reply(client, space: int, app_id: int, session_id: str, text: str, throwaway: bool = False,
                  reply_id: str | None = None, after_stop: bool = False):
     """throwaway: the Session of the settings test. Delete it after the reply,
@@ -533,7 +542,7 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
             if stopped:
                 stream.close()
         for item in stream:
-            yield sse(item)
+            yield sse(for_browser(item))
         if not stream.closed:   # after 停止: no error and no done (docs/adr/0005)
             yield sse({"done": True})
     except AuthError as e:
