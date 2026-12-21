@@ -5,7 +5,8 @@
 const CHECK_AFTER_MS = 500;
 
 // {name, version: the one the student started from, box: the text box, base: its first text, saving, wrong,
-//  problem: why the last save failed, gone: the file is not there any more, seeNew: show the new program}
+//  problem: why the last save failed, unsure: a save got no answer, so VCStage can have saved it,
+//  gone: the file is not there any more, seeNew: show the new program}
 let EDIT = null;
 let CHECK_TIMER = 0;
 
@@ -19,7 +20,7 @@ function startEdit(tool){
   box.value = tool.text;   // the browser makes each newline a \n; the save puts the old ones back
   DONE = {version: "", say: ""};
   EDIT = {name: tool.tool_name, version: tool.version, box, base: box.value,
-          saving: false, wrong: null, problem: "", gone: false, seeNew: false};
+          saving: false, wrong: null, problem: "", unsure: false, gone: false, seeNew: false};
   document.getElementById("code-side").replaceChildren(
     el("h2", {}, "Python 函式"),
     el("p", {class: "file"}, tool.file),
@@ -120,8 +121,9 @@ async function saveEdit(){
     return;
   }
   edit.wrong = wrongOf(r.data);
+  if (r.status === 0) edit.unsure = true;   // it stays: a later change of the file can be this save
   if (!edit.wrong) edit.problem = r.status === 0
-    ? "沒有存檔：VCStage 沒有回應。先複製你的文字。VCStage 重新開始以後，重新整理網頁，再貼上。"
+    ? "VCStage 沒有回應，不知道有沒有存檔。先複製你的文字，再重新整理網頁，看看程式。如果沒有存到，再貼上並存檔。"
     : r.data.message || r.data.error || `沒有存檔：VCStage 回覆了錯誤（HTTP ${r.status}）。`;
   updateEdit();
   edit.box.focus();
@@ -145,6 +147,7 @@ function updateEdit(){
   box.setAttribute("aria-invalid", !!wrong);
   drawNumbers(wrong && wrong.line);
   sayInEdit(wrong ? wrong.text : "", EDIT.gone ? "這個檔案已經不在 tools/ 裡，所以不能存檔。" :
+    changed && EDIT.unsure ? "這個檔案已經和你開始改的時候不同，可能是你剛剛存的，所以不能再存檔。先看新的程式，和你的文字比一比。" :
     changed ? "Coding Agent 或別的程式剛剛改了這個檔案，所以不能存檔。" : problem, changed);
   showNew(changed && EDIT.seeNew ? now : null);
 }

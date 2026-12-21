@@ -17,10 +17,17 @@ async function refresh(){
   const saves = SAVES;
   const r = await getJSON("/api/tools");
   ASKING = false;
-  say(r.ok ? "" : r.data.message || r.data.error || `VCStage 回覆了錯誤（HTTP ${r.status}）。`);
+  say(r.ok ? "" : r.status === 0 ? r.data.error + restartHint()
+    : r.data.message || r.data.error || `VCStage 回覆了錯誤（HTTP ${r.status}）。`);
   if (!r.ok || saves !== SAVES || JSON.stringify(r.data.tools) === JSON.stringify(TOOLS)) return;
   TOOLS = r.data.tools;
   show();
+}
+
+// After a restart VCStage has another address for this page, so only a reload of the web page helps.
+function restartHint(){
+  return hasUnsaved() ? "如果 VCStage 重新開始過，請先複製你的文字，再重新整理網頁。"
+                      : "如果 VCStage 重新開始過，請重新整理網頁。";
 }
 
 // The answer of a save or a restore has the tool as the list gives it. Show it now, not after the next list.
