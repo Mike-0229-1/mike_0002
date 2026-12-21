@@ -177,6 +177,10 @@ class MockClient:
         return True
 
     def get_app(self, space_id: int, app_id: int, step: str = "") -> dict:
+        if app_id < FIRST_NUMBER:   # 不是在這裡建立的，例如舊專案 .env 裡的 App。它沒有 agent
+            self._check_app(space_id, app_id)
+            return next((app for app in self.list_apps(space_id) if app["id"] == app_id),
+                        {"id": app_id, "name": "這個專案的 agent（模擬）"})
         app = self.made.find(self.made.apps, space_id, app_id)
         parent = app.get("parent_agent_id")
         return {**app, "agents": [] if parent is None else [{"id": parent}]}

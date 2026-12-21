@@ -164,7 +164,7 @@ async function talkTo(agent, sayWhyNot = showPartnerNote){
   if (busy()) return false;
   MENU_OPEN = false;
   const r = await postJSON("/api/chat/partner", {app_id: agent.app_id, name: agent.name,
-    ...(agent.in_space ? {in_space: true, agent_id: agent.agent_id} : {})});
+    ...(agent.in_space ? {in_space: true, agent_id: agent.agent_id, without_old: !!agent.without_old} : {})});
   PARTNER_NOTE = "";
   await loadPartner();
   if (r.status === 401) await loadStatus();
@@ -200,7 +200,7 @@ async function syncAgent(){
   if (SET.testState !== "running") SET.testState = "idle";   // the last test was for another App
   onLoginChanged();
 }
-// The 聊天對象 is gone, or it has no App yet: after another Space in step 2, the student chooses the Apps one by one.
+// The 聊天對象 is gone, or it has no App yet: after another Space in step 2, the student connects the agents one by one.
 // Not the same as NO_AGENT: then there is no 對話清單 to read.
 const noApp = () => !!(STATUS && STATUS.logged_in && STATUS.space_id && !STATUS.app_id && !STATUS.no_agent);
 // With no App the key has the name: the chat must say which agent has no App, also after a repair or another default.
@@ -226,7 +226,7 @@ function openSettings(){
   placePageHint();
   setDockClosed(false);
   syncConn();
-  SET.spaceFind = ""; SET.spaceSaid = null;
+  SET.spaceFind = ""; SET.spaceSaid = null; SET.move = null; SET.selMsg = ""; SET.selDetails = null;
   refreshSettings(true);
 }
 function closeSettings(){

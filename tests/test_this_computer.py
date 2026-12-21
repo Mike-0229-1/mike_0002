@@ -149,7 +149,8 @@ def test_the_refusal_gives_the_address_with_the_real_port():
 @pytest.mark.parametrize("path, body", [
     ("/api/login", {"base_url": "http://other", "email": "other@example.com", "password": "x"}),
     ("/api/logout", None),
-    ("/api/agents", {"space_id": 9, "default": "a", "agents": [{"name": "a", "app_id": 9, "app_name": "a"}]}),
+    ("/api/project-agents/space", {"space_id": 9, "confirmed": True}),
+    ("/api/project-agents/rebuild", {"space_id": 9}),
     ("/api/oauth_revoke", {"kind": "mcp", "id": 3}),
     ("/api/session/open", {"session_id": "s2"}),
     ("/api/session/new", None),

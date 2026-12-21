@@ -21,6 +21,7 @@ def plan_broken(desk: Desk, file: str) -> Plan:
 WINDOWS: dict[str, Callable[[Desk, str], Plan]] = {
     "half": agent_make.plan_resume,
     "not_sent": agent_make.plan_written,
+    "other_space": agent_make.plan_written,
     "half_deleted": agent_delete.plan_put_back,
     # The platform decides between these: the file cannot tell if somebody changed the agent there.
     **dict.fromkeys(("half_updated", "tools_waiting", "changed", "not_listed", "latest"), agent_versions.plan),

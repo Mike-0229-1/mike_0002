@@ -32,3 +32,8 @@ class Answering:
     def is_busy(self, space_id: int, app_ids: set[int]) -> bool:
         with self._lock:
             return any(self._running[space_id, app_id] > 0 for app_id in app_ids)
+
+    def is_any(self) -> bool:
+        """Does somebody answer now, in any Space?"""
+        with self._lock:
+            return any(count > 0 for count in self._running.values())

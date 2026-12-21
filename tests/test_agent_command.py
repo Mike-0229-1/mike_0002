@@ -300,6 +300,28 @@ def test_a_name_of_a_connected_agent_is_a_choice(student, teacher):
     assert student("status")[1]["request"]["state"] == "cancelled"
 
 
+def test_an_old_agent_that_is_gone_is_a_choice(student, monkeypatch):
+    student.write()
+    monkeypatch.setenv("MITAC_SPACE_ID", "2")
+    monkeypatch.setenv("MITAC_APP_ID", "999")
+    request = student.waits("send", "pirate_shop")
+    assert student.project.plan("send", request["file"])["code"] == "old_agent_gone"   # the window asks the student
+    assert student.project.plan("send", request["file"], without_old=True)["window"] == "review"
+
+
+def test_use_before_the_student_chose_a_space_is_a_choice(student, teacher):
+    assert student.waits("use", "88", "出題老師")["agent_id"] == 88
+
+
+def test_an_agent_of_another_space_is_made_in_this_one(student, platform):
+    made = student.made()
+    path = student.root / "agents.json"
+    path.write_text(json.dumps({"space_id": 3, "default": "", "agents": []}), encoding="utf-8")
+    code, answer = student.send()
+    assert (code, answer["result"]) == (0, "created") and answer["agent_id"] != made["id"]
+    assert made["id"] in platform.agents and student.project.names()["space_id"] == 3
+
+
 # --- send: errors
 
 

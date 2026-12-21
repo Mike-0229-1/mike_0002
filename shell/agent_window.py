@@ -137,6 +137,8 @@ def make_app(agents: AgentWork, commands: Commands | None = None) -> FastAPI:
             if type(given["agent_id"]) is not int:
                 return wrong_choice()
             asked["agent_id"] = given["agent_id"]
+        if given.get("without_old") is True:
+            asked["without_old"] = True
         return await anyio.to_thread.run_sync(lambda: agents.plan(text(given.get("do")), file, **asked))
 
     @app.post("/window/answer")

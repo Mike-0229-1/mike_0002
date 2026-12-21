@@ -37,7 +37,7 @@ def make_without_copy(desk: Desk, plan: Plan, given: dict, agreed: str = "") -> 
     agent_names.check(desk, desk.agents(), mine.settings.name,   # before this computer forgets the agent
                       lambda desk, agreed: make_without_copy(desk, plan, given, agreed),
                       do=plan.do, kind="make", agreed=agreed, file=mine.file)
-    agent_files.remove_work(desk.place, mine.file)
+    agent_files.remove_work(desk.place, mine.file, mine.record["space_id"])
     agent_files.forget_made(desk.place, mine.record["space_id"], mine.file)
     return agent_make.make_written(desk, plan, given, agreed)
 

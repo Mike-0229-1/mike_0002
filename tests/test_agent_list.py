@@ -1,5 +1,5 @@
 """The agent 名單 in agents.json, and how the chat uses it before the student chooses a 聊天對象 (docs/design/page-question.md, sections 4 and 5).
-The list can be empty, and 儲存 leaves the agents that this project made (docs/design/make-agent.md, 2.5 and 11.1)."""
+The list can be empty (docs/design/make-agent.md, 2.5 and 11.1)."""
 
 import json
 import threading
@@ -7,10 +7,9 @@ import time
 from pathlib import Path
 
 import pytest
-from clients import another_computer, this_computer
-from dotenv import dotenv_values
+from clients import this_computer
 
-from shell import agent_files, agent_list, server
+from shell import agent_list, server
 
 PIRATE = {"name": "海盜店長", "purpose": "用海盜的口氣和客人聊天", "app_id": 76, "app_name": "pirate_shop"}
 TEACHER = {"name": "出題老師", "purpose": "", "app_id": 81, "app_name": "quiz_teacher"}
@@ -66,8 +65,9 @@ class Project:
         return json.loads(self.agents.read_text(encoding="utf-8"))
 
     def save(self, *agents, default="海盜店長", space_id=2):
-        return this_computer().post("/api/agents", json={"space_id": space_id, "default": default,
-                                                         "agents": list(agents)})
+        """One write of VCStage. Each work with an agent uses it."""
+        return agent_list.update(self.agents, lambda old: {**(old or {}), **a_list(*agents, default=default),
+                                                           "space_id": space_id})
 
     def chat(self, message="你好", **more):
         body = this_computer().post("/api/chat", json={"message": message, **more}).text
@@ -101,102 +101,43 @@ def a_list(*agents, default="海盜店長", **more):
     return {"space_id": 2, "default": default, "agents": list(agents), **more}
 
 
-# --- save
+# --- write
 
 
 def test_a_saved_list_has_the_format_of_the_design_in_utf8(project):
-    assert project.save(PIRATE, TEACHER).status_code == 200
+    project.save(PIRATE, TEACHER)
 
     assert project.read() == a_list(PIRATE, TEACHER)
-    text = project.agents.read_text(encoding="utf-8")
-    assert "海盜店長" in text
-    for secret in ("student@example.com", "secret-token", "platform.test"):
-        assert secret not in text
+    assert "海盜店長" in project.agents.read_text(encoding="utf-8")
     assert [file.name for file in project.agents.parent.iterdir() if file.name.startswith("agents")] == ["agents.json"]
 
 
-def test_the_first_save_empties_the_space_and_the_app_of_env(project):
-    project.save(PIRATE)
-
-    saved = dotenv_values(project.env)
-    assert (saved["MITAC_SPACE_ID"], saved["MITAC_APP_ID"]) == ("", "")
-    assert saved["MITAC_EMAIL"] == "student@example.com"
-    project.agents.unlink()   # no list again: the old App does not come back
-    assert (project.status()["space_id"], project.status()["app_id"]) == ("", "")
-
-
-def test_a_later_save_does_not_write_env(project):
-    project.save(PIRATE)
-    before = project.env.read_bytes()
-    project.env.write_bytes(before + b"# mine\n")
-
-    project.save(PIRATE, TEACHER, default="出題老師")
-
-    assert project.env.read_bytes() == before + b"# mine\n"
-
-
 def test_a_name_is_needed_and_spaces_around_it_do_not_count(project):
-    refused = project.save({**PIRATE, "name": "  "}, default="")
-    assert (refused.status_code, "名字" in refused.json()["error"]) == (400, True)
+    with pytest.raises(agent_list.BadList, match="名字"):
+        project.save({**PIRATE, "name": "  "}, default="")
     assert not project.agents.exists()
 
-    assert project.save({**PIRATE, "name": " 海盜店長 "}, default="海盜店長 ").status_code == 200
+    project.save({**PIRATE, "name": " 海盜店長 "}, default="海盜店長 ")
     assert project.read() == a_list(PIRATE)
 
 
 def test_two_agents_cannot_have_one_name(project):
-    refused = project.save(PIRATE, {**TEACHER, "name": "海盜店長 "})
-    assert refused.status_code == 400 and "「海盜店長」" in refused.json()["error"]
+    with pytest.raises(agent_list.BadList, match="「海盜店長」"):
+        project.save(PIRATE, {**TEACHER, "name": "海盜店長 "})
     assert not project.agents.exists()
-
-    assert project.save(PIRATE, TEACHER).status_code == 200
 
 
 def test_a_list_can_have_no_default_and_no_agent_becomes_it_in_silence(project):
     for agents in ([TEACHER], [PIRATE, TEACHER], []):
-        assert project.save(*agents, default="").status_code == 200
+        project.save(*agents, default="")
         assert project.read() == a_list(*agents, default="")
         assert project.status()["list_error"] is None
 
 
 def test_an_empty_list_cannot_name_a_default(project):
-    assert project.save(default="海盜店長").status_code == 400
+    with pytest.raises(agent_list.BadList, match="海盜店長"):
+        project.save(default="海盜店長")
     assert not project.agents.exists()
-
-
-def test_a_save_keeps_the_fields_that_vcstage_does_not_know(project):
-    project.write(a_list({**PIRATE, "made_by": "project"}, {**TEACHER, "color": "red"}, version=3))
-
-    project.save({**PIRATE, "name": "海盜船長", "old_name": "海盜店長"}, {**TEACHER, "old_name": "出題老師"},
-                 default="海盜船長")
-
-    assert project.read() == a_list({**PIRATE, "name": "海盜船長", "made_by": "project", "other_names": ["海盜店長"]},
-                                    {**TEACHER, "color": "red"}, default="海盜船長", version=3)
-
-
-def test_agents_that_swap_names_keep_their_own_fields(project):
-    project.write(a_list({**PIRATE, "color": "blue"}, {**TEACHER, "color": "red"}))
-
-    project.save({**PIRATE, "name": "出題老師", "old_name": "海盜店長"},
-                 {**TEACHER, "name": "海盜店長", "old_name": "出題老師"})
-
-    assert [(agent["app_id"], agent["color"]) for agent in project.read()["agents"]] == [(76, "blue"), (81, "red")]
-
-
-# --- who can use the entries
-
-
-def test_only_this_computer_can_read_and_save_the_list(project):
-    project.write(a_list(PIRATE))
-    body = {"space_id": 9, "default": "出題老師", "agents": [TEACHER]}
-    for client in (another_computer(), this_computer(origin="https://example.com")):
-        assert client.get("/api/agents").json()["code"] == "not_this_computer"
-        assert client.post("/api/agents", json=body).json()["code"] == "not_this_computer"
-    assert project.read() == a_list(PIRATE)
-
-    page = this_computer(origin="http://127.0.0.1:8790")
-    assert page.get("/api/agents").json() == {"list": a_list(PIRATE), "error": None}
-    assert page.post("/api/agents", json=body).status_code == 200
 
 
 # --- use
@@ -223,7 +164,6 @@ def test_the_chat_the_test_message_and_the_connection_use_the_default_agent(proj
 
 
 def test_an_old_project_with_no_list_uses_the_app_of_env(project):
-    assert this_computer().get("/api/agents").json() == {"list": None, "error": None}
     assert (project.status()["space_id"], project.status()["app_id"]) == ("1", "74")
     project.chat()
     assert project.asked("run_sse") == [(1, 74, "s1")]
@@ -266,7 +206,7 @@ def test_another_app_of_the_chat_drops_the_open_session(project):
 def test_a_change_that_keeps_the_app_of_the_default_agent_keeps_the_open_session(project):
     project.write(a_list(PIRATE, TEACHER))
     project.chat()
-    project.save({**PIRATE, "name": "海盜船長", "old_name": "海盜店長"}, {**TEACHER, "app_id": 90}, default="海盜船長")
+    project.save({**PIRATE, "name": "海盜船長"}, {**TEACHER, "app_id": 90}, default="海盜船長")
 
     project.chat()
     assert project.asked("run_sse") == [(2, 76, "s1"), (2, 76, "s1")]
@@ -326,7 +266,6 @@ def test_a_broken_list_is_not_used_at_all(project, content, reason):
     assert "agent 名單（agents.json）壞了" in answer["error"] and reason in answer["error"]
     status = project.status()
     assert (status["space_id"], status["app_id"], status["list_error"]) == ("", "", answer["error"])
-    assert this_computer().get("/api/agents").json() == {"list": None, "error": answer["error"]}
     assert this_computer().get("/api/connection").json() == {"state": "setup"}
     assert project.platform.calls == []   # also not the App of .env
 
@@ -354,14 +293,9 @@ def test_the_stage_and_the_login_work_with_a_broken_list(project, monkeypatch):
 
 def test_a_save_does_not_write_over_a_broken_list(project):
     project.write("{ 壞掉的內容")
-    before = project.env.read_bytes()
-    refused = project.save(PIRATE)
-    assert refused.status_code == 400 and "第 1 行" in refused.json()["error"]
+    with pytest.raises(agent_list.BadList, match="第 1 行"):
+        project.save(PIRATE)
     assert project.agents.read_text(encoding="utf-8") == "{ 壞掉的內容"
-    assert project.env.read_bytes() == before
-
-    project.write(a_list(TEACHER, default="出題老師"))
-    assert project.save(PIRATE).status_code == 200
 
 
 # --- a list with no agent, or with no default (docs/design/make-agent.md, section 11.1)
@@ -416,9 +350,6 @@ def test_a_new_project_has_no_agent_and_an_old_one_has(project, monkeypatch):
     assert project.platform.calls == []
 
 
-# --- 儲存 and the agents that this project made (docs/design/make-agent.md, section 15.1)
-
-
 MADE = {"name": "點心師傅", "purpose": "推薦點心", "app_id": 90, "app_name": "snack_k3f9a2c7", "agent_id": 104,
         "agent_name": "snack_k3f9a2c7", "other_names": ["點心"]}
 RECORD = {
@@ -427,91 +358,6 @@ RECORD = {
     "platform": {"description": "點心師傅：推薦點心", "instruction": "你會做點心"},
     "mcp_id": None, "tool_names": [], "made_mcp_entry": False, "tools_waiting": True,
 }
-
-
-def as_sent(agent, **more):
-    """What the screen sends for an agent of the list."""
-    return {**{field: agent[field] for field in agent_list.FIELDS}, "old_name": agent["name"], **more}
-
-
-@pytest.fixture
-def made(project):
-    """The list has an agent that this project made, and one from somewhere else."""
-    agent_files.write_record(project.agents.parent, "snack", RECORD)
-    project.write(a_list(PIRATE, MADE))
-    return project
-
-
-@pytest.mark.parametrize("sent", [
-    [], [as_sent(MADE, name="別的名字")], [as_sent(MADE, app_id=91, app_name="x")], [as_sent(MADE, purpose="")],
-], ids=["taken out", "another name", "another App", "another purpose"])
-def test_a_save_does_not_change_or_remove_an_agent_that_this_project_made(made, sent):
-    answer = made.save(as_sent(PIRATE), *sent)
-    assert (answer.status_code, answer.json()["kept"]) == (200, ["點心師傅"])
-    assert made.read() == a_list(PIRATE, MADE)
-
-
-def test_a_save_that_leaves_it_alone_works_as_before(made):
-    answer = made.save(as_sent(MADE), as_sent(PIRATE, name="海盜船長"), TEACHER, default="點心師傅")
-    assert (answer.status_code, answer.json()["kept"]) == (200, [])
-    assert made.read() == a_list(MADE, {**PIRATE, "name": "海盜船長", "other_names": ["海盜店長"]}, TEACHER, default="點心師傅")
-
-
-def test_the_old_name_stays_as_another_name_until_it_comes_back(made):
-    made.save(as_sent(MADE), as_sent(PIRATE, name="海盜船長"), default="海盜船長")
-    assert made.read()["agents"][1]["other_names"] == ["海盜店長"]
-    made.save(as_sent(MADE), as_sent({**PIRATE, "name": "海盜船長"}, name="海盜店長"))   # back to the first name
-    assert made.read() == a_list(MADE, {**PIRATE, "other_names": ["海盜船長"]})
-
-
-def test_an_old_name_that_a_page_writes_goes_to_no_other_agent_here(made, monkeypatch):
-    monkeypatch.setattr(server, "STAGE", made.agents.parent / "stage")
-    (made.agents.parent / "stage").mkdir()
-    page = made.agents.parent / "stage" / "shop.html"
-    page.write_text('<script>agent.ask("q", { agent: "點心" })</script>', encoding="utf-8")
-    answer = made.save(as_sent(MADE), as_sent(PIRATE, name="點心"), default="點心")
-    assert answer.status_code == 400 and "還有網頁用「點心」問「點心師傅」" in answer.json()["error"]
-    assert made.read() == a_list(PIRATE, MADE)
-    page.unlink()
-    assert made.save(as_sent(MADE), as_sent(PIRATE, name="點心"), default="點心").status_code == 200
-    assert "other_names" not in made.read()["agents"][0]   # a name means one agent
-
-
-def test_the_default_follows_the_name_that_stays(made):
-    made.save(as_sent(MADE, name="別的名字"), default="別的名字")
-    assert made.read() == a_list(MADE, default="點心師傅")
-
-
-def test_another_agent_cannot_take_the_name_of_a_made_one(made):
-    assert made.save({**TEACHER, "name": "點心師傅"}, default="").status_code == 400
-    assert made.read() == a_list(PIRATE, MADE)
-
-
-def test_the_space_cannot_change_when_the_list_has_a_made_agent(made):
-    answer = made.save(as_sent(PIRATE, app_id=None), as_sent(MADE, app_id=None), space_id=3)
-    assert (answer.status_code, answer.json()["code"]) == (409, "not_ready_yet")
-    assert "這個還沒做好" in answer.json()["error"] and "什麼都沒有改" in answer.json()["error"]
-    assert made.read() == a_list(PIRATE, MADE)
-
-    made.write(a_list(PIRATE))   # without it, the student can take another Space as before
-    assert made.save(as_sent(PIRATE, app_id=None), space_id=3).status_code == 200
-
-
-def test_a_save_that_cannot_tell_which_agent_was_made_here_changes_nothing(made):
-    record = made.agents.parent / "agents" / "snack.record.json"
-    record.write_text("{", encoding="utf-8")
-    answer = made.save(as_sent(PIRATE))
-    assert answer.status_code == 400 and "建立記錄（snack.record.json）壞了" in answer.json()["error"]
-    assert made.read() == a_list(PIRATE, MADE)
-
-
-def test_a_connected_agent_keeps_its_numbers_until_it_gets_another_app(project):
-    connected = {**PIRATE, "agent_id": 50, "agent_name": "pirate", "other_names": ["海盜"]}
-    project.write(a_list(connected))
-    project.save(as_sent(connected, purpose="新的用途"))
-    assert project.read() == a_list({**connected, "purpose": "新的用途"})
-    project.save(as_sent(connected, app_id=77, app_name="y"))
-    assert project.read() == a_list({**PIRATE, "app_id": 77, "app_name": "y", "other_names": ["海盜"]})
 
 
 # --- one change of the list by the program
@@ -566,19 +412,20 @@ def test_a_read_during_a_save_sees_a_good_list_and_the_save_works(project):
     for reader in readers:
         reader.start()
     try:
-        saved = {project.save(PIRATE, TEACHER).status_code for _ in range(60)}
+        for _ in range(60):
+            project.save(PIRATE, TEACHER)
     finally:
         stop.set()
         for reader in readers:
             reader.join()
-    assert (saved, problems) == ({200}, [])
+    assert problems == []
 
 
 def test_a_save_waits_a_moment_for_another_program_that_reads_the_file(project):
     project.save(PIRATE)
     file = project.agents.open("rb")
     threading.Timer(0.1, file.close).start()
-    assert project.save(TEACHER, default="出題老師").status_code == 200
+    project.save(TEACHER, default="出題老師")
     assert project.read()["default"] == "出題老師"
 
 

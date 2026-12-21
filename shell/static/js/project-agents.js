@@ -1,4 +1,4 @@
-// Step 2 of the 連線設定, the list below: the agents of this project (docs/design/make-agent.md, sections 3 and 15.1).
+// Step 2 of the 連線設定, the first list: the agents of this project (docs/design/make-agent.md, sections 3 and 15.1).
 // The buttons open the 確認視窗 (agent-window.js). settings.js holds SET and draws the step.
 
 function projectAgents(){
@@ -12,7 +12,8 @@ function projectAgents(){
     ${SET.projectNote ? `<div class="note">${esc(SET.projectNote)}${projectDetails("", SET.projectDetails)}</div>` : ""}
     ${rows ? `<ul class="made">${rows}</ul>`
       : SET.project === null ? `<p class="meta">讀取中&hellip;</p>`
-      : `<p class="nobody">還沒有 agent。按「＋ 建立 agent」，或在上面選一個。</p>`}${otherPages(ready)}`;
+      : `<p class="nobody">還沒有 agent。按「＋ 建立 agent」，或告訴 Coding Agent 你想做什麼。${
+        SET.space && SET.space.agents.length ? "也可以從下面選一個來聊。" : ""}</p>`}${otherPages(ready)}`;
 }
 
 const projectDetails = (key, details) =>
@@ -119,15 +120,14 @@ async function projectFilesChanged(){
   if (!SETTINGS_OPEN || !STATUS) return;   // openSettings() reads the list again
   await PROJECT_CHECK;
   const read = PROJECT_READ, change = ++FILES_CHANGE;
-  const [files, list] = await Promise.all([getJSON("/api/project-agents"), getJSON("/api/agents")]);
+  const files = await getJSON("/api/project-agents");
   if (read !== PROJECT_READ || change !== FILES_CHANGE || !files.ok) return;   // a newer read has the new files
   const rows = files.data.agents;
   SET.project = rows.map(withPlatformAnswer);
   SET.projectFiles = rows; SET.pages = files.data.pages; SET.window = files.data.window;
   if (files.data.space) SET.space = {...files.data.space, agents: files.data.space.agents.map(withSpaceNotes)};
-  if (!SET.dirty && list.ok && list.data.list){ SET.list = list.data.list; setDrafts(savedDrafts()); }
   renderSettings();
-  renderProjectAgents(); renderSpaceAgents();   // also while the student types above the list
+  renderProjectAgents(); renderSpaceAgents();   // also while the student types in the search field
 }
 
 const PAGE_FIELDS = ["used", "pages", "unnamed_pages", "maybe_pages", "unloaded_files", "rename"];

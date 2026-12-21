@@ -47,7 +47,7 @@ def share(desk: Desk, plan: Plan, _given: dict) -> dict:
     with stops(desk.client, mine.record["space_id"]):
         read_platform(desk.client, mine.record)
     if mine.work and mine.work.get("agent_id") != mine.record["agent_id"]:   # it was for the agent of before
-        agent_files.remove_work(desk.place, mine.file)
+        agent_files.remove_work(desk.place, mine.file, mine.record["space_id"])
     agent_files.put_made(desk.place, mine.file, mine.record)
     return {**success(mine.file, mine.record, []), "shared": True}
 

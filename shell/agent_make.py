@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Callable
 
-from . import agent_files, agent_link, agent_names, chat_partner
+from . import agent_files, agent_link, agent_list, agent_names, chat_partner
 from .agent_files import ALL_TOOLS, Place, same_text
 from .agent_steps import NO_ANSWER, Steps, is_refusal, platform_name
 from .agent_tools import find_tools
@@ -19,6 +19,7 @@ from .agent_update import Mine
 from .agent_work import (Desk, Plan, Stop, cannot_match, check_file_name, default_model, explain, no_such_file,
                          not_ready_yet, settings_from, stops, success, with_chosen_tools, write_agent, write_tools)
 from .mitac import AuthError, MitacError, NetworkError, NotFoundError
+from .old_project import empty_list
 from .platform_errors import ATTACH, MAKE_AGENT, MAKE_APP
 
 MODEL_WRITTEN = "平台要寫明模型，所以寫了現在的預設。老師以後換模型時，它不會跟著換。"
@@ -49,10 +50,12 @@ def use_that_one(desk: Desk, _plan: Plan, given: dict) -> dict:
 
 
 def plan_written(desk: Desk, file: str) -> Plan:
-    """看內容並建立: the file is there, for example from the Coding Agent, and VCStage never sent it."""
+    """看內容並建立: the file is there, for example from the Coding Agent, and VCStage never sent it.
+    Also for an agent of another Space: this Space gets its own one."""
     found, agents = written_file(desk, file), desk.agents()
     name = found.settings.name
-    agent_names.owner_of(desk, agents, name)   # the press asks when another agent can lose the name
+    # the press asks when another agent can lose the name
+    agent_names.owner_of(desk, agents, name, may_replace=not waiting_entry(desk, agents, file))
     desk.check_file_names(name, file)
     space_id, spaces = space_to_use(desk, agents)
     in_space = agent_names.in_space(desk, space_id) if space_id is not None else []
@@ -60,6 +63,12 @@ def plan_written(desk: Desk, file: str) -> Plan:
                            "space_id": space_id, "spaces": spaces, "in_space": in_space},
                 {"send": make_written}, do="send", kind="make", place=desk.place, file=file, name=name,
                 seen={"file": found.version})
+
+
+def waiting_entry(desk: Desk, agents: dict | None, file: str) -> dict | None:
+    """The entry that this file had in another Space. It has no agent here, and the new agent gets it, also after 改名."""
+    entry = agent_files.made_here(desk.root, agents).get(file) if agents else None
+    return entry if entry and entry["app_id"] is None else None
 
 
 def written_file(desk: Desk, file: str) -> agent_files.AgentFile:
@@ -117,6 +126,7 @@ def make(desk: Desk, fields: dict, space_id: int | None = None, agreed: str = ""
             ask_one_more(desk, fields, space_id, settings.name)
     if settings.tools == ALL_TOOLS:   # before the file: the student can still choose 我的工具
         check_tools(desk.client, space_id, settings.tools)
+    desk.keep_list(agents)
     file = agent_files.create(desk.root, settings)
     work = new_work(file, space_id, settings, agreed)
     try:
@@ -138,6 +148,8 @@ def ask_one_more(desk: Desk, fields: dict, space_id: int, name: str) -> None:
                 "agent_id": one["agent_id"], "app_id": one["app_id"]} for one in same]
 
     def use(desk: Desk, plan: Plan, given: dict) -> dict:
+        # the press chose the Space too, so the project uses it from now on
+        agent_list.update(desk.root / "agents.json", lambda now: now or empty_list(space_id))
         return use_that_one(desk, plan, {**given, "fields": fields})
     raise Stop("name_used", plan=Plan(
         "ask", {"name": name, "title": f"這個 Space 已經有「{name}」", "text": text + "要用那一個，還是再做一個？",
@@ -150,17 +162,21 @@ def make_written(desk: Desk, plan: Plan, given: dict, agreed: str = "") -> dict:
     """送出 of 看內容並建立. The student saw this version of the file."""
     found, place, agents = written_file(desk, plan.file), desk.place, desk.agents()
     record = agent_files.record_to_use(place, agents, plan.file, agent_files.read_record(desk.root, plan.file))
-    if found.version != plan.seen["file"] or record or agent_files.find_work(place, plan.file):
+    space_now = agents and agents["space_id"]
+    is_here = isinstance(record, dict) and space_now in (None, record["space_id"])
+    if found.version != plan.seen["file"] or is_here or agent_files.find_work(place, plan.file, space_now):
         raise Stop("file_changed")   # with a 建立記錄 or half-done work, a new agent would be the second one
     space_id = chosen_space(desk, agents, given.get("space_id"))
     agent_names.check(desk, agents, found.settings.name, lambda desk, agreed: make_written(desk, plan, given, agreed),
-                      do="send", kind="make", agreed=agreed, file=plan.file)
+                      do="send", kind="make", agreed=agreed, may_replace=not waiting_entry(desk, agents, plan.file),
+                      file=plan.file)
     desk.check_file_names(found.settings.name, plan.file)
     if agents is None:
         default_model(desk.client, space_id)
     settings = with_chosen_tools(found.settings, given)
     if settings.tools == ALL_TOOLS:
         check_tools(desk.client, space_id, settings.tools)
+    desk.keep_list(agents)
     write_tools(desk, plan.file, found, settings)
     work = new_work(plan.file, space_id, settings, agreed)
     agent_files.put_work(place, work)
@@ -187,7 +203,7 @@ def make_in_place(desk: Desk, plan: Plan, mine: Mine, given: dict, action: Calla
         except agent_files.FileChanged:
             raise Stop("file_changed")
     work = {**new_work(mine.file, record["space_id"], settings, agreed), "replaces": replaces, "old_app": old_app}
-    agent_files.remove_work(place, mine.file)   # an update of the old agent. put_work would keep its fields
+    agent_files.remove_work(place, mine.file, record["space_id"])   # an update of the old agent. put_work would keep its fields
     agent_files.put_work(place, work)
     try:
         with stops(desk.client, record["space_id"]):
@@ -206,7 +222,7 @@ def chosen_space(desk: Desk, agents: dict | None, space_id: int | None) -> int:
     """The Space for a new agent."""
     if agents is not None:
         if space_id not in (None, agents["space_id"]):
-            raise not_ready_yet("換 Space")
+            raise Stop("space_changed")
         space_id = agents["space_id"]
     elif space_id is None:
         raise Stop("fields_wrong", fields={"space_id": "請選一個 Space。"})
@@ -229,10 +245,12 @@ def resume(desk: Desk, file: str, agreed: str = "") -> dict:
     # the entry of the 名單 is still the one of the old agent, but not when only the last step is left
     known = next((one for one in (work, replaces) if one and agent_names.entry_of(agents, one)), work)
     agent_names.check(desk, agents, work["sent"]["name"], lambda desk, agreed: resume(desk, file, agreed),
-                      do="send", kind="make", agreed=agreed, new=known, may_replace=not replaces, file=file)
+                      do="send", kind="make", agreed=agreed, new=known,
+                      may_replace=not replaces and not waiting_entry(desk, agents, file), file=file)
     if agreed:
         work["agreed"] = agreed
     desk.tell(name=work["sent"]["name"])
+    desk.keep_list(agents)
     result = send(desk, work)
     if now and asdict(now) != work["sent"]:
         result["notes"].append(FILE_CHANGED)
@@ -249,21 +267,20 @@ def send(desk: Desk, work: dict) -> dict:
 def half_done(root, place: Place, agents: dict | None, file: str | None) -> dict:
     """The half-done 建立 of this computer, account and Space. Nobody else can go on with it."""
     check_file_name(file)
-    work = agent_files.find_work(place, file)
+    work = agent_files.find_work(place, file, agents and agents["space_id"])
     if work is None:
         if agent_files.read_record(root, file) is None and not agent_files.settings_path(root, file).exists():
             raise no_such_file(file)
         raise not_ready_yet("接著做不是在這裡建立的 agent")
     if work.get("kind") != "make":
         raise not_ready_yet("刪除，和接著做另一種工作")
-    if agents is not None and work.get("space_id") != agents["space_id"]:
-        raise not_ready_yet("換 Space")
     return work
 
 
 def already_done(root, place: Place, agents: dict | None, file: str) -> dict | None:
     """The result when nothing is left to do, for example after a second press of 繼續."""
-    if agents is None or agent_files.file_name_problem(file) or agent_files.find_work(place, file):
+    if agents is None or agent_files.file_name_problem(file) \
+            or agent_files.find_work(place, file, agents["space_id"]):
         return None
     record = agent_files.read_record(root, file)
     now = agent_files.read_one(agent_files.settings_path(root, file)).settings
@@ -304,7 +321,8 @@ class Making(Steps):
             self._notes.append(MODEL_WRITTEN)
         record = self._record(agent, tools.fields)
         replaces = self._work.get("replaces")
-        name = agent_names.listed_name(self._desk, replaces) if replaces else None
+        waiting = waiting_entry(self._desk, self._desk.agents(), self._work["file"])
+        name = agent_names.listed_name(self._desk, replaces) if replaces else waiting and waiting["name"]
         write_agent(self._client, self._place, self._work["file"], record, replaces, self._work.get("agreed", ""))
         if replaces and self._work.get("old_app") is not None:   # 重新建立. After 建立自己的 the chat stays with the old one
             try:

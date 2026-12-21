@@ -13,7 +13,7 @@ from .agent_compare import TITLES, last_sent, lost_names, platform_texts, texts_
 from .agent_files import Settings, same_text
 from .agent_tools import Found, find_tools
 from .agent_tools_send import Sending, Sent, check_tools
-from .agent_work import (CHOOSE_FIRST, Desk, Plan, Stop, check_file_name, default_model, no_such_file, not_ready_yet,
+from .agent_work import (CHOOSE_FIRST, Desk, Plan, Stop, check_file_name, default_model, no_such_file,
                          stops, success, write_agent)
 from .mitac import AuthError, MitacClient, MitacError, NetworkError, NotFoundError
 from .platform_errors import UPDATE_AGENT
@@ -54,7 +54,7 @@ def find_mine(desk: Desk, file, may_be_gone: bool = False, may_be_first: bool = 
     root, agents = desk.root, desk.agents()
     found = agent_files.read_all(root).get(file)   # also: two files with the same name
     record = agent_files.record_to_use(desk.place, agents, file, agent_files.read_record(root, file))
-    work = agent_files.find_work(desk.place, file)
+    work = agent_files.find_work(desk.place, file, agents and agents["space_id"])
     if work and work.get("kind") == "make":
         raise Stop("not_yours", "它還沒有建立完，所以還不能改，也不能刪。請先按「繼續」。")
     if record is None:
@@ -62,7 +62,7 @@ def find_mine(desk: Desk, file, may_be_gone: bool = False, may_be_first: bool = 
     if work and work.get("kind") != "update":
         raise Stop("half_deleted", "上次沒有刪完。請先在清單按「繼續刪除」或「接回去」。什麼都沒有改。")
     if agents is not None and record["space_id"] != agents["space_id"]:
-        raise not_ready_yet("換 Space")
+        raise Stop("not_yours", "它在別的 Space，所以這裡還不能改，也不能刪。請先按「看內容並建立」。")
     if found is None and not may_be_gone and not any_file:
         raise no_such_file(file)
     if found and found.settings is None and not any_file:
@@ -98,7 +98,7 @@ def update(desk: Desk, file: str, record: dict, settings: Settings, agent: dict)
 
     Without a difference it sends nothing and only writes the files, for example after a PUT with no answer."""
     client, target, found = desk.client, platform_texts(settings), None
-    lost = lost_names(agent, record, agent_files.find_work(desk.place, file))
+    lost = lost_names(agent, record, agent_files.find_work(desk.place, file, record["space_id"]))
     if lost:   # somebody took them out on the platform, so they wait again
         record = {**record, "tools_waiting": True}
     if settings.tools != record["sent"]["tools"]:   # before the first PUT: it can stop the work
@@ -125,7 +125,7 @@ def send_tools(desk: Desk, file: str, record: dict, agent: dict, found: Found) -
     """Connect the tools of record["sent"]. The half-done work remembers what the agent had before.
 
     A new work has no file_version: the file is not the reason for it, so the row does not become half_updated."""
-    work = agent_files.find_work(desk.place, file) or {
+    work = agent_files.find_work(desk.place, file, record["space_id"]) or {
         "kind": "update", "file": file, "space_id": record["space_id"], "agent_id": record["agent_id"],
         "platform_name": record["platform_name"], "sent": record["sent"]}
 

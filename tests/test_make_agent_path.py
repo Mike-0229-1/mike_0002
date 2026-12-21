@@ -79,18 +79,11 @@ def test_chat_with_the_new_agent_during_a_reply_works_after_the_reply(project, p
     assert partner() == "海盜店長"
 
 
-def test_a_project_with_only_env_can_make_one_after_a_save(project, platform, monkeypatch):
+def test_a_project_with_only_env_keeps_its_agent_for_the_chat_and_the_pages(project, platform, monkeypatch):
     monkeypatch.setenv("MITAC_SPACE_ID", "2")
     monkeypatch.setenv("MITAC_APP_ID", "81")
-    before = project.files()
-    refused = project.plan("create")
-    assert (refused["code"], platform.sent) == ("old_project", [])
-    assert "按一次「儲存」" in refused["message"] and project.files() == before
-
-    saved = this_computer().post("/api/agents", json={"space_id": 2, "default": "出題老師", "agents": [QUIZ]})
-    assert saved.status_code == 200
     assert project.make(space_id=None)["ok"]
-    assert project.names()["default"] == "出題老師" == partner()
+    assert project.names()["default"] == "quiz_teacher" == partner()
 
 
 @pytest.mark.parametrize("call", [("POST", "/agents"), ("POST", "/apps"), ("POST", "/attach_agent")])

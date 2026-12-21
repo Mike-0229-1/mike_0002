@@ -2,10 +2,8 @@
 // Login, pick the agents of this project, authorize MCP 工具 and API tools, test.
 
 const SET = {spaces: null, auth: null, loginMsg: "",
-             apps: null, appsFor: null, appsErr: "",   // the Apps of the Space appsFor
-             list: null,   // the agent 名單 in agents.json; null = none yet
-             checks: [],   // can this account use the App of each saved agent (/api/agents/check)
-             rebuild: false,   // 重新建立名單 was clicked: the next 儲存 keeps the broken agents.json as a .bak file
+             move: null, spaceBusy: false,   // 換 Space (project-space.js)
+             rebuild: false, rebuildSpace: "",   // 重新建立名單 was clicked, and the Space for the new one
              project: null, projectNote: "",   // the agents of this project (/api/project-agents); null = not read yet
              projectFiles: [],   // the same rows as the files alone say, before the platform answered
              pages: null,   // the lines under that list: the pages that name no agent
@@ -15,8 +13,7 @@ const SET = {spaces: null, auth: null, loginMsg: "",
              spaceFind: "", spaceSaid: null,   // the words of the search. {row, copied | error}: the result in one row
              spaceOpen: false,   // the 詳細內容 of the block is open
              window: {url: null, problem: ""},   // the 確認視窗, or why there is none
-             drafts: [], dirty: false,   // step 2 as the student edits it; dirty: not saved yet
-             selMsg: "", selOk: false,
+             selMsg: "", selOk: false, selDetails: null, selOpen: false,   // the result under the Space
              revoke: null,   // {key: "mcp:3", busy}: the tool whose 撤銷授權 was clicked once; null = none
              revokeMsg: "",
              testState: "idle", testText: "", testErr: "", testDetails: null, testOpen: false,
@@ -51,11 +48,11 @@ function loginStep(){
     ${SET.loginMsg ? `<div class="msgline err">${esc(SET.loginMsg)}</div>` : ""}`);
 }
 
-// ---------- step 2. Its two lists have their own files: space-agents.js (above) and project-agents.js (below).
+// ---------- step 2. Its parts have their own files: project-space.js, project-agents.js and space-agents.js, from top to bottom.
 function selectStep(){
-  const s = STATUS, title = "選擇這個專案的 agent";
+  const s = STATUS, title = "選擇 Space 和 agent";
   if (s.list_error && !SET.rebuild) return stepCard(2, title, `<p class="msgline err">${esc(s.list_error)}</p>
-    <p class="msgline">修好 <code>agents.json</code> 以後，按「重新讀取」。也可以${s.logged_in ? "" : "先登入，再"}按「重新建立名單」，重新選一次 agent。</p>
+    <p class="msgline">修好 <code>agents.json</code> 以後，按「重新讀取」。也可以${s.logged_in ? "" : "先登入，再"}按「重新建立名單」。</p>
     <div class="row" style="margin-top:10px"><button class="save ghost" onclick="rereadList()">重新讀取</button>
       <button class="save ghost" onclick="startRebuild()" ${s.logged_in ? "" : "disabled"}>重新建立名單</button></div>`);
   const locked = !s.logged_in;
@@ -63,34 +60,17 @@ function selectStep(){
   if (locked) body = `<p>先完成第 1 步。</p>`;
   else if (SET.spaces === null) body = `<p class="meta">讀取中&hellip;</p>`;
   else if (!SET.spaces.length) body = `<p class="msgline err">這個帳號看不到任何 Space，請問老師群組授權。</p>`;
-  else {
-    const opts = SET.spaces.map(i =>
-      `<option value="${esc(i.id)}" ${String(i.id) === String(SET.appsFor) ? "selected" : ""}>${esc(i.name)}（${esc(i.id)}）</option>`);
-    body = `<div class="fld">Space<select id="f-space" onchange="pickSpace(this.value)">
-      <option value="">請選擇</option>${opts.join("")}</select></div>`;
-    if (SET.appsErr) body += `<div class="msgline err">${esc(SET.appsErr)}</div>`
-      + (SET.drafts.length ? `<ul class="agentlist">${agentRows()}</ul>` : "");   // only to look at: no 儲存
-    else if (SET.appsFor && SET.apps === null) body += `<p class="meta">讀取中&hellip;</p>`;
-    else if (SET.appsFor){
-      const rows = agentRows();
-      body += rows ? `<p>勾選這個專案要用的 agent，再給每一個取名字。</p><ul class="agentlist">${rows}</ul>
-        <button class="save" onclick="saveAgents()">儲存</button>`
-        : `<p>這個 Space 還沒有 App。請先在 Agent Builder 做一個 agent。</p>`;
-    }
-    if (SET.rebuild) body = `<div class="note">正在重新建立名單。按「儲存」以前，壞掉的 agents.json 不會變。儲存時，它會改名留著。
-      <button class="save ghost small" onclick="rereadList()">取消</button></div>${body}`;
-    if (SET.selMsg) body += `<div class="msgline ${SET.selOk ? "okm" : "err"}">${esc(SET.selMsg)}</div>`;
-  }
-  // The list of the agents of this project has its own box, so it can change while the student types above it.
+  else body = spaceChoice();
+  // The list of the agents of this project has its own box, so it can change alone.
   const project = `<div id="project-agents">${projectAgents()}</div>`;
-  const problem = SET.checks.some(c => String(c.app_id) === s.app_id && APP_PROBLEM[c.state]);   // of the 聊天對象
+  const problem = (SET.project || []).some(a => String(a.app_id) === s.app_id && !a.can_chat);   // of the 聊天對象
   const others = `<div id="space-agents">${spaceAgents()}</div>`;
   return stepCard(2, title, body + project + others, {locked, ok: !locked && s.space_id && s.app_id && !problem});
 }
 
 // A new render makes new buttons. The one with the focus gets it back, so the keyboard stays in its place.
 function keepFocus(box, render){
-  const all = () => [...box.querySelectorAll("button, summary")];
+  const all = () => [...box.querySelectorAll("button, summary, select")];
   const at = all().indexOf(document.activeElement), text = at < 0 ? "" : document.activeElement.textContent;
   render();
   const same = at < 0 ? null : all()[at];
@@ -185,7 +165,7 @@ function renderSettings(){
     el.innerHTML = [1, 2, 3, 4, 5].map(n => `<div id="set-${n}"></div>`).join("");
   [loginStep, selectStep, authStep, testStep, doneCard].forEach((step, n) => {
     const box = document.getElementById("set-" + (n + 1)), now = document.activeElement;
-    // Steps 3 and 4 can finish while the student types a name in step 2. Do not take that field away.
+    // Steps 3 and 4 can finish while the student types in the search field of step 2. Do not take that field away.
     if (n === 1 && STATUS.logged_in && now && now.type === "text" && box.contains(now)) return;
     const render = () => keepFocus(box, () => { box.innerHTML = step(); });
     n === 1 ? keepSpaceList(render) : render();
@@ -204,7 +184,6 @@ async function refreshSettings(opened){
     if (!r.ok) return handleAuthFail(r);
     SET.spaces = r.data.spaces;
   }
-  if (!SET.dirty) await loadList();
   renderSettings();
   if (STATUS.space_id && !SET.auth) await loadAuth();
 }
@@ -214,8 +193,8 @@ function handleAuthFail(r){
   refreshSettings();
 }
 function resetLoginData(){
-  Object.assign(SET, {spaces: null, apps: null, appsFor: null, appsErr: "", auth: null,
-                      list: null, checks: [], rebuild: false, drafts: [], dirty: false, selMsg: "",
+  Object.assign(SET, {spaces: null, auth: null, move: null, spaceBusy: false, rebuild: false,
+                      selMsg: "", selDetails: null,
                       project: null, projectNote: "", projectFiles: [], pages: null,
                       space: undefined, spaceFind: "", spaceSaid: null});
 }
