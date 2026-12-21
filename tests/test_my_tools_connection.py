@@ -53,6 +53,8 @@ def run_app(tmp_path, monkeypatch, platform):
 
     monkeypatch.setattr(server, "ROOT", tmp_path)
     monkeypatch.setattr(server.STATE, "tools_page", None)
+    monkeypatch.setattr(server.STATE, "agent_window", None)
+    monkeypatch.setattr(server.STATE, "agent_window_problem", "")
     monkeypatch.setattr(sys, "argv", ["app", "--no-browser"])
     run.root = tmp_path
     return run
