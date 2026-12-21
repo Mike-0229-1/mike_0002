@@ -515,11 +515,13 @@ def reply_items(lines: Iterator[str]) -> Iterator[dict]:
     - event: hide 和不認得的 event：什麼都不給。
     - streaming 時 partial 事件一段一段送文字和 thought，最後的完整事件會重複它們。
       同一個 author 送過 partial 之後，跳過它完整事件的 text 和 thought，但照樣處理 functionCall 和 functionResponse。
+    - 同一次工具呼叫的事件可以來好幾次，後面的可能少了名字或參數。少的用前面的補（_Calls）。
     - 和上一個一樣的 agent 動態不再送。
     - 事件裡有 error 就丟 MitacError。
     """
     sent_partial: set[str] = set()   # 送過 partial 事件的 author
     last_activity: dict | None = None
+    calls = _Calls()
     display_mode = "display"
     for line in lines:
         if not line:
@@ -540,12 +542,19 @@ def reply_items(lines: Iterator[str]) -> Iterator[dict]:
             continue   # hide，或平台以後加的模式
         is_partial = bool(event.get("partial"))
         author = event.get("author") or ""
+        calls.next_event()
         for part in (event.get("content") or {}).get("parts") or []:
             item = _part_item(part, display_mode, skip_text=not is_partial and author in sent_partial)
             if item is None:
                 continue
             if is_partial:
                 sent_partial.add(author)
+            if part.get("functionCall"):
+                item = calls.complete(part["functionCall"].get("id"), author, item)
+                if item is None:
+                    continue
+            elif part.get("functionResponse"):
+                calls.end(part["functionResponse"].get("id"))
             if "activity" in item:
                 if item == last_activity:
                     continue
@@ -553,6 +562,41 @@ def reply_items(lines: Iterator[str]) -> Iterator[dict]:
             else:
                 last_activity = None   # 文字之後，下一個 agent 動態要再顯示
             yield item
+
+
+class _Calls:
+    """一則回覆裡還沒有結果的工具呼叫。同一次呼叫的事件少了名字或 tool_name 時，從這裡補。
+
+    平台文件沒有寫 functionCall 有沒有 id。兩邊都有 id 時，只看 id。
+    不然就看：同一個 author、不在同一個事件裡，而且名字和 tool_name 沒有不同。
+    """
+
+    def __init__(self):
+        self._open: list[dict] = []   # {"id", "author", "event", "tool", "tool_name"}，新的在後面
+        self._event = 0
+
+    def next_event(self) -> None:
+        self._event += 1
+
+    def complete(self, call_id, author: str, item: dict) -> dict | None:
+        """補好的 tool_item()，或 None：還不知道工具的名字，所以什麼都不顯示。"""
+        new = {"id": call_id, "author": author, "tool": item["tool"], "tool_name": item.get("tool_name")}
+        call = next((old for old in reversed(self._open) if self._same(old, new)), None)
+        if call is None:
+            call = {}
+            self._open.append(call)
+        call.update({key: value or call.get(key) for key, value in new.items()}, event=self._event)
+        return tool_item(call["tool"], call["tool_name"]) if call["tool"] else None
+
+    def end(self, call_id) -> None:
+        """工具有結果了。沒有 id 時，不知道是哪一次，所以全部當作結束。"""
+        self._open = [call for call in self._open if call_id and call["id"] and call["id"] != call_id]
+
+    def _same(self, old: dict, new: dict) -> bool:
+        if old["id"] and new["id"]:
+            return old["id"] == new["id"]
+        return (old["author"] == new["author"] and old["event"] != self._event
+                and all(not old[key] or not new[key] or old[key] == new[key] for key in ("tool", "tool_name")))
 
 
 def _part_item(part: dict, display_mode: str, skip_text: bool) -> dict | None:

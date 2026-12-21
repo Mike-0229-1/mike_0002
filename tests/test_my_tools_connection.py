@@ -1,5 +1,6 @@
 """工具連線 on the 我的工具 page: the three states, and 測試連線 with the 預設 agent (docs/adr/0009)."""
 
+import asyncio
 import json
 import sys
 import threading
@@ -214,6 +215,83 @@ def test_no_test_while_the_chat_replies(run_app, platform, monkeypatch):
         assert platform.calls == []
 
     run_app(while_open)
+
+
+def send_message() -> threading.Thread:
+    """The student sends the first message of a new conversation. The thread ends with the reply."""
+    thread = threading.Thread(target=lambda: this_computer().post("/api/chat", json={"message": "你好"}), daemon=True)
+    thread.start()
+    return thread
+
+
+@pytest.mark.parametrize("app_gone", [False, True])
+def test_no_test_while_the_first_message_makes_its_session(run_app, platform, monkeypatch, app_gone):
+    monkeypatch.setattr(server.STATE, "chat_session", None)
+    platform.may_create.clear()
+    platform.app_gone = app_gone   # True: the platform refuses the Session, so there is no reply
+
+    def while_open():
+        chat = send_message()
+        assert platform.creating.wait(5)
+        reason = connection()["cannot_test"]
+        assert reason and "正在回覆" in reason
+        answer = press_test().json()
+        assert (answer["ok"], answer["message"]) == (False, reason)
+        assert platform.calls == ["create"]
+        platform.may_create.set()
+        chat.join(10)
+        assert not chat.is_alive()
+        assert connection()["cannot_test"] is None
+
+    run_app(while_open)
+
+
+def test_a_message_without_a_login_does_not_stop_a_later_test(run_app, platform, monkeypatch):
+    client = server.STATE.client
+    monkeypatch.setattr(server.STATE, "client", None)
+
+    def while_open():
+        send_message().join(10)
+        server.STATE.client = client
+        assert connection()["cannot_test"] is None
+
+    run_app(while_open)
+
+
+@pytest.mark.parametrize("problem", ["an error of VCStage", "the browser is gone"])
+def test_a_message_that_gets_no_reply_does_not_stop_a_later_test(run_app, platform, monkeypatch, problem):
+    if problem == "an error of VCStage":
+        monkeypatch.setattr(server.STATE, "chat_session", None)
+
+        def broken(*_args):
+            raise RuntimeError(problem)
+
+        monkeypatch.setattr(server.STATE.client, "create_session", broken)
+
+    def while_open():
+        with pytest.raises(Exception):
+            asyncio.run(send_and_leave())
+        assert connection()["cannot_test"] is None
+
+    run_app(while_open)
+
+
+async def send_and_leave() -> None:
+    """Send a message, and be gone when the answer comes. TestClient cannot do that, so this calls the app."""
+    body = json.dumps({"message": "你好"}).encode()
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "http_version": "1.1",
+             "method": "POST", "scheme": "http", "path": "/api/chat", "raw_path": b"/api/chat", "query_string": b"",
+             "root_path": "", "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8790),
+             "headers": [(b"host", b"127.0.0.1:8790"), (b"content-type", b"application/json"),
+                         (b"content-length", str(len(body)).encode())]}
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(_message):
+        raise OSError("the browser is gone")
+
+    await server.app(scope, receive, send)
 
 
 def test_a_second_test_waits_for_the_first_one(run_app, platform):

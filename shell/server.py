@@ -61,13 +61,14 @@ class State:
     # 停止 (docs/adr/0005). The browser gives each reply in the Session a reply_id, and 停止 sends the same id.
     # Not the settings test: it has no reply_id.
     reply: tuple[str, object] | None = None   # (reply_id, reply stream) of the reply that runs now
+    messages: int = 0   # how many messages of the chat on the right have no complete answer yet (see MessageAnswered)
     stopped_reply: str | None = None   # a 停止 that came before its reply stream started
     tools_page: my_tools_page.PagePort | None = None   # the 我的工具 page (docs/adr/0009)
     tools_page_problem: str = "「我的工具」的畫面沒有啟動。"   # what the menu shows when there is no tools_page
 
 
 STATE = State()
-REPLY_LOCK = threading.Lock()   # for STATE.reply and STATE.stopped_reply
+REPLY_LOCK = threading.Lock()   # for STATE.reply, STATE.stopped_reply and STATE.messages
 
 
 def env(name: str) -> str:
@@ -273,8 +274,29 @@ class AnswerSent:
             hold.answer_sent()
 
 
+class MessageAnswered:
+    """ASGI middleware: takes a message of the chat on the right out of STATE.messages when its answer ended,
+    also after an error, or when the browser left before the reply stream started."""
+
+    def __init__(self, app):
+        self._app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope["path"] != "/api/chat":
+            await self._app(scope, receive, send)
+            return
+        state = scope.setdefault("state", {})   # request.state
+        try:
+            await self._app(scope, receive, send)
+        finally:
+            if state.get("message_counted"):
+                with REPLY_LOCK:
+                    STATE.messages -= 1
+
+
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(AnswerSent)
+app.add_middleware(MessageAnswered)
 # Each entry below accepts only this computer, except the open list in this_computer.py (docs/adr/0007).
 app.add_middleware(ThisComputerOnly)
 
@@ -631,7 +653,11 @@ def delete_session(body: SessionBody):
 
 
 @app.post("/api/chat")
-def chat(body: ChatBody):
+def chat(body: ChatBody, request: Request):
+    if not body.test:   # no 測試連線 from now on, also while the first message makes its Session
+        with REPLY_LOCK:
+            STATE.messages += 1
+            request.state.message_counted = True
     try:
         c = require_client()
         space, app_id = chat_ids()
@@ -827,7 +853,7 @@ def why_no_connection_test() -> str | None:
     """Why the student cannot use 測試連線 now, or None."""
     if not STATE.client or not STATE.client.token:
         return "還沒登入。請先打開右邊的「Agent 設定」登入。"
-    if STATE.reply is not None:
+    if STATE.messages or STATE.reply is not None:
         return "右邊正在回覆。請等它回答完再測。"
     return None
 

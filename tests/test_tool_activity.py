@@ -81,6 +81,59 @@ def test_args_that_come_later_give_the_name_of_the_tool(platform):  # noqa: F811
                       activity("use_my_tool", "正在使用：登記點心"), {"done": True}]
 
 
+@pytest.mark.parametrize("ids", [({}, {}), ({"id": "c1"}, {"id": "c1"}), ({}, {"id": "c1"})])
+@pytest.mark.parametrize("name", ["use_my_tool", ""])
+def test_a_later_event_of_the_call_with_no_args_keeps_the_name_of_the_tool(platform, ids, name):  # noqa: F811
+    platform.lines = call("use_my_tool", args=SNACK_ARGS, **ids[0]) + call(name, **ids[1])
+
+    assert chat() == [activity("use_my_tool", "正在使用：登記點心"), {"done": True}]
+
+
+@pytest.mark.parametrize("late", [{"args": SNACK_ARGS}, {"name": None, "args": SNACK_ARGS},
+                                  {"name": "", "args": SNACK_ARGS}])
+def test_late_args_with_no_function_name_complete_the_line_of_the_call(platform, late):  # noqa: F811
+    platform.lines = call("use_my_tool") + event([{"functionCall": late}])
+
+    assert chat() == [activity("use_my_tool", "正在使用：我的工具"),
+                      activity("use_my_tool", "正在使用：登記點心"), {"done": True}]
+
+
+def test_late_args_of_another_tool_with_no_function_name_keep_its_name(platform):  # noqa: F811
+    platform.lines = call("web_search") + call("", args={"q": "天氣"})
+
+    assert chat() == [{"activity": "tool", "tool": "web_search"}, {"done": True}]
+
+
+def test_args_that_come_before_the_function_name_show_no_empty_name(platform):  # noqa: F811
+    platform.lines = call("", args=SNACK_ARGS) + call("use_my_tool")
+
+    assert chat() == [activity("use_my_tool", "正在使用：登記點心"), {"done": True}]
+
+
+def test_the_ids_tell_which_of_two_calls_a_late_event_completes(platform):  # noqa: F811
+    platform.lines = (event([{"functionCall": {"name": "use_my_tool", "id": "c1"}},
+                             {"functionCall": {"name": "web_search", "id": "c2"}}])
+                      + call("", id="c1", args=SNACK_ARGS))
+
+    assert chat() == [activity("use_my_tool", "正在使用：我的工具"), {"activity": "tool", "tool": "web_search"},
+                      activity("use_my_tool", "正在使用：登記點心"), {"done": True}]
+
+
+ANSWER = {"functionResponse": {"name": "use_my_tool", "response": {"result": "好"}}}
+
+
+@pytest.mark.parametrize("lines, between", [
+    (call("use_my_tool", args=SNACK_ARGS) + event([ANSWER]) + call("use_my_tool"), [{"activity": "thinking"}]),
+    (call("use_my_tool", args=SNACK_ARGS, id="c1") + call("use_my_tool", id="c2"), []),
+    (event([{"functionCall": {"name": "use_my_tool", "args": SNACK_ARGS}},
+            {"functionCall": {"name": "use_my_tool"}}]), [])])
+def test_a_new_call_with_no_args_does_not_get_the_name_of_the_last_one(platform, lines, between):  # noqa: F811
+    platform.lines = lines
+
+    assert chat() == [activity("use_my_tool", "正在使用：登記點心"), *between,
+                      activity("use_my_tool", "正在使用：我的工具"), {"done": True}]
+
+
 @pytest.mark.parametrize("name, args", [("use_my_tool", {"tool_name": "no_such_tool"}),
                                         ("use_my_tool", {"tool_name": "../tools/order_snack"}),
                                         ("my_calendar", {}), ("order_snack", {}), ("web_search", {"q": "天氣"}),
