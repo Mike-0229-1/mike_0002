@@ -21,6 +21,7 @@ let LIST_ERROR = "";      // why agents.json cannot be used: the chat stops and 
 let NO_AGENT = false;     // the project has no agent to chat with: the chat stops and says what to do
 let SETTINGS_OPEN = false;
 let PARTNER = {partner: null, agents: []};   // the 聊天對象 and who can take its place (/api/chat/partner)
+let PARTNER_TOOLS = "";     // what the 聊天對象 finds with 我的工具 here, when it was made somewhere else
 let PARTNER_GONE = false;   // the 聊天對象 does not work any more: the student must choose another one
 let PARTNER_NOTE = "";      // why the last 換人 did not work, or that another tab did it
 let MENU_OPEN = false;      // the menu of 和誰聊
@@ -78,8 +79,16 @@ async function loadPartner(){
   const before = JSON.stringify(PARTNER);
   PARTNER = r.data;
   if (JSON.stringify(PARTNER) === before) return;
-  renderWhoBar();
+  PARTNER_TOOLS = ""; renderWhoBar(); loadPartnerTools();
   if (!SENDING) syncChatLog();   // an error in the chat lists who can take its place
+}
+
+async function loadPartnerTools(){
+  const who = JSON.stringify(PARTNER.partner);
+  const r = PARTNER.partner && STATUS && STATUS.logged_in ? await getJSON("/api/chat/partner/tools") : null;
+  if (who !== JSON.stringify(PARTNER.partner)) return;   // the student chose another one before this answer came
+  PARTNER_TOOLS = r && r.ok && r.data.note || "";
+  renderWhoBar();
 }
 
 // Why this agent cannot chat, or "". The last check of the list in the settings also knows what the platform says.
@@ -104,6 +113,7 @@ function renderWhoBar(){
       aria-haspopup="menu" aria-expanded="${MENU_OPEN}" aria-controls="whomenu" aria-labelledby="who-lab who-now"
       onclick="toggleWhoMenu(!MENU_OPEN)" ${busy() ? "disabled" : ""}><span id="who-now">${usable ? esc(now.name) : "請選一個"}</span
       ><span aria-hidden="true">▾</span></button></div>
+    ${usable && PARTNER_TOOLS ? `<p>${esc(PARTNER_TOOLS)}</p>` : ""}
     ${SENDING ? `<p>${esc(waitToSwitch())}</p>` : ""}${PARTNER_NOTE ? `<p role="status">${esc(PARTNER_NOTE)}</p>` : ""}
     ${now && now.state === "replaced" ? `<p>專案的「${esc(now.name)}」換成新的了。
       <button class="sessbtn" onclick="talkTo(PARTNER.partner.new)" ${busy() ? "disabled" : ""}>和新的聊</button></p>` : ""}
@@ -142,16 +152,18 @@ function showPartnerNote(text){
   if (SETTINGS_OPEN){ SET.projectNote = text; renderProjectAgents(); }
 }
 
-// Change the 聊天對象 and show its newest Session. agent: {app_id, name}. The text in the message box stays.
+// Change the 聊天對象 and show its newest Session. agent: {app_id, name}, or {app_id, agent_id, name, in_space: true}
+// for one of 「Space 裡其他的」. The text in the message box stays.
 // It changes no page and nothing in agents.json. Gives true when the chat talks to this agent now.
-async function talkTo(agent){
+async function talkTo(agent, sayWhyNot = showPartnerNote){
   if (busy()) return false;
   MENU_OPEN = false;
-  const r = await postJSON("/api/chat/partner", {app_id: agent.app_id, name: agent.name});
+  const r = await postJSON("/api/chat/partner", {app_id: agent.app_id, name: agent.name,
+    ...(agent.in_space ? {in_space: true, agent_id: agent.agent_id} : {})});
   PARTNER_NOTE = "";
   await loadPartner();
   if (r.status === 401) await loadStatus();
-  if (!r.ok){ showPartnerNote(r.data.error || "換不了人。請再試一次。"); return false; }
+  if (!r.ok){ sayWhyNot(r.data.error || "換不了人。請再試一次。"); return false; }
   renderWhoBar();
   if (PARTNER_GONE) SESSIONS_FOR = "";   // the same agent again: ask the platform again
   if (SETTINGS_OPEN) closeSettings();
@@ -202,7 +214,8 @@ function openSettings(){
   document.body.classList.add("settings-open");
   setDockClosed(false);
   syncConn();
-  refreshSettings();
+  SET.spaceFind = ""; SET.spaceSaid = null;
+  refreshSettings(true);
 }
 function closeSettings(){
   SETTINGS_OPEN = false;

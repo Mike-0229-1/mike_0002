@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import agent_files
+from . import agent_files, my_tools_elsewhere
 from .agent_files import AgentFile, BrokenRecord, Place, Settings
 from .agent_tools import (MY_TOOL_NAMES, NO_VANS_MCP, NOT_AUTHORIZED, NOT_OPEN, TOOLS_UNCLEAR, TOOLS_UNREACHABLE,
                           find_vans_mcp)
@@ -87,6 +87,7 @@ class Row:
     states: set[str] = field(default_factory=set)
     text: str = ""             # the reason of a broken file or a broken 建立記錄
     notes: list[str] = field(default_factory=list)
+    other_project: bool = False   # VCStage made it for another project
     details: dict | None = None   # the 詳細內容, when the platform gave an error for this agent
     listed: bool = False       # it is in the 名單
     pages: tuple[Page, ...] = ()           # they write its name
@@ -106,6 +107,7 @@ class Row:
         return {"file": self.file, "name": self.name, "purpose": self.purpose, "agent_id": self.agent_id,
                 "app_id": self.app_id, "state": code, "label": label, "text": text or self.text, "notes": self.notes, "details": self.details,
                 "can_chat": self.reachable and self.app_id is not None and not self.states & CANNOT_CHAT,
+                "other_project": self.other_project, "platform_name": self.platform_name,
                 "listed": self.listed, "used": self.used, "pages": as_json(self.pages),
                 "unnamed_pages": as_json(self.unnamed_pages), "maybe_pages": as_json(self.maybe_pages),
                 "unloaded_files": list(self.unloaded_files),
@@ -244,11 +246,12 @@ def other_pages(agents: dict | None, found: Found) -> dict:
 
 
 def with_platform(client, place: Place, agents: dict, why_missing: Callable[[object, int, int], str],
-                  found: Found = Found()) -> dict:
+                  my_tools: list[str] | None = None, found: Found = Found()) -> dict:
     """The same list with what the platform says: {"agents": [...], "note": text or None, "details": of the note}.
     AuthError goes out.
 
-    why_missing(client, space, app): no_access | not_found | unknown, for an App that is not in the App list."""
+    why_missing(client, space, app): no_access | not_found | unknown, for an App that is not in the App list.
+    my_tools: the names of the 我的工具 of this project that work, or None when nobody knows."""
     rows, space = with_pages(read_rows(place, agents), agents, found), agents["space_id"]
     here = [row for row in rows if row.reachable and row.app_id is not None]
     note = details = None
@@ -265,7 +268,7 @@ def with_platform(client, place: Place, agents: dict, why_missing: Callable[[obj
             note, details = NO_ANSWER, error.details
         else:
             with ThreadPoolExecutor(max_workers=8) as pool:
-                list(pool.map(lambda row: look(client, space, row, apps, why_missing), here))
+                list(pool.map(lambda row: look(client, space, row, apps, why_missing, my_tools), here))
             waiting = [row for row in here if NO_TOOLS in row.notes]
             if waiting:
                 reason, tools_details = why_no_tools(client, space)
@@ -275,7 +278,7 @@ def with_platform(client, place: Place, agents: dict, why_missing: Callable[[obj
     return {"agents": [row.shown() for row in rows], "note": note, "details": details}
 
 
-def look(client, space: int, row: Row, apps: dict[int, dict], why_missing) -> None:
+def look(client, space: int, row: Row, apps: dict[int, dict], why_missing, my_tools: list[str] | None) -> None:
     """Add the states of one agent that only the platform knows."""
     app = apps.get(row.app_id)
     app_state = "ok" if app else why_missing(client, space, row.app_id)
@@ -289,6 +292,8 @@ def look(client, space: int, row: Row, apps: dict[int, dict], why_missing) -> No
     if row.agent_id is None:   # an old 名單 knows only the App
         if not app:
             row.states.add("gone")
+        else:
+            look_at_unnamed(client, space, row, app, my_tools)
         return
     try:
         if not app or parent_of(client, space, app, row.agent_id) != row.agent_id:
@@ -312,10 +317,33 @@ def look(client, space: int, row: Row, apps: dict[int, dict], why_missing) -> No
         row.notes.append(NO_ANSWER)
         row.details = error.details
     else:
+        look_elsewhere(row, agent, my_tools)
         if row.platform_name and agent.get("name") != row.platform_name:
             row.states.add("other_agent")
         elif row.record and was_changed(agent, row.record, row.settings):
             row.states.add("platform_changed")
+
+
+def look_at_unnamed(client, space: int, row: Row, app: dict, my_tools: list[str] | None) -> None:
+    """An old 名單 does not say which agent it is, so the App tells. Without an answer the row stays as it is."""
+    try:
+        agent = client.parent_agent(space, app["id"])
+    except AuthError:
+        raise
+    except MitacError:
+        return
+    row.agent_id = agent["id"]
+    look_elsewhere(row, agent, my_tools)
+
+
+def look_elsewhere(row: Row, agent: dict, my_tools: list[str] | None) -> None:
+    """Only for an agent of somewhere else: the tools of an agent of this project are in this project."""
+    if row.file is not None:
+        return
+    row.other_project = my_tools_elsewhere.is_made_by_vcstage(agent)
+    text = my_tools_elsewhere.note(my_tools_elsewhere.has_my_tools(agent), my_tools)
+    if text and not row.states & CANNOT_CHAT:
+        row.notes.append(text)
 
 
 def parent_of(client, space: int, app: dict, expected: int) -> int | None:

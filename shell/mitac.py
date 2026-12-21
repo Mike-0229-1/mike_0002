@@ -390,17 +390,22 @@ class MitacClient:
     def list_apps(self, space_id: int, agent_id: int | None = None, name: str | None = None,
                   step: str = CHECK_SPACE) -> list[dict]:
         """agent_id：只要掛了這個 agent 的 App。name 的過濾不一定是完全相同，所以呼叫的人要自己再比一次。"""
-        return self._read_list(f"/api/v1/spaces/{space_id}/apps", "apps", step, "平台回傳的 App 清單格式不對。",
+        return self._read_list(f"/api/v1/spaces/{space_id}/apps", "apps", step, "平台回傳的清單格式不對。",
                                agent_id=agent_id, name=name)
 
     def _read_list(self, path: str, field: str, step: str, message: str, **filters) -> list[dict]:
+        return self._read_page(path, field, step, message, **filters)[0]
+
+    def _read_page(self, path: str, field: str, step: str, message: str, **filters) -> tuple[list[dict], bool]:
+        """一份清單，和平台是不是還有沒給的（回應裡有總數，而且比較多）。"""
         params = {key: value for key, value in filters.items() if value is not None}
         resp = self._request("GET", path, step, **({"params": params} if params else {}))
         data = json_body(resp)
         items = data.get(field) if isinstance(data, dict) else None
         if not isinstance(items, list) or not all(isinstance(i, dict) and {"id", "name"} <= i.keys() for i in items):
             raise self._bad_answer(message, step, resp)
-        return items
+        totals = [data[key] for key in ("total", "total_count", "count") if type(data.get(key)) is int]
+        return items, max(totals, default=0) > len(items)
 
     # --- Ch.10 / Ch.11 / Ch.12 / Ch.17：建立 agent 和讀回來（docs/design/make-agent.md 第 6 節）。
     # step 可以換，因為同一個呼叫會用在不同的步驟。POST 沒有收到回答時不會自己再試：會多出一個。
@@ -420,6 +425,11 @@ class MitacClient:
         """只有基本欄位，沒有 instruction 和 tools。name 的過濾不一定是完全相同，所以呼叫的人要自己再比一次。"""
         return self._read_list(f"/api/v1/spaces/{space_id}/agents", "agents", step,
                                "平台回傳的 agent 清單格式不對。", name=name)
+
+    def list_all_agents(self, space_id: int, can_chat: bool = False, step: str = CHECK_SPACE) -> tuple[list[dict], bool]:
+        """Space 裡全部的 agent，只有基本欄位，和平台是不是還有沒給的。can_chat：只要已經有 App 的。"""
+        return self._read_page(f"/api/v1/spaces/{space_id}/agents", "agents", step,
+                               "平台回傳的 agent 清單格式不對。", parent="true" if can_chat else None)
 
     def get_agent(self, space_id: int, agent_id: int, step: str = READ_BACK) -> dict:
         """完整的 agent。沒有設定的欄位不會出現，例如 tools、provider_id。"""

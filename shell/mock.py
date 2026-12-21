@@ -136,6 +136,10 @@ class MockClient:
         return [{"id": agent["id"], "name": agent["name"], "description": agent["description"]}
                 for agent in self.made.agents.values() if agent["space"] == space_id and name in (None, agent["name"])]
 
+    def list_all_agents(self, space_id: int, can_chat: bool = False, step: str = "") -> tuple[list[dict], bool]:
+        parents = {app.get("parent_agent_id") for app in self.made.apps.values()}
+        return [agent for agent in self.list_agents(space_id) if not can_chat or agent["id"] in parents], False
+
     def get_agent(self, space_id: int, agent_id: int, step: str = "") -> dict:
         return self.made.find(self.made.agents, space_id, agent_id)
 

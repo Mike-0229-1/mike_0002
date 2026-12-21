@@ -531,11 +531,14 @@ def chat_is_good(data: dict) -> bool:
         and fits(data.get("name"), TEXT)
 
 
-def write_chat(place: Place, space_id: int, agent_id: int | None, app_id: int, name: str) -> None:
+def write_chat(place: Place, space_id: int, agent_id: int | None, app_id: int, name: str,
+               from_space: bool = False) -> None:
+    """from_space: the agent is not one of this project. The file has the field only then."""
     path = chat_path(place.root)
     with LOCK:
         old = read_json(path, lambda _data: True) or {}
-        write_json(path, {**old, "base_url": place.base_url, "account": place.account, "space_id": space_id,
+        old.pop("from_space", None)
+        write_json(path, {**old, **({"from_space": True} if from_space else {}), "base_url": place.base_url, "account": place.account, "space_id": space_id,
                           "agent_id": agent_id, "app_id": app_id, "name": name})
 
 

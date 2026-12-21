@@ -59,6 +59,8 @@ def find(place: agent_files.Place, agents: dict, remember: bool) -> dict | None:
     same = [other for other in people if same_agent(other, chosen)]
     if same:   # two names can have one App
         return {**next((other for other in same if other["name"] == chosen["name"]), same[0]), "state": OK}
+    if chosen.get("from_space") is True:   # it never was in the project. Only the platform knows if it is gone
+        return {**person(chosen), "state": OK}
     new = next((other for other in people if other["name"] == chosen["name"] and other["app_id"] is not None), None)
     return {**person(chosen), "state": REPLACED, "new": new} if new else {**person(chosen), "state": GONE}
 
@@ -79,8 +81,17 @@ def choose(place: agent_files.Place, agents: dict, app_id: int, name: str | None
         return chosen
 
 
-def write(place: agent_files.Place, space_id: int, chosen: dict) -> None:
-    agent_files.write_chat(place, space_id, chosen["agent_id"], chosen["app_id"], chosen["name"])
+def choose_from_space(place: agent_files.Place, agents: dict, wanted: dict) -> dict:
+    """The student chose an agent of the Space: {name, agent_id, app_id}. The project does not get it."""
+    with LOCK:
+        same = next((other for other in everyone(place.root, agents)
+                     if other["app_id"] is not None and same_agent(other, wanted)), None)
+        write(place, agents["space_id"], same or wanted, from_space=same is None)
+        return same or wanted
+
+
+def write(place: agent_files.Place, space_id: int, chosen: dict, from_space: bool = False) -> None:
+    agent_files.write_chat(place, space_id, chosen["agent_id"], chosen["app_id"], chosen["name"], from_space)
 
 
 def is_known(place: agent_files.Place) -> bool:
