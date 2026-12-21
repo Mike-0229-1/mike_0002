@@ -25,6 +25,7 @@ async function openAgentWindow(what, file, more = {}){
 }
 
 function showAgentWindow(url){
+  rememberRows();
   const frame = document.createElement("iframe");
   Object.assign(frame, {id: "agent-window", title: "agent 的視窗", src: url});
   frame.onload = () => frame.focus();   // the window chooses the field
@@ -40,6 +41,7 @@ function closeAgentWindow(){
   sessionStorage.removeItem(WINDOW_OPEN);
   for (const one of document.body.children) one.inert = false;
   (document.getElementById(WINDOW_OPENER) || document.getElementById("make-agent"))?.focus();
+  goToRow();   // the agent that the student just made
 }
 
 // F5 while the window is open: open it again. Not after a restart of VCStage: then the window knows nothing any more.
@@ -53,6 +55,7 @@ async function reopenAgentWindow(){
 
 // An answer came: the list, and the first 聊天對象 can be new.
 async function agentsChanged(){
+  WORK_DONE = true;
   loadPageHint(true);
   readGoneAgain();
   await syncAgent();

@@ -227,6 +227,7 @@ function openSettings(){
   setDockClosed(false);
   syncConn();
   SET.spaceFind = ""; SET.spaceSaid = null; SET.move = null; SET.selMsg = ""; SET.selDetails = null;
+  startLists();
   refreshSettings(true);
 }
 function closeSettings(){
