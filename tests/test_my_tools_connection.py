@@ -1,6 +1,7 @@
 """工具連線 on the 我的工具 page: the three states, and 測試連線 with the 預設 agent (docs/adr/0009)."""
 
 import asyncio
+import gc
 import json
 import sys
 import threading
@@ -8,8 +9,10 @@ import time
 
 import pytest
 import requests
+import uvicorn
 from clients import this_computer
 from fake_platform import HALF, SILENT, FakePlatform
+from starlette.requests import ClientDisconnect
 
 from shell import mock, server, tool_connection, tool_port
 
@@ -249,35 +252,59 @@ def test_no_test_while_the_first_message_makes_its_session(run_app, platform, mo
 def test_a_message_without_a_login_does_not_stop_a_later_test(run_app, platform, monkeypatch):
     client = server.STATE.client
     monkeypatch.setattr(server.STATE, "client", None)
+    reasons = []
+
+    def on_answer():
+        server.STATE.client = client   # without a login the reason would be the login
+        reasons.append(connection()["cannot_test"])
 
     def while_open():
-        send_message().join(10)
-        server.STATE.client = client
+        send_message_to_app(on_answer)
+        assert "正在回覆" in reasons[0]   # the message counted until its answer ended
         assert connection()["cannot_test"] is None
 
     run_app(while_open)
 
 
-@pytest.mark.parametrize("problem", ["an error of VCStage", "the browser is gone"])
-def test_a_message_that_gets_no_reply_does_not_stop_a_later_test(run_app, platform, monkeypatch, problem):
-    if problem == "an error of VCStage":
-        monkeypatch.setattr(server.STATE, "chat_session", None)
+def test_a_message_that_gets_an_error_does_not_stop_a_later_test(run_app, platform, monkeypatch):
+    monkeypatch.setattr(server.STATE, "chat_session", None)
+    reasons = []
 
-        def broken(*_args):
-            raise RuntimeError(problem)
+    def broken(*_args):
+        reasons.append(connection()["cannot_test"])
+        raise RuntimeError("an error of VCStage")
 
-        monkeypatch.setattr(server.STATE.client, "create_session", broken)
+    monkeypatch.setattr(server.STATE.client, "create_session", broken)
 
     def while_open():
-        with pytest.raises(Exception):
-            asyncio.run(send_and_leave())
+        with pytest.raises(RuntimeError, match="an error of VCStage"):
+            send_message_to_app(lambda: None)
+        assert "正在回覆" in reasons[0]
         assert connection()["cannot_test"] is None
 
     run_app(while_open)
 
 
-async def send_and_leave() -> None:
-    """Send a message, and be gone when the answer comes. TestClient cannot do that, so this calls the app."""
+def test_a_browser_that_is_gone_before_the_reply_starts_does_not_stop_a_later_test(run_app, platform):
+    reasons = []
+
+    def on_answer():
+        reasons.append(connection()["cannot_test"])
+        raise OSError("the browser is gone")
+
+    def while_open():
+        with pytest.raises(ClientDisconnect):
+            send_message_to_app(on_answer)
+        assert "正在回覆" in reasons[0]
+        assert platform.calls == []   # the reply stream did not start
+        assert connection()["cannot_test"] is None
+
+    run_app(while_open)
+
+
+def send_message_to_app(on_answer) -> None:
+    """Send a message. on_answer runs before each piece of the answer leaves, and an OSError in it means that the
+    browser is gone. TestClient cannot do that, so this calls the app."""
     body = json.dumps({"message": "你好"}).encode()
     scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "http_version": "1.1",
              "method": "POST", "scheme": "http", "path": "/api/chat", "raw_path": b"/api/chat", "query_string": b"",
@@ -289,9 +316,58 @@ async def send_and_leave() -> None:
         return {"type": "http.request", "body": body, "more_body": False}
 
     async def send(_message):
-        raise OSError("the browser is gone")
+        on_answer()
 
-    await server.app(scope, receive, send)
+    asyncio.run(server.app(scope, receive, send))
+
+
+@pytest.fixture
+def vcstage():
+    """The address of VCStage on a real port. TestClient cannot leave in the middle of an answer."""
+    web = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=0, lifespan="off", log_level="error"))
+    thread = threading.Thread(target=web.run, daemon=True)
+    thread.start()
+    end = time.monotonic() + 10
+    while not web.started and time.monotonic() < end:
+        time.sleep(0.01)
+    yield f"http://127.0.0.1:{web.servers[0].sockets[0].getsockname()[1]}"
+    web.should_exit = True
+    thread.join(10)
+
+
+def test_a_browser_that_leaves_in_the_middle_of_a_reply_does_not_stop_a_later_test(run_app, platform, vcstage):
+    left, end = threading.Event(), threading.Event()
+    long_text = {"author": "root_agent", "partial": True, "content": {"parts": [{"text": "好" * 600}]}}
+
+    def events():   # long texts: the client reads the fake platform in blocks of 512 bytes
+        yield long_text
+        yield long_text
+        left.wait(10)
+        for _ in range(3):   # the agent goes on after the browser left, and then it thinks
+            time.sleep(0.2)
+            yield long_text
+        end.wait(20)
+
+    platform.events = events()
+
+    def while_open():
+        try:
+            with requests.post(vcstage + "/api/chat", json={"message": "你好", "reply_id": "r1"}, stream=True,
+                               timeout=10) as answer:
+                assert next(answer.iter_lines(chunk_size=1))
+                assert "正在回覆" in connection()["cannot_test"]
+            gc.disable()   # a garbage collection would hide a reply that nobody closed
+            left.set()
+            until = time.monotonic() + 5
+            while connection()["cannot_test"] and time.monotonic() < until:
+                time.sleep(0.05)
+            assert connection()["cannot_test"] is None
+        finally:
+            gc.enable()
+            left.set()
+            end.set()
+
+    run_app(while_open)
 
 
 def test_a_second_test_waits_for_the_first_one(run_app, platform):
