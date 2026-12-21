@@ -10,7 +10,7 @@ const SET = {spaces: null, auth: null, loginMsg: "",
              selMsg: "", selOk: false,
              revoke: null,   // {key: "mcp:3", busy}: the tool whose 撤銷授權 was clicked once; null = none
              revokeMsg: "",
-             testState: "idle", testText: "", testErr: "",
+             testState: "idle", testText: "", testErr: "", testDetails: null, testOpen: false,
              form: null};   // {base, email} typed in a failed login; STATUS stays what the server says
 
 function isConfigured(){
@@ -188,7 +188,7 @@ function authGroup(title, kind, items){
 }
 
 function authStep(){
-  const s = STATUS, locked = !(s.logged_in && s.space_id && s.app_id);
+  const s = STATUS, locked = !(s.logged_in && s.space_id);   // it needs no agent
   const a = SET.auth;
   let body, ok = false;
   if (locked) body = `<p>先完成第 1、2 步。</p>`;
@@ -213,7 +213,8 @@ function testStep(){
   const running = SET.testState === "running";
   const out = SET.testState === "idle" ? "" :
     `<div class="testout">${esc(SET.testText)}${running ? '<span class="caret"></span>' : ""}</div>
-     ${SET.testErr ? `<div class="msgline err">${esc(SET.testErr)}</div>` : ""}`;
+     ${SET.testErr ? `<div class="msgline err">${esc(SET.testErr)}</div>` : ""}
+     ${detailsBox(SET.testDetails, SET.testOpen, "SET.testOpen = this.open")}`;
   return stepCard(4, "測試",
     `<p>送出「請用一句話介紹你自己」，看看預設 agent 有沒有回答。</p>
      <button class="save" onclick="doTest()" ${running || locked ? "disabled" : ""}>${running ? "等待回覆中…" : "送出測試訊息"}</button>${out}`,
@@ -255,7 +256,7 @@ async function refreshSettings(){
   }
   if (!SET.dirty) await loadList();
   renderSettings();
-  if (STATUS.space_id && STATUS.app_id && !SET.auth) await loadAuth();
+  if (STATUS.space_id && !SET.auth) await loadAuth();
 }
 
 // Read agents.json again, and show it in step 2.
@@ -366,10 +367,15 @@ async function saveAgents(){
   if (document.activeElement) document.activeElement.blur();
   const renamed = SET.drafts.some(isRenamed);
   const chosen = SET.drafts.find(d => d.is_default);
+  if (!chosen && SET.drafts.length && !(SET.list && !SET.list.default)){   // a list without a default can stay so
+    SET.selOk = false; SET.selMsg = "沒有儲存：還沒有選預設 agent。";
+    renderSettings(); return;
+  }
   const r = await postJSON("/api/agents", {space_id: Number(SET.appsFor), default: chosen ? chosen.name : "",
     agents: SET.drafts.map(({is_default, ...agent}) => agent), rebuild: SET.rebuild});
   SET.selOk = r.ok;
   SET.selMsg = !r.ok ? r.data.error || "儲存失敗。" : "已儲存到 agents.json。" + (renamed ? RENAME_NOTE : "")
+    + (r.data.kept.length ? `「${r.data.kept.join("」、「")}」是這個專案做的，所以沒有拿掉，也沒有改。` : "")
     + (r.data.backup ? `壞掉的檔案留在 ${r.data.backup}。` : "");
   if (r.ok){ SET.dirty = false; SET.auth = null; SET.rebuild = false; }
   await syncAgent();   // the chat follows the new 預設 agent
@@ -420,12 +426,12 @@ async function doRevoke(kind, id){
 }
 
 async function doTest(){
-  SET.testState = "running"; SET.testText = ""; SET.testErr = "";
+  SET.testState = "running"; SET.testText = ""; SET.testErr = ""; SET.testDetails = null; SET.testOpen = false;
   renderSettings();
   let failed = false;
   await streamChat({message: "請用一句話介紹你自己", test: true}, ev => {
     if (ev.delta){ SET.testText += ev.delta; renderSettings(); }
-    if (ev.error){ failed = true; SET.testErr = ev.error; if (ev.code === "auth") resetLoginData(); }
+    if (ev.error){ failed = true; SET.testErr = ev.error; SET.testDetails = ev.details; if (ev.code === "auth") resetLoginData(); }
   });
   SET.testState = failed || !SET.testText ? "err" : "ok";
   if (!failed && !SET.testText) SET.testErr = "agent 沒有回覆文字。請檢查 agent 的設定。";

@@ -128,7 +128,7 @@ code{font-family:var(--mono);font-size:12px;background:var(--bg);border:1px soli
 .dot{display:inline-block;width:8px;height:8px;border-radius:99px;background:var(--ink3);flex-shrink:0}
 .dot.ok{background:var(--good)}
 .dot.relogin{background:var(--bad)}
-.dot.setup{background:var(--warn)}
+.dot.setup,.dot.no_agent{background:var(--warn)}
 .dot.offline{background:var(--bad)}
 .dot.checking{background:var(--ink3)}
 .dot.unreachable{background:var(--bad)}
@@ -198,6 +198,11 @@ body.needs-login .composer{opacity:.4;pointer-events:none}
 .card.error{border-color:var(--bad);background:var(--bad-soft)}
 .card.error .r{color:var(--bad)}
 .card.error a{color:var(--accent)}
+/* 詳細內容 of a platform error */
+.platform-details{margin-top:8px;font-size:12px;color:var(--ink2)}
+.platform-details summary{cursor:pointer}
+.platform-details dt{color:var(--ink3);margin-top:6px}
+.platform-details dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .empty{color:var(--ink3);font-size:13px;padding:6px 2px}
 .caret{display:inline-block;width:7px;height:14px;margin-left:2px;vertical-align:text-bottom;
        background:var(--accent);border-radius:1px;animation:caret-flash 1.1s steps(1) infinite}

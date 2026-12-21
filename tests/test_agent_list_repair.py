@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 from clients import another_computer, this_computer
-from test_agent_list import PIRATE, TEACHER, FakeClient, a_list, project  # noqa: F401 (project is a fixture)
+from test_agent_list import MADE, PIRATE, RECORD, TEACHER, FakeClient, a_list, project  # noqa: F401 (project is a fixture)
 
-from shell import server
+from shell import agent_files, server
 from shell.mitac import ForbiddenError, NetworkError, NotFoundError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -83,6 +83,25 @@ def test_a_rebuild_does_not_replace_a_list_that_works_now(project):
     project.agents.unlink()
     assert rebuild(PIRATE).json()["backup"] is None
     assert files(project).keys() == {"agents.json"}
+
+
+def test_a_rebuilt_list_has_the_agents_that_this_project_made_in_the_space(project):
+    folder = project.agents.parent
+    agent_files.write_record(folder, "snack", RECORD)
+    agent_files.write_record(folder, "other_space", {**RECORD, "space_id": 3, "agent_id": 7, "app_id": 8})
+    project.write(BROKEN_TEXT)
+
+    ticked = {"name": "snack_k3f9a2c7", "purpose": "", "app_id": 90, "app_name": "snack_k3f9a2c7"}
+    saved = rebuild(PIRATE, ticked)   # the student ticked its App: it is not there two times
+
+    assert saved.json()["kept"] == ["點心師傅"]
+    assert project.read() == a_list(PIRATE, {name: value for name, value in MADE.items() if name != "other_names"})
+
+
+def test_a_rebuilt_list_can_be_empty(project):
+    project.write(BROKEN_TEXT)
+    assert rebuild(default="").status_code == 200
+    assert project.read() == a_list(default="")
 
 
 @pytest.mark.parametrize("name, ignored", [("agents.json", False), ("agents.json.bak", True),
