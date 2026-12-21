@@ -50,11 +50,11 @@ One run of a 我的工具 that the student starts on the 我的工具 page, with
 _Avoid_: 測試, 預覽, preview, dry run
 
 **上一版** (previous version):
-The program of a 我的工具 from just before the student's last save on the 我的工具 page. Each tool has at most one. A change by the Coding Agent makes no 上一版.
+The program of a 我的工具 that the last save or restore on the 我的工具 page replaced. A program that cannot be used does not become the 上一版: after a save, the older 上一版 stays. Each tool has at most one. A change by the Coding Agent makes no 上一版.
 _Avoid_: 備份, backup, 歷史版本
 
 **工具連線** (tool connection):
-What VCStage last saw of the path from VansPod to the 我的工具 of this project. It starts as 還沒接通 at each start of VCStage, and a failed test sets it back. One of: 已接通, 還沒接通, 沒有啟動 (this VCStage does not give the tools to VansPod). 已接通 tells about the last time, not about this moment.
+What VCStage last saw of the path from VansPod to the 我的工具 of this project. When this VCStage gives the tools to VansPod, it starts as 還沒接通 at each start, and a failed test sets it back. A test that gives no result does not set it back. One of: 已接通, 還沒接通, 沒有啟動 (this VCStage does not give the tools to VansPod). 已接通 tells about the last time, not about this moment.
 _Avoid_: 連線狀態 (that is the chat with the Remote Agent), 授權狀態
 
 **Remote Agent**:

@@ -7,7 +7,7 @@ Students must see that a tool is one Python function, try it, and change small t
 ## The decision
 
 - **The page has its own port, always on `127.0.0.1`.** The computer picks the number at each start. The left menu has 我的工具, and VCStage shows the page in the middle, in place of the stage. The student opens no second address.
-- **Only the page itself can use its entries.** Each entry that reads, tries, saves or restores a tool accepts only a request from the page's own address. The stage has a different port, so for the browser it is a different origin. The stage can show text from other people (ADR 0004), so it must not be able to change or run a program.
+- **Only the page itself can try, check or change a tool through its entries.** Each entry that tries, checks, saves or restores a tool, and 測試連線, accepts only a request with the `Origin` of the page. An entry that only reads also accepts a request with no `Origin`, but only from this computer. The stage has a different port, so for the browser it is a different origin. The stage can show text from other people (ADR 0004), so it must not be able to change or run a program.
 - **The page does not use the tool port of ADR 0006.** That port refuses each request with an `Origin` and needs the secret code. A page sends an `Origin` with each POST, and the code must not get into a page.
 - **All tool rules stay in `shell/my_tools.py`.** The page is a third door to that module, next to the tool port and the stdio command. It does not import `mcp`, so the page opens also when the tool port cannot start.
 - **A 試用 is a real run of the saved file.** It runs through the same function in `shell/my_tools.py` as a call of the agent. It changes real data. There is no run of a text that is not saved.
