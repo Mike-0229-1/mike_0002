@@ -7,7 +7,7 @@ description: >-
   Use in a folder with stage/ and shell/, or when the user asks to save,
   read, add, change or delete data, to add a table or a column, to write a 我的工具, or to make a page with a
   character or a helper that chats, recommends, writes questions or answers people.
-version: "1.6.0"
+version: "1.7.0"
 updated: "2026-12-21"
 ---
 
@@ -168,7 +168,7 @@ Remote Agent 一樣要先把這些步驟和指令一次說完，再請學生關�
 
 學生說要做「工具」，又看不出是舞台的網頁，還是給 agent 用的我的工具時，先問學生一句，等學生回答再做。
 
-工具由 Coding Agent 寫。新增或修改工具以前，先讀 `tools/README.md`，照它的規則寫。
+工具由 Coding Agent 寫。新增或修改工具以前，先讀 `tools/README.md`，照它的規則寫。學生也可能在「我的工具」畫面上改過工具，所以修改前先重新讀那個工具的檔案。
 
 ## 8. 讓網頁請 agent 做事
 
