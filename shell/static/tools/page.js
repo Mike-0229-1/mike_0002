@@ -1,0 +1,68 @@
+// The list of the tools, the chosen tool, and the update when a file changes. Loads LAST.
+
+const LIST_EVERY_MS = 1000;   // a change of a file must show within two seconds
+const FIRST_TOOL = "先讀 tools/README.md，再幫我做一個工具：（想讓工具做的事）";
+
+let TOOLS = null;      // the last /api/tools list; null = no answer yet
+let CHOSEN = null;     // tool_name of the tool on the screen
+let SHOWN = "";        // the JSON of that tool, to draw only a change
+let ASKING = false;
+
+const chosenTool = () => TOOLS.find(tool => tool.tool_name === CHOSEN);
+
+async function refresh(){
+  if (ASKING || document.hidden) return;
+  ASKING = true;
+  const r = await getJSON("/api/tools");
+  ASKING = false;
+  say(r.ok ? "" : r.data.message || r.data.error || `VCStage 回覆了錯誤（HTTP ${r.status}）。`);
+  if (!r.ok || JSON.stringify(r.data.tools) === JSON.stringify(TOOLS)) return;
+  TOOLS = r.data.tools;
+  show();
+}
+
+function say(problem){
+  const box = document.getElementById("problem");
+  if (box.textContent !== problem) box.textContent = problem;
+  box.hidden = !problem;
+}
+
+function show(){
+  if (!chosenTool()) CHOSEN = TOOLS.length ? TOOLS[0].tool_name : null;
+  showNoTools();
+  showList();
+  const tool = chosenTool(), now = JSON.stringify(tool) || "";
+  document.getElementById("tool").hidden = !tool;
+  if (now === SHOWN) return;   // the change was in another tool: keep the scroll and the selection
+  SHOWN = now;
+  if (tool){ showAgentSide(tool); showCodeSide(tool); }
+}
+
+function showList(){
+  const list = document.getElementById("tool-list");
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.tool : null;
+  list.replaceChildren(...TOOLS.map(tool => el("button", {
+    type: "button", class: "pick-tool", "data-tool": tool.tool_name, "aria-pressed": tool.tool_name === CHOSEN,
+    onclick: () => choose(tool.tool_name),
+  }, tool.title, ...(tool.usable ? [] : [" ", el("span", {class: "authbadge none"}, "不能用")]))));
+  const again = [...list.children].find(button => button.dataset.tool === focused);
+  if (again) again.focus();   // the button of the keyboard user was drawn again
+}
+
+function choose(name){
+  CHOSEN = name;
+  show();
+}
+
+function showNoTools(){
+  const box = document.getElementById("no-tools");
+  box.hidden = TOOLS.length > 0;
+  if (!box.hidden) box.replaceChildren(
+    el("p", {}, "你還沒有工具。把這句話貼給 Coding Agent，把括號換成你想做的事："),
+    el("p", {class: "first-tool"}, FIRST_TOOL),
+    copyButton("複製", FIRST_TOOL));
+}
+
+refresh();
+setInterval(refresh, LIST_EVERY_MS);
+document.addEventListener("visibilitychange", refresh);

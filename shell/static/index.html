@@ -12,12 +12,22 @@
     <button id="nav-toggle" title="收起選單">&#10094;</button></div>
   <div class="grp">選單</div>
   <div id="pages"></div>
+  <!-- 我的工具 (docs/adr/0009): main.js shows it only on the computer that runs VCStage -->
+  <div id="tools-menu" hidden>
+    <div class="grp">工具</div>
+    <a href="#tools" id="tools-link"></a>
+    <div id="tools-note"></div>
+  </div>
   <div class="mockbadge" title="MITAC_MOCK=1：不連學校伺服器，用假資料">模擬模式</div>
 </nav>
 <div class="resizer" id="nav-resizer" title="拖曳調整選單寬度"></div>
 <main>
   <section class="view" id="view-stage">
     <iframe id="stage" src="/stage/index.html" title="舞台"></iframe>
+  </section>
+  <section class="view off" id="view-tools">
+    <div class="note" id="tools-problem" hidden></div>
+    <iframe id="tools-frame" title="我的工具" allow="clipboard-write" hidden></iframe>
   </section>
 </main>
 <div class="resizer" id="dock-resizer" title="拖曳調整對話寬度"></div>

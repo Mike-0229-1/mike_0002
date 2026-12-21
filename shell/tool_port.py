@@ -10,14 +10,10 @@ import hmac
 import json
 import os
 import secrets
-import socket
-import threading
-import time
 from pathlib import Path
 from typing import IO
 
 import anyio.to_thread
-import uvicorn
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.datastructures import Headers
 from starlette.requests import Request
@@ -25,46 +21,28 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from . import my_tools, my_tools_mcp
+from .local_port import LocalPort
 from .this_computer import host_names_this_computer
-
-HOST = "127.0.0.1"   # never the --host of the stage
-START_SECONDS = 10
 
 
 class AlreadyOpen(Exception):
     """Another VCStage has this project folder open, and it gives the tools."""
 
 
-class ToolPort:
+class ToolPort(LocalPort):
     """A running tool port. It holds the lock of the project folder until stop()."""
 
     def __init__(self, root: Path, lock: IO):
         self.code = secrets.token_urlsafe(32)
         self._lock = lock
-        self._socket = socket.create_server((HOST, 0))   # 0: the computer picks a free port
-        self.number = self._socket.getsockname()[1]
         app = my_tools_mcp.make_server(root).streamable_http_app(
             stateless_http=True, json_response=True, custom_starlette_routes=[check_route(root)],
             # Guard has the rules for Host and Origin, so they are the same for each path
             transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
-        self._server = uvicorn.Server(uvicorn.Config(Guard(app, self.code), log_level="warning", access_log=False,
-                                                     ws="none", timeout_graceful_shutdown=1))
-        self._thread = threading.Thread(target=self._server.run, args=([self._socket],), daemon=True)
-
-    def run(self) -> None:
-        """Start to answer, in a thread of its own."""
-        self._thread.start()
-        end = time.monotonic() + START_SECONDS
-        while not self._server.started:
-            if not self._thread.is_alive() or time.monotonic() > end:
-                raise RuntimeError("工具連接埠沒有回應。")
-            time.sleep(0.02)
+        super().__init__(Guard(app, self.code))
 
     def stop(self) -> None:
-        self._server.should_exit = True
-        if self._thread.ident is not None:
-            self._thread.join(5)
-        self._socket.close()
+        super().stop()
         self._lock.close()
 
 

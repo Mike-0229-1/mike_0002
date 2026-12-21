@@ -64,6 +64,7 @@ class MyTool:
     values: list[Value] = field(default_factory=list)
     line: int = 1   # of the function
     broken: Broken | None = None
+    text: str | None = None   # the whole file, or None when it is not readable as UTF-8
 
     @property
     def tool_name(self) -> str:
@@ -83,6 +84,12 @@ def list_my_tools(root: Path = ROOT) -> dict:
     """The answer of the shared tool list_my_tools."""
     tools = [describe(tool) for tool in find_tools(root)]
     return {"ok": True, "tools": tools} if tools else {"ok": True, "tools": [], "message": NO_TOOLS}
+
+
+def list_with_programs(root: Path = ROOT) -> dict:
+    """The list for the 我的工具 page: each tool also has its file and the text of it."""
+    return {"ok": True, "tools": [{**describe(tool), "file": f"tools/{tool.path.name}", "text": tool.text}
+                                  for tool in find_tools(root)]}
 
 
 def check_my_tool(tool_name, values=None, root: Path = ROOT) -> dict:
@@ -252,7 +259,8 @@ def activity_text(tool: str, tool_name: str | None = None, root: Path = ROOT) ->
 def read_tool(path: Path) -> MyTool:
     tool = MyTool(path, title=path.stem)
     try:
-        function = find_function(parse(path), path.stem)
+        tool.text = read_text(path)
+        function = find_function(parse(tool.text, path.name), path.stem)
         tool.line = function.lineno
         tool.title = read_title(function) or tool.title
         tool.purpose, labels = read_docstring(function)
@@ -264,18 +272,23 @@ def read_tool(path: Path) -> MyTool:
     return tool
 
 
-def parse(path: Path) -> ast.Module:
-    """The syntax tree of the file. compile() also finds the errors that the tree does not show. Nothing runs."""
+def read_text(path: Path) -> str:
     try:
         data = path.read_bytes()
     except OSError as error:
         raise Broken(1, f"讀不到這個檔案：{error.strerror}") from error
     try:
-        tree = ast.parse(data.decode("utf-8-sig"))
-        compile(tree, path.name, "exec", dont_inherit=True)
-        return tree
+        return data.decode("utf-8-sig")
     except UnicodeDecodeError as error:
         raise Broken(data.count(b"\n", 0, error.start) + 1, "這個檔案不是 UTF-8 編碼。請用 UTF-8 重新存檔。") from error
+
+
+def parse(text: str, file_name: str) -> ast.Module:
+    """The syntax tree of a program. compile() also finds the errors that the tree does not show. Nothing runs."""
+    try:
+        tree = ast.parse(text)
+        compile(tree, file_name, "exec", dont_inherit=True)
+        return tree
     except SyntaxError as error:
         raise Broken(error.lineno, f"Python 語法錯誤：{in_chinese(error)}") from error
 
