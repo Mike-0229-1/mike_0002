@@ -431,7 +431,7 @@ def test_a_platform_error_gives_the_reason_and_leaves_the_state(run_app, platfor
         call_tool_port(run_app.root)
         platform.app_gone = True
         answer = press_test().json()
-        assert answer["ok"] is False and "App" in answer["message"]
+        assert answer["ok"] is False and "agent" in answer["message"]
         assert connection()["state"] == "connected"   # the test did not tell anything about the tools
         platform.app_gone = False
         platform.events = [{"error": "模型太忙", "error_type": "Busy"}]

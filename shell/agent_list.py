@@ -132,6 +132,23 @@ def keep_broken(path: Path) -> Path:
             pass
 
 
+def with_other_names(entry: dict, names: list[str]) -> dict:
+    """The entry with these other names. Without one the field is not there."""
+    names = [name for name in dict.fromkeys(names) if name != entry["name"]]
+    return {**{key: value for key, value in entry.items() if key != "other_names"}, **({"other_names": names} if names else {})}
+
+
+def without_name(entry: dict, name: str) -> dict:
+    """The entry without this other name: from now on it means another agent."""
+    others = entry.get("other_names", [])
+    return with_other_names(entry, [one for one in others if one != name]) if name in others else entry
+
+
+def key_of(owner: dict, name: str) -> str:
+    """Which agent loses this name. The student agrees to exactly this."""
+    return f"{name}/{owner['name']}/{owner['app_id']}"
+
+
 def default_agent(agents: dict) -> dict | None:
     """The 預設 agent of a loaded agent 名單, or None when there is none."""
     return next((agent for agent in agents["agents"] if agent["name"] == agents["default"]), None)

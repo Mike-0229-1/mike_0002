@@ -572,12 +572,10 @@ def test_a_new_project_needs_a_space(project):
     assert result["fields"] == {"space_id": "請選一個 Space。"}
 
 
-def test_a_name_of_the_list_is_taken(project):
-    entry = {**OLD_LIST["agents"][0], "other_names": ["小老師"]}
-    project.write_list({**OLD_LIST, "agents": [entry]})
-    for name in ("出題老師", "小老師"):
-        result = nothing_changed(project, lambda: project.make(name=name))
-        assert (result["code"], result["retry"], result["file"]) == ("name_taken", False, None)
+def test_a_name_of_the_list_asks_first(project):
+    project.write_list(OLD_LIST)
+    result = nothing_changed(project, lambda: project.make(name="出題老師"))
+    assert (result["code"], result["retry"], result["file"]) == ("name_used", False, None)
 
 
 def test_a_name_of_another_file_is_taken(project):

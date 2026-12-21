@@ -55,6 +55,23 @@ class Found:
         return tuple(one.page for one in self.unclear if name in one.strings and one.page not in sure)
 
 
+def to_change(found: Found, names: list[str] | tuple[str, ...], new: str) -> dict | None:
+    """The pages that still write one of these other names of the agent new, or None.
+
+    {"text": for the row, "pages", "say": what the student gives to the Coding Agent}. pages: only the sure ones."""
+    written = [name for name in names if name in found.names or name in found.unloaded or found.maybe(name)]
+    if not written:
+        return None
+    pages = list(dict.fromkeys(page for name in written for page in found.names.get(name, ())))
+    maybe = [page for page in dict.fromkeys(page for name in written for page in found.maybe(name)) if page not in pages]
+    scripts = list(dict.fromkeys(file for name in written for file in found.unloaded.get(name, ())))
+    old = "、".join(f"「{name}」" for name in written)
+    who = f"有 {len(pages)} 頁" if pages else f"可能有 {len(maybe)} 頁" if maybe else f"{'、'.join(scripts)} "
+    files = "、".join([*(page.file for page in [*pages, *maybe]), *scripts])
+    return {"text": f"{who}寫的是另一個名字{old}", "pages": pages,
+            "say": f"請把網頁裡的 agent 名字{old}改成「{new}」。要改的有：{files}。改完再找一次，看還有沒有舊名字。"}
+
+
 @dataclass
 class Source:
     """What one file says."""

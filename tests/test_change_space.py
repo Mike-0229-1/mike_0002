@@ -126,14 +126,15 @@ def test_the_way_back_works_also_without_a_new_agent_and_for_another_member(proj
     assert len(platform.agents) == 1
 
 
-def test_a_changed_name_in_another_space_is_not_made_yet(project, platform):  # noqa: F811
+def test_a_new_name_in_another_space_keeps_the_place_of_the_agent_in_the_list(project):  # noqa: F811
     file = project.make()["file"]
     move(3)
     path = project.root / "agents" / f"{file}.md"
     path.write_text(path.read_text(encoding="utf-8").replace(NAME, "海盜船長"), encoding="utf-8")
-    files, sent = project.files(), list(platform.sent)
-    assert project.plan("send", file)["code"] == "not_ready_yet"
-    assert (project.files(), platform.sent) == (files, sent)
+    made = send(project, file)
+    [one] = project.names()["agents"]
+    assert (one["name"], one["agent_id"], one["other_names"]) == ("海盜船長", made["agent_id"], [NAME])
+    assert project.names()["default"] == "海盜船長"
 
 
 def test_half_done_work_waits_in_its_space(project, platform):  # noqa: F811

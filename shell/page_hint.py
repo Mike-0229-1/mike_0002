@@ -24,7 +24,7 @@ MADE = {
     "other_space": ("它在別的 Space。", [("看內容並建立", "send", None)]),
     "not_listed": ("平台上有它，但是網頁還找不到它。", [("接上", "send", None)]),
     "gone": ("平台上找不到它，可能被刪掉了。", [("重新建立", "send", None)]),
-    "app_gone": ("要先修好才能聊天。", [("修好它", "connect", None)]),
+    "app_gone": ("要先修好才能聊天。", [("修好它", "send", None)]),
     "no_access": ("你的帳號看不到它。請問組員。", []),
 }
 CONNECTED = {
@@ -133,8 +133,7 @@ def of_row(title: str, row: Row, state: str, details: dict | None = None) -> dic
         text = f"它的 Agent 設定寫錯了：{row.text}" if state == "broken" else as_listed["text"]
         buttons = [(one["text"], one["do"], one.get("want")) for one in as_listed["buttons"] if one["do"] != "edit"]
     return hint(title, text, [{"text": text, "do": do, "want": want, "file": row.file,
-                               "name": row.name if row.file is None else None,
-                               "agent_id": row.agent_id if row.file is not None and do == "connect" else None}
+                               "name": row.name if row.file is None else None}
                               for text, do, want in buttons], details=details)
 
 

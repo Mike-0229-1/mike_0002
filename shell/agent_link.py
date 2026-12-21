@@ -10,9 +10,10 @@ It changes only agents.json. No agent on the platform gets a PUT, and the name i
 from __future__ import annotations
 
 from dataclasses import asdict
+from functools import partial
 
-from . import agent_files, agent_list, agent_ready, project_agents_list, space_agents
-from .agent_work import Asked, Desk, Plan, Stop, name_taken, not_ready_yet, parents_of, stops
+from . import agent_files, agent_list, agent_names, agent_ready, project_agents_list, space_agents
+from .agent_work import Asked, Desk, Plan, Stop, parents_of, stops
 from .chat_partner import same_agent
 from .mitac import ForbiddenError, MitacError, NotFoundError
 
@@ -35,13 +36,18 @@ class MustAsk(Stop):
 
 
 def plan(desk: Desk, _file: str | None) -> Plan:
-    """asked.name: the name of a row. asked.agent_id: an agent of the Space, with a name or, for 和它聊, without one."""
+    """asked.name: the name of a row. asked.agent_id: an agent of the Space, with a name or, for 和它聊, without one.
+    When another agent has the name, the student reads that first (section 7.4)."""
     asked, agents = desk.asked, the_list(desk)
-    if asked.want == "replace":   # the student must read first that another agent has the name (section 7.4)
-        raise not_ready_yet("名字已經有人用時，換成新的")
-    entry = free_entry(desk, agents, asked.name) if asked.name else None
+    new = {"agent_id": asked.agent_id, "app_id": None}
+    entry = free_entry(desk, agents, asked.name, new) if asked.name else None
     if asked.agent_id is not None:
-        return agent_ready.plan(desk, agents, asked.agent_id, asked.name, connect)
+        name = asked.name and asked.name.strip()
+        question = agent_names.question(desk, agents, name, new) if name else None
+        if question:
+            return agent_names.ask_plan(question, desk, name, lambda desk, agreed: connect(
+                desk, name, asked.agent_id, agreed=agreed), "connect", "connect")
+        return agent_ready.plan(desk, agents, asked.agent_id, name, connect)
     if entry is None and not asked.name:
         raise Stop("no_such_agent", "這個專案沒有這個 agent 了。請關掉視窗，再看一次清單。")
     if asked.want == "same" and entry and entry["app_id"] is not None:
@@ -57,10 +63,12 @@ def plan_choose(desk: Desk, agents: dict, name: str, entry: dict | None) -> Plan
         found = space_agents.read_space(desk.client, space)
     used = project_agents_list.from_files(desk.place, agents, desk.pages())
     work = [item for item in agent_files.all_work(desk.place) if item.get("space_id") == space]
+    # 換一個 agent: the student sees who has the name, so the press agrees to it. Not for an old name of another agent.
+    agreed = agent_list.key_of(entry, name) if entry and entry["name"] == name else ""
     notes = [text for text, fits in ((space_agents.ONLY_CHAT, found.limited), (space_agents.NOT_ALL, found.more)) if fits]
     return Plan("choose", {"name": name, "replaces": bool(entry) and entry["app_id"] is not None, "notes": notes,
                            **space_agents.choices(found, used, work, name)},
-                {"use": lambda desk, plan, given: connect(desk, plan.name, given.get("agent_id"), given.get("app_id"))},
+                {"use": lambda desk, plan, given: connect(desk, plan.name, given.get("agent_id"), given.get("app_id"), agreed)},
                 do="connect", kind="connect", place=desk.place, name=name)
 
 
@@ -90,23 +98,29 @@ def names_on_platform(desk: Desk, agents: dict, entry: dict) -> tuple[str, str]:
 # --- what a press does
 
 
-def connect(desk: Desk, name: str, agent_id: int | None, app_id: int | None = None) -> dict:
-    """The pages that write this name ask this agent from now on. app_id: only when nobody knows the agent."""
-    agents = the_list(desk)
-    before = free_entry(desk, agents, name)
+def connect(desk: Desk, name: str, agent_id: int | None, app_id: int | None = None, agreed: str = "") -> dict:
+    """The pages that write this name ask this agent from now on. app_id: only when nobody knows the agent.
+    agreed: agent_names.check()."""
+    agents, name = the_list(desk), name.strip()
+    wanted = {"agent_id": agent_id, "app_id": app_id}
+    before = free_entry(desk, agents, name, wanted)
     new = find_entry(desk, agents, agent_id, app_id)
+    agent_names.check(desk, agents, name, lambda desk, agreed: connect(desk, name, agent_id, app_id, agreed),
+                      do="connect", kind="connect", agreed=agreed, new=new or wanted)
     if new is None:
-        raise Stop("not_prepared", "它還不能聊天，要先準備好。請再選一次。")
+        plan = agent_ready.plan(desk, agents, agent_id, name, partial(connect, agreed=agreed)) if agent_id is not None else None
+        raise Stop("not_prepared", "它還不能聊天，要先準備好。請再選一次。", plan=plan)
     write(desk, agents, name, new, rename=False)
     moved = bool(before) and before["app_id"] not in (None, new["app_id"]) \
         and before.get("agent_id") is not None and before["agent_id"] == new["agent_id"]
-    return connected(agents, name, new, [OLD_CHATS] if moved else [])
+    return connected(agents, name, new, [OLD_CHATS] if moved else [],
+                     new["agent_id"] is None or not made_file(desk, agents, new["agent_id"]))
 
 
 def confirm_same(desk: Desk, plan: Plan) -> dict:
     """是同一個: only the names of the platform in the 名單 change."""
     agents = the_list(desk)
-    entry = free_entry(desk, agents, plan.name)
+    entry = agent_list.find(agents, plan.name)
     if entry is None or entry["app_id"] is None:
         raise Stop("plan_old")
     if names_on_platform(desk, agents, entry)[1] != plan.seen["now"]:
@@ -129,25 +143,21 @@ def use(desk: Desk, agent_id: int, name: str) -> dict:
     file = made_file(desk, agents, agent_id)
     if file:
         raise Stop("made_here", f"它是這個專案做的。要換名字，請改 agents/{file}.md。")
-    owner = agent_list.find(agents, name)
-    if owner is None:
-        check_new_name(desk, name)
+    free_entry(desk, agents, name, {"agent_id": agent_id, "app_id": None})
     new = find_entry(desk, agents, agent_id, None)
     if new is None:
         raise MustAsk(Asked(name, agent_id))
-    if owner and owner["app_id"] is not None and not same_agent(owner, new):
-        if owner in agent_files.made_here(desk.root, agents).values():
-            raise name_taken(name)
-        found = desk.pages()
-        if owner["name"] == name or name in found.names or name in found.unloaded or found.maybe(name):
-            raise MustAsk(Asked(name, agent_id, "replace"))
+    if agent_names.question(desk, agents, name, new):
+        raise MustAsk(Asked(name, agent_id, "replace"))
+    before = agent_names.listed_name(desk, new)
     write(desk, agents, name, new, rename=True)
-    return connected(agents, name, new, [])
+    return agent_names.with_reminder(desk, before, connected(agents, name, new, []))
 
 
-def connected(agents: dict, name: str, new: dict, notes: list[str]) -> dict:
+def connected(agents: dict, name: str, new: dict, notes: list[str], elsewhere: bool = True) -> dict:
+    """elsewhere: this project did not make the agent, so it can only use it."""
     return {"ok": True, "file": None, "name": name, "space_id": agents["space_id"], "agent_id": new["agent_id"],
-            "app_id": new["app_id"], "notes": notes}
+            "app_id": new["app_id"], "notes": notes, "elsewhere": elsewhere}
 
 
 # --- the rules
@@ -172,15 +182,14 @@ def check_new_name(desk: Desk, name: str) -> None:
     desk.check_file_names(name)
 
 
-def free_entry(desk: Desk, agents: dict, name: str) -> dict | None:
-    """The entry that has this name now, or None. Stop when the name cannot get another agent here."""
+def free_entry(desk: Desk, agents: dict, name: str, new: dict = agent_names.NOBODY) -> dict | None:
+    """The entry that has this name now, or None. Stop when the name cannot go to the agent new."""
+    name = name.strip()
     entry = agent_list.find(agents, name)
     if entry is None:
-        check_new_name(desk, name.strip())
-    elif entry in agent_files.made_here(desk.root, agents).values():
-        raise name_taken(name)
-    elif entry["name"] != name.strip():
-        raise not_ready_yet(f"「{name}」是「{entry['name']}」的另一個名字時，換成別的 agent")
+        check_new_name(desk, name)
+    elif agent_names.owner_of(desk, agents, name, new) and entry["name"] != name:
+        desk.check_file_names(name)
     return entry
 
 
@@ -240,9 +249,8 @@ def with_connected(agents: dict, name: str, new: dict, parents: dict[int, dict],
                for entry in agents["agents"]]
     place = next((number for number, entry in enumerate(entries) if entry["name"] == name), None)
     same = next((number for number, entry in enumerate(entries) if same_agent(entry, new)), None)
-    for number, entry in enumerate(entries):   # the name means only one agent
-        if number != same and name in entry.get("other_names", []):
-            entries[number] = with_other_names(entry, [one for one in entry["other_names"] if one != name])
+    entries = [entry if number == same else agent_list.without_name(entry, name)   # the name means only one agent
+               for number, entry in enumerate(entries)]
     default = agents["default"]
     if same is None:
         old = entries[place] if place is not None else {}
@@ -255,15 +263,10 @@ def with_connected(agents: dict, name: str, new: dict, parents: dict[int, dict],
         last_name = name if rename else mine["name"]
         others = [mine["name"], *mine.get("other_names", []), name, *old.get("other_names", [])]
         numbers = {key: value for key, value in new.items() if key != "purpose" and value is not None}
-        entries[same] = with_other_names({**mine, **numbers, "name": last_name},
-                                         [one for one in dict.fromkeys(others) if one != last_name])
+        entries[same] = agent_list.with_other_names({**mine, **numbers, "name": last_name}, others)
         if default in (mine["name"], old.get("name")):
             default = last_name
         if old:
             del entries[place]
     return {**agents, "default": default, "agents": entries}
 
-
-def with_other_names(entry: dict, names: list[str]) -> dict:
-    """The entry with these other names. Without one the field is not there."""
-    return {**{key: value for key, value in entry.items() if key != "other_names"}, **({"other_names": names} if names else {})}

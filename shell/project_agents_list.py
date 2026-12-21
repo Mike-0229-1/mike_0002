@@ -18,7 +18,7 @@ from .agent_files import AgentFile, BrokenRecord, Place, Settings
 from .agent_tools import TOOLS_UNCLEAR, find_tools
 from .chat_partner import same_agent
 from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError
-from .page_agents import EXAMPLE, Found, Page
+from .page_agents import EXAMPLE, Found, Page, to_change
 
 
 def later(what: str) -> str:
@@ -35,14 +35,14 @@ MADE_STATES = {
     "other_space": ("還沒送出", "它在別的 Space。建立後，這個 Space 會多一個新的。"),
     "not_sent": ("還沒送出", "Agent 設定寫好了，還沒有建立。"),
     "no_access": ("你的帳號看不到它", "請問組員，或換一個人聊。"),
-    "gone": ("平台上找不到", "它可能被刪掉了。" + later("重新建立")),
-    "other_agent": ("不是同一個", "平台上這個編號是另一個 agent。VCStage 不會動它。" + later("建立新的")),
-    "app_gone": ("現在不能聊天", "要先修好才能聊天。" + later("修好它")),
+    "gone": ("平台上找不到", "它可能被刪掉了。"),
+    "other_agent": ("不是同一個", "平台上這個編號是另一個 agent。VCStage 不會動它。"),
+    "app_gone": ("現在不能聊天", "要先修好才能聊天。"),
     "platform_changed": ("平台上改過了", "平台上的和你上次送出的不一樣。"),
     "half_updated": ("上次沒有更新成功", "已經存進專案，還沒更新到 Agent Builder。"),
     "tools_waiting": ("還沒接上工具", ""),   # the reason is in the notes
     "changed": ("有修改，還沒送出", "檔案改過，還沒更新到 Agent Builder。"),
-    "not_listed": ("還沒接上", "平台上有它，但是網頁還找不到它。" + later("接上")),
+    "not_listed": ("還沒接上", "平台上有它，但是網頁還找不到它。"),
     "latest": ("", ""),
 }
 CONNECTED_STATES = {
@@ -62,10 +62,14 @@ BUTTONS = {
     "not_sent": [("看內容並建立", "send")],
     "other_space": [("看內容並建立", "send")],
     "half": [("繼續", "send")],
+    "gone": [("重新建立", "send")],
+    "other_agent": [("建立新的", "send")],
+    "app_gone": [("修好它", "send")],
     "platform_changed": [("看差別", "send")],
     "half_updated": [("再試一次", "send"), EDIT],
     "tools_waiting": [("接上工具", "send"), EDIT],
     "changed": [("看差別並更新", "send"), EDIT],
+    "not_listed": [("接上", "send")],
     "latest": [EDIT],
 }
 # The buttons of a connected agent, as (text, do, want). want: agent_work.Asked. The first one is the main button.
@@ -95,6 +99,7 @@ class Row:
     app_id: int | None = None
     platform_name: str | None = None
     record: dict | None = None
+    only_copy: bool = False    # the project has no 建立記錄, so the record is the copy of this computer
     copy: dict | None = None   # of the record, from this computer
     work: dict | None = None   # its half-done work
     settings: Settings | None = None
@@ -111,6 +116,7 @@ class Row:
     unnamed_pages: tuple[Page, ...] = ()   # they write no name, and it is the default
     maybe_pages: tuple[Page, ...] = ()     # they do not say their agent, but have its name as a text
     unloaded_files: tuple[str, ...] = ()   # they write its name, and no page loads them
+    rename: dict | None = None             # {text, say}: pages still write another name of it (page_agents.to_change)
 
     @property
     def used(self) -> bool:
@@ -128,7 +134,7 @@ class Row:
                 "other_project": self.other_project, "platform_name": self.platform_name,
                 "listed": self.listed, "used": self.used, "pages": as_json(self.pages),
                 "unnamed_pages": as_json(self.unnamed_pages), "maybe_pages": as_json(self.maybe_pages),
-                "unloaded_files": list(self.unloaded_files),
+                "unloaded_files": list(self.unloaded_files), "rename": self.rename,
                 "buttons": [] if CANNOT_CHANGE in self.notes else buttons,
                 "to_copy": f"請修好 agents/{self.file}.md，寫法在 agents/README.md。VCStage 說：{self.text}" if code == "broken" else None}
 
@@ -159,7 +165,9 @@ def read_rows(place: Place, agents: dict | None) -> list[Row]:
             copied = next((entry for entry in agents["agents"] if same_agent(record, entry)), None)
             if copied:
                 entries[file] = copied
-        rows.append(made_row(place, file, settings.get(file), record, work.get(file), entries.get(file), agents))
+        row = made_row(place, file, settings.get(file), record, work.get(file), entries.get(file), agents)
+        row.only_copy = record is not None and file not in records
+        rows.append(row)
     mine = list(entries.values())
     return rows + [connected_row(entry) for entry in (agents or {"agents": []})["agents"] if entry not in mine]
 
@@ -228,6 +236,10 @@ def with_pages(rows: list[Row], agents: dict | None, found: Found) -> list[Row]:
         row.unloaded_files = tuple(dict.fromkeys([*row.unloaded_files, *found.unloaded.get(name, ())]))
     for row in rows:
         maybe = [page for name in names_of(row) if row_of(rows, name) is row for page in found.maybe(name)]
+        old = [name for name in row.other_names if row_of(rows, name) is row
+               and not (row.settings and row.settings.name == name)]
+        rename = to_change(found, old, row.name)
+        row.rename = rename and {"text": rename["text"], "say": rename["say"]}
         row.maybe_pages = tuple(page for page in dict.fromkeys(maybe) if page not in row.pages)
         if default and row.listed and row.name == default:
             row.unnamed_pages = found.unnamed
@@ -346,6 +358,8 @@ def look(client, space: int, row: Row, apps: dict[int, dict], why_missing, my_to
         raise
     except NotFoundError:
         row.states.add("gone")
+        if row.only_copy and not row.listed:   # a member deleted it, and git took its files away
+            row.states.add("not_sent")
     except ForbiddenError:   # it can chat, but this account cannot read it
         if row.file is not None:
             row.notes.append(CANNOT_CHANGE)

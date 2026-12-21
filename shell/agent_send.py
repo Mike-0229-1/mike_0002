@@ -17,6 +17,8 @@ WINDOWS: dict[str, Callable[[Desk, str], Plan]] = {
     "other_space": agent_make.plan_written,
     # The platform decides between these: the file cannot tell if somebody changed the agent there.
     **dict.fromkeys(("half_updated", "tools_waiting", "changed", "not_listed", "latest"), agent_versions.plan),
+    # Nothing can be sent. find_mine() in the same function says why.
+    **dict.fromkeys(("record_broken", "file_gone", "broken"), agent_versions.plan),
 }
 
 

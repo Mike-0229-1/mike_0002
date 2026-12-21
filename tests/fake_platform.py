@@ -47,6 +47,7 @@ class FakePlatform:
         self.mcp_servers: list[dict] = []
         self.mcp_tools: dict[int, list[str]] = {}        # the id of an MCP server: the names of its tools
         self.chats: dict[int, list[dict]] = {}   # the id of an App: the Sessions that its list has
+        self._last_number = 100                  # the platform never gives the number of a deleted one again
         self._doing = threading.Lock()           # two calls at the same moment must not get the same number
         self.agents_total: int | None = None     # the number of agents that the list says, when it says one
         self.reads: list[str] = []               # the path and the query of each GET for agents, Apps and the Space
@@ -105,7 +106,8 @@ class FakePlatform:
                 return 200, {kind: found, **total}
             if any(item["name"] == body["name"] for item in items.values()):
                 return 409, {"detail": f"{body['name']} already exists", "error_type": "DuplicateResourceError"}
-            new = {**self.store(body), "id": max([100, *self.agents, *self.apps]) + 1}
+            self._last_number = max([self._last_number, *self.agents, *self.apps]) + 1
+            new = {**self.store(body), "id": self._last_number}
             items[new["id"]] = new
             return 200, new
         if method == "DELETE" and int(number) in items:

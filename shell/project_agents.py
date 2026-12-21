@@ -7,7 +7,12 @@
     agent_update.py   更新 the agent on the platform, and 再試一次
     agent_versions.py 看差別: the file and the platform are not the same
     agent_compare.py  the rules for that
+    agent_names.py    改名, and what the student must read when another agent has the name
     agent_connect.py  接上工具
+    agent_shared.py   the first change of an agent that somebody else made: 和組員用同一個 or 建立自己的
+    agent_again.py    重新建立, when the platform does not have the agent any more
+    agent_repair.py   修好它: the agent has no App any more. Also 接上: it is not in the 名單
+    agent_app.py      which App the agent has now
     agent_send.py     which of them the button of a row starts, from the state of the agent
     agent_tools.py    the rules for the tools of an agent. agent_tools_send.py sends them
     agent_link.py     接上: a name of a page gets an agent of the Space. Also 是同一個, and the rules of the command use
@@ -28,8 +33,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable, ContextManager
 
-from . import agent_edit, agent_link, agent_make, agent_send, agent_space, my_tools
-from .agent_work import Asked, Desk, Plan, Stop, not_ready_yet, stops
+from . import agent_again, agent_edit, agent_link, agent_make, agent_send, agent_shared, agent_space, my_tools
+from .agent_update import FirstChange, Missing
+from .agent_work import CHOOSE_FIRST, Asked, Desk, Plan, Stop, not_ready_yet, stops
 from .mitac import MitacClient
 from .page_agents import Found
 
@@ -40,6 +46,18 @@ PLANS: dict[str, Callable[[Desk, str | None], Plan]] = {
     "send": agent_send.plan,
     "connect": agent_link.plan,
 }
+
+
+def plan_of(desk: Desk, do: str, file: str | None) -> Plan:
+    """The plan of this action, or of the window that must come before it."""
+    try:
+        try:
+            plan = PLANS[do](desk, file)
+        except FirstChange:
+            plan = agent_shared.plan(desk, do, file)
+    except Missing as stop:
+        plan = agent_again.plan(desk, do, file, stop.code)
+    return replace(plan, asked=desk.asked)
 
 
 class ProjectAgents:
@@ -79,7 +97,7 @@ class ProjectAgents:
             if do not in PLANS:
                 raise not_ready_yet("這個動作")
             desk.client   # a window opens only with a login
-            return replace(PLANS[do](replace(desk, asked=asked), file), asked=asked)
+            return plan_of(replace(desk, asked=asked), do, file)
         try:
             plan = self._run(look)
         except Stop as stop:
@@ -111,8 +129,10 @@ class ProjectAgents:
             try:
                 return plan.choices[choice](desk, plan, given)
             except Stop as stop:
-                if stop.code in ("file_changed", "platform_moved") and stop.plan is None:
-                    stop.plan = replace(PLANS[plan.do](desk, plan.file), asked=plan.asked)   # the student sees what is there now
+                if stop.code in ("file_changed", "platform_moved", *CHOOSE_FIRST) and stop.plan is None:
+                    stop.plan = plan_of(desk, plan.do, plan.file)   # the student sees what is there now
+                if stop.plan:
+                    stop.plan = replace(stop.plan, asked=plan.asked)
                 raise
         return self.do(plan.do, press, plan.kind, plan.file, plan.name)
 

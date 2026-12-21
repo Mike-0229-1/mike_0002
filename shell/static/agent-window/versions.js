@@ -5,7 +5,7 @@
 const isTyping = () => !!form && !saved;
 
 WINDOWS.different = {
-  heading: () => `「${name}」有兩種內容，要用哪一種？`,
+  heading: () => `${called()}有兩種內容，要用哪一種？`,
   go: "用專案的",
   working: "正在換成你選的內容…",
   cannot: "現在不能看差別",
@@ -70,8 +70,8 @@ WINDOWS.typed = {
   },
 
   useTyped(){
-    if (PLAN.window !== "different") return send({choice: "save", fields: form.fields()});
-    current = WINDOWS.different;   // the platform changed too, and the student did not see that yet
+    if (["edit", "typed"].includes(PLAN.window)) return send({choice: "save", fields: form.fields()});
+    current = WINDOWS[PLAN.window];   // the platform changed too, and the student did not see that yet
     current.open(null);
   },
 
@@ -104,6 +104,9 @@ function editAgain(){
 // A new plan came: the old one was too old, or something changed since then. why: what the student reads about it.
 // It never sends anything: the student did not see this content yet.
 function openPlan(plan, why){
+  if (current === WINDOWS.ask) current.takeBack();
+  if (plan.window === "ask") return WINDOWS.ask.put(plan);
+  if (plan.window === "ready") form = null;   // the student chose an agent that is there, so the words are not needed
   if (isTyping() && DO === "edit"){
     if (!EDITED || PLAN.window === "edit") EDITED = PLAN;
     PLAN = plan;

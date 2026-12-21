@@ -128,7 +128,7 @@ def test_an_agent_of_this_project_that_is_gone(project, platform):  # noqa: F811
     platform.failures["create"] = NOT_FOUND
     assert refused() == (404, "agent_not_found", SAY_SO)
     assert buttons(hint()) == [("重新建立", "send", file, None)]
-    assert project.plan("send", file)["code"] == "not_ready_yet"   # VC-427 makes it
+    assert project.plan("send", file)["window"] == "again"
 
 
 def test_a_connected_agent_that_this_account_cannot_use(project, platform):  # noqa: F811
@@ -163,9 +163,10 @@ def test_an_agent_of_this_project_that_lost_its_app(project, platform):  # noqa:
     platform.apps.clear()
     platform.failures["create"] = NOT_FOUND
     assert refused() == (400, "agent_no_app", SAY_SO)
-    assert buttons(hint()) == [("修好它", "connect", file, None)]
-    window = project.plan("connect", file, agent_id=hint()["buttons"][0]["agent_id"])
-    assert window["code"] == "not_ready_yet"   # VC-427 makes it
+    assert buttons(hint()) == [("修好它", "send", file, None)]
+    window = project.plan("send", file)
+    assert window["window"] == "repair" and project.answer(window, "repair")["ok"]
+    assert hint() is None
 
 
 def test_a_name_that_has_no_agent_in_this_space(project, platform):  # noqa: F811

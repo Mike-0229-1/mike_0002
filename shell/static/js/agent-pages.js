@@ -64,7 +64,7 @@ function chooseAgent({title, text, agents, now, choose}){
   box.innerHTML = `<form><h2 id="choose-title">${esc(title)}</h2><p>${esc(text)}</p>
     ${agents.length ? `<div class="choices" role="radiogroup" aria-labelledby="choose-title">${agents.map((a, i) =>
       `<label class="pick"><input type="radio" name="choose" value="${i}" ${a.name === now ? "checked" : ""}>
-        <span><b>${esc(a.name)}</b>${a.purpose ? `<small>${esc(a.purpose)}</small>` : ""}</span></label>`).join("")}</div>`
+        <span><b>${esc(a.name)}</b>${numberOf(a)}${a.purpose ? `<small>${esc(a.purpose)}</small>` : ""}</span></label>`).join("")}</div>`
       : `<p>現在沒有可以選的 agent。</p>`}
     <p class="msgline err" role="alert"></p>
     <div class="row"><button type="button" class="save ghost">取消</button><button class="save" disabled>就選它</button></div></form>`;
