@@ -15,7 +15,7 @@ from .agent_tools import NEEDS_CONFIRMATION, needs_confirmation
 from .agent_tools_send import check_tools
 from .agent_update import Mine, check_model, check_ready, find_mine, not_updated, read_mine, update
 from .agent_versions import is_unsent, new_plan, plan_different
-from .agent_work import Desk, Plan, Stop, not_ready_yet, settings_from, stops
+from .agent_work import CHOOSE_FIRST, Desk, Plan, Stop, not_ready_yet, settings_from, stops
 
 
 def plan(desk: Desk, file: str | None) -> Plan:
@@ -52,7 +52,7 @@ def save(desk: Desk, plan: Plan, given: dict) -> dict:
                 check_tools(desk.client, space_id, settings.tools, mine.record["mcp_id"])
     except Stop as stop:
         # The platform has another agent or none, or it cannot give vans-mcp 全部: the student can choose again.
-        if stop.code in ("not_ready_yet", "need_auth", "tools_unreachable"):
+        if stop.code in ("not_ready_yet", "need_auth", "tools_unreachable", *CHOOSE_FIRST):
             raise
         late = stop   # no answer, or the login ended: the words still go into the file
     else:
