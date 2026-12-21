@@ -6,9 +6,9 @@ from __future__ import annotations
 
 from dataclasses import asdict, replace
 
-from . import agent_app, agent_files, agent_make
+from . import agent_app, agent_files, agent_make, agent_names
 from .agent_repair import same_mine
-from .agent_update import Mine, Missing, check_ready, find_mine, read_platform
+from .agent_update import Mine, Missing, find_mine, read_platform
 from .agent_work import Desk, Plan, Stop, stops
 
 
@@ -21,22 +21,25 @@ def plan(desk: Desk, do: str, file: str, code: str) -> Plan:
         # A member deleted it, and git took its files away. Only the copy of this computer still knows it.
         new = agent_make.plan_written(desk, file)
         return replace(new, choices={"send": make_without_copy}, seen={**new.seen, **seen})
-    check_ready(mine.record, mine.settings)
     return Plan("again", {"file": file, "name": mine.settings.name, "fields": asdict(mine.settings),
                           "other": code == "other_agent"}, {"again": make_again},
                 do=do, kind="make", place=desk.place, file=file, name=mine.settings.name, seen=seen)
 
 
-def make_again(desk: Desk, plan: Plan, given: dict) -> dict:
+def make_again(desk: Desk, plan: Plan, given: dict, agreed: str = "") -> dict:
     mine = still_missing(desk, plan)
-    return agent_make.make_in_place(desk, mine, given, old_app=agent_app.known_apps(desk, mine.record)[0])
+    return agent_make.make_in_place(desk, plan, mine, given, make_again, agreed,
+                                    old_app=agent_app.known_apps(desk, mine.record)[0])
 
 
-def make_without_copy(desk: Desk, plan: Plan, given: dict) -> dict:
+def make_without_copy(desk: Desk, plan: Plan, given: dict, agreed: str = "") -> dict:
     mine = still_missing(desk, plan)
+    agent_names.check(desk, desk.agents(), mine.settings.name,   # before this computer forgets the agent
+                      lambda desk, agreed: make_without_copy(desk, plan, given, agreed),
+                      do=plan.do, kind="make", agreed=agreed, file=mine.file)
     agent_files.remove_work(desk.place, mine.file)
     agent_files.forget_made(desk.place, mine.record["space_id"], mine.file)
-    return agent_make.make_written(desk, plan, given)
+    return agent_make.make_written(desk, plan, given, agreed)
 
 
 def still_missing(desk: Desk, plan: Plan) -> Mine:

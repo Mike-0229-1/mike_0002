@@ -52,18 +52,16 @@ WINDOWS.choose = {
 
   press(agent){
     if (!agent) return;
-    if (!agent.can_chat) return openNext({name, agent_id: agent.agent_id});   // 準備好 comes first
-    send({choice: "use", ...(agent.agent_id === null ? {app_id: agent.app_id} : {agent_id: agent.agent_id})});
+    send({choice: "use", ...whichOne(agent)});   // for one that cannot chat yet, 準備好 comes next
   },
 
   // The backend looks at the chosen agent again.
-  sameAs: plan => [...plan.project, ...plan.others].some(agent => agent.can_chat
-    && (pressed.agent_id === undefined ? agent.app_id === pressed.app_id : agent.agent_id === pressed.agent_id)),
+  sameAs: plan => [...plan.project, ...plan.others].some(agent =>
+    pressed.agent_id === undefined ? agent.app_id === pressed.app_id : agent.agent_id === pressed.agent_id),
 
   done(result){
     const close = button("關閉", () => leave());
-    const isOther = PLAN && PLAN.others && PLAN.others.some(agent => agent.agent_id === result.agent_id);
-    show(`「${name}」接上了${FROM_PAGE ? nowAsk(result) : "，網頁可以找它了。"}`, [...(isOther ? [el("p", {}, "它是別的地方做的，所以這裡只能用，不能改。")] : []),
+    show(`「${name}」接上了${FROM_PAGE ? nowAsk(result) : "，網頁可以找它了。"}`, [...(result.elsewhere ? [el("p", {}, "它是別的地方做的，所以這裡只能用，不能改。")] : []),
       ...(result.notes || []).map(note => el("p", {}, note))], [close, button("和它聊", () => leave("chat"), "main")],
       {hint: MOCK ? "模擬完成，檔案沒有改。" : "請把 agents.json commit。", focus: close});
   },

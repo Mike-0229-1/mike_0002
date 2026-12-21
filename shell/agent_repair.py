@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from . import agent_app, agent_files, agent_list, agent_ready
+from . import agent_app, agent_files, agent_list, agent_names, agent_ready
 from .agent_steps import platform_name
 from .agent_update import Mine, find_mine, read_mine
 from .agent_work import Desk, Plan, Stop, parents_of, stops, success, with_agent, write_files
@@ -71,16 +71,19 @@ def same_mine(desk: Desk, plan: Plan, may_be_first: bool = False) -> Mine:
 
 def plan_join(desk: Desk, mine: Mine) -> Plan:
     name = mine.record["sent"]["name"]
-    desk.check_name(desk.agents(), name, mine.file)
+    agent_names.owner_of(desk, desk.agents(), name, mine.record)   # the press asks when another agent can lose the name
+    desk.check_file_names(name, mine.file)
     return Plan("join", {"file": mine.file, "name": name}, {"join": join}, do="send", kind="connect", place=desk.place,
                 file=mine.file, name=name, seen={"agent_id": mine.record["agent_id"]})
 
 
-def join(desk: Desk, plan: Plan, _given: dict) -> dict:
+def join(desk: Desk, plan: Plan, given: dict, agreed: str = "") -> dict:
     """It changes nothing on the platform, so it does not need the choice of agent_shared.py."""
     mine = same_mine(desk, plan, may_be_first=True)
     with stops(desk.client, mine.record["space_id"]):
         record = read_mine(desk, mine)[0].record
+        agent_names.check(desk, desk.agents(), record["sent"]["name"], lambda desk, agreed: join(desk, plan, given, agreed),
+                          do="send", kind="connect", agreed=agreed, new=record, file=mine.file)
         parents = parents_of(desk.client, record["space_id"], desk.agents())
-        agent_list.update(desk.root / "agents.json", lambda agents: with_agent(agents, record, parents))
+        agent_list.update(desk.root / "agents.json", lambda agents: with_agent(agents, record, parents, agreed=agreed))
     return success(mine.file, record, [])

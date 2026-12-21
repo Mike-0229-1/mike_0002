@@ -335,7 +335,7 @@ def test_an_old_app_that_another_agent_gets_in_the_middle_is_left_alone(made):
     assert made.platform.apps[made.app]["parent_agent_id"] == 88
 
 
-def test_another_name_during_a_half_done_work_is_for_another_ticket(shared):
+def test_another_name_during_a_half_done_work_is_the_name_of_the_new_agent(shared):
     shared.platform.lose_request = POSTS[0]
     shared.platform.failures[POSTS[0]] = (500, {})
     shared.press(shared.plan(), "own")
@@ -344,8 +344,10 @@ def test_another_name_during_a_half_done_work_is_for_another_ticket(shared):
     work = agent_files.find_work(server.this_place(), shared.file)
     agent_files.put_work(server.this_place(), {**work, "agent_asked": False})
     shared.write(name="海盜船長")
-    shared.platform.sent.clear()
-    assert shared.nothing_changed(lambda: shared.project.resume(shared.file))["code"] == "not_ready_yet"
+    result = shared.project.resume(shared.file)
+    [entry] = shared.project.names()["agents"]
+    assert (entry["agent_id"], entry["name"], entry["other_names"]) == (result["agent_id"], "海盜船長", [NAME])
+    assert shared.project.names()["default"] == "海盜船長"
 
 
 # --- 修好它
@@ -499,11 +501,15 @@ def test_an_agent_that_is_not_in_the_list_is_put_there(made, known):
     assert made.shows(made.plan(), "edit" if known else "shared")
 
 
-def test_a_taken_name_is_not_put_into_the_list(made):
+def test_a_taken_name_is_put_into_the_list_only_after_a_question(made):
     (made.project.root / "agents.json").write_text(json.dumps({"space_id": 2, "default": "", "agents": [
         {"name": NAME, "purpose": "", "app_id": 81, "app_name": "quiz_teacher", "agent_id": 88, "agent_name": "x"}]}),
         encoding="utf-8")
-    assert made.nothing_changed(made.send)["code"] == "name_taken"
+    asked = made.nothing_changed(lambda: made.press(made.send(), "join"))
+    assert (asked["code"], "編號 88" in asked["plan"]["text"]) == ("name_used", True)
+    assert made.press(asked["plan"], "yes")["ok"]
+    [entry] = made.project.names()["agents"]
+    assert (entry["name"], entry["agent_id"], entry["app_id"]) == (NAME, made.number, made.app)
 
 
 # --- nothing to press

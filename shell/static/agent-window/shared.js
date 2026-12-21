@@ -8,10 +8,10 @@ const typedWords = () => isTyping() ? {fields: form.fields()} : {};
 // done() of a new agent that takes the place of the old one in the project.
 function madeInPlace(title, result){
   const close = button("關閉", () => leave());
-  const goOn = DO === "edit" ? button("繼續修改", editAgain) : null;
-  show(title, [...(result.notes || []).map(note => el("p", {}, note)), ...details(result.details)],
-       [close, ...(goOn ? [goOn] : []), button("和它聊", () => leave("chat"), "main")],
-       {hint: MOCK ? "模擬完成，沒有真的建立。" : COMMIT, focus: close});
+  const goOn = DO === "edit" ? button("繼續修改", editAgain) : null, {parts, buttons} = renameParts(result);
+  show(title, [...(result.notes || []).map(note => el("p", {}, note)), ...details(result.details), ...parts],
+       [close, ...(goOn ? [goOn] : []), button("和它聊", () => leave("chat"), buttons.length ? "ghost" : "main"), ...buttons],
+       {hint: MOCK ? "模擬完成，沒有真的建立。" : COMMIT, focus: buttons[0] || close});
 }
 
 WINDOWS.shared = {
@@ -40,7 +40,7 @@ WINDOWS.shared = {
   sameAs: plan => plan.window === "shared" && plan.name === PLAN.name,
 
   done(result){
-    if (result.shared) return openNext(ASKED);   // the plan of the same button again
+    if (result.shared) return openNext();   // the plan of the same button again
     madeInPlace(`已經建立你自己的「${name}」。`, result);
   },
 };

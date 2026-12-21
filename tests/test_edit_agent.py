@@ -326,16 +326,6 @@ def test_a_broken_record_stops_it(made):
     assert made.nothing_changed(made.plan)["code"] == "record_broken"
 
 
-# --- what other tickets make: nothing changes
-
-
-def test_another_name_is_not_ready_and_changes_nothing(made):
-    plan = made.plan()
-    result = made.nothing_changed(lambda: made.save(plan, name="海盜船長"))
-    assert result["code"] == "not_ready_yet" and "saved" not in result
-    assert result["message"].endswith("什麼都沒有改。")
-
-
 # --- another window comes first (test_shared_agent.py)
 
 
