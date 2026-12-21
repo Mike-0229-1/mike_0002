@@ -18,11 +18,14 @@ COMPLETE = "complete"   # the platform sends the whole answer
 class FakePlatform:
     def __init__(self):
         self.reply = COMPLETE
+        self.events = [{"author": "a", "partial": True, "content": {"parts": [{"text": "配司康"}]}}]   # the answer
+        self.on_question = lambda: None          # runs when a question arrives, before its answer
         self.reply_after = 0.0                   # seconds before the platform answers the question
         self.may_create = threading.Event()      # clear it to hold the answer of the create call
         self.may_create.set()
         self.creating = threading.Event()        # set when a create call arrives
         self.app_gone = False                    # True: the App of the question is deleted
+        self.login_gone = False                  # True: the token of the student is too old
         self.may_list = threading.Event()        # clear it to hold the App list
         self.may_list.set()
         self.listing = threading.Event()         # set when a call for the App list arrives
@@ -31,6 +34,8 @@ class FakePlatform:
         self.deleted = threading.Event()         # set when a delete call arrives
         self.calls: list[str] = []
         self.sessions: set[str] = set()
+        self.created: list[str] = []             # the id of each Session, also after its delete
+        self.questions: list[str] = []           # the text of each question
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
@@ -57,7 +62,7 @@ class FakePlatform:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if self.path.endswith("/run_sse"):
-                    self.answer_question()
+                    self.answer_question(body["new_message"]["parts"][0]["text"])
                 else:
                     self.create(body["session_id"])
 
@@ -65,10 +70,11 @@ class FakePlatform:
                 platform.calls.append("create")
                 platform.creating.set()
                 platform.may_create.wait(10)
-                if platform.app_gone:
-                    self.send_error(404)
+                if platform.app_gone or platform.login_gone:
+                    self.send_error(401 if platform.login_gone else 404)
                     return
                 platform.sessions.add(session_id)
+                platform.created.append(session_id)
                 self.send_json({"id": session_id})
 
             def send_json(self, body):
@@ -78,16 +84,18 @@ class FakePlatform:
                 self.end_headers()
                 self.wfile.write(data)
 
-            def answer_question(self):
+            def answer_question(self, question):
                 platform.calls.append("run")
+                platform.questions.append(question)
                 reply = platform.reply
                 time.sleep(platform.reply_after)
+                platform.on_question()
                 if reply != SILENT:
-                    event = {"author": "a", "partial": True, "content": {"parts": [{"text": "配司康"}]}}
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.end_headers()
-                    self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+                    for event in platform.events:
+                        self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
                 platform.asked.set()
                 if reply == COMPLETE:
                     return

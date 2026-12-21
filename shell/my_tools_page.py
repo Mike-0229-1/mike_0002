@@ -14,20 +14,23 @@ from pathlib import Path
 
 import anyio.to_thread
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers, MutableHeaders
 
 from . import my_tools
 from .local_port import LocalPort
+from .page_question import PageLeft
 from .this_computer import from_this_computer, host_names_this_computer
+from .tool_connection import ToolConnection
 
 STATIC = Path(__file__).resolve().parent / "static"
 
 
-def start(root: Path, stage_port: int) -> PagePort:
-    """Open the page for the tools of this project. Only the VCStage on stage_port can show it."""
-    page = PagePort(root, stage_port)
+def start(root: Path, stage_port: int, connection: ToolConnection | None = None) -> PagePort:
+    """Open the page for the tools of this project. Only the VCStage on stage_port can show it.
+    Without a connection, the page has no entries for the 工具連線."""
+    page = PagePort(root, stage_port, connection)
     try:
         page.run()
         return page
@@ -37,12 +40,12 @@ def start(root: Path, stage_port: int) -> PagePort:
 
 
 class PagePort(LocalPort):
-    def __init__(self, root: Path, stage_port: int):
-        super().__init__(Guard(make_app(root), stage_port))
+    def __init__(self, root: Path, stage_port: int, connection: ToolConnection | None):
+        super().__init__(Guard(make_app(root, connection), stage_port))
         self.url = f"http://127.0.0.1:{self.number}/"
 
 
-def make_app(root: Path) -> FastAPI:
+def make_app(root: Path, connection: ToolConnection | None = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=STATIC))
 
@@ -62,7 +65,23 @@ def make_app(root: Path) -> FastAPI:
         return await anyio.to_thread.run_sync(
             my_tools.try_my_tool, given.get("tool_name"), given.get("values"), root)
 
+    if connection is not None:
+        add_connection(app, connection)
     return app
+
+
+def add_connection(app: FastAPI, connection: ToolConnection) -> None:
+    @app.get("/api/connection")
+    def connection_state():
+        return connection.state()
+
+    @app.post("/api/connection/test")
+    async def connection_test(request: Request):
+        return await connection.test(request.is_disconnected)
+
+    @app.exception_handler(PageLeft)
+    async def page_left(_request, _error: PageLeft):
+        return Response(status_code=204)   # nobody gets it
 
 
 async def read_object(request: Request) -> dict:
