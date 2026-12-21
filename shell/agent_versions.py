@@ -19,7 +19,10 @@ from .agent_work import CHOOSE_FIRST, Desk, Plan, Stop, stops, success, with_cho
 def plan(desk: Desk, file: str) -> Plan:
     mine = find_mine(desk, file)
     half = agent_files.is_saved_version(mine.work, mine.version)
-    go_on = plan_retry(desk, mine) if half else agent_connect.plan(desk, file) if mine.record["tools_waiting"] else None
+    fields, sent = asdict(mine.settings), {key: mine.record["sent"][key] for key in agent_files.FIELD_NAMES}
+    # 接上工具 sends only the tools, so a file that changed gets 看差別 (section 4.2)
+    go_on = plan_retry(desk, mine) if half else agent_connect.plan(desk, file) \
+        if mine.record["tools_waiting"] and same_settings(fields, sent) else None
     try:
         with stops(desk.client, mine.record["space_id"]):
             mine, agent = read_mine(desk, mine)
@@ -34,7 +37,7 @@ def plan(desk: Desk, file: str) -> Plan:
         return plan_different(desk, mine, agent, "send")
     if go_on:
         return go_on
-    fields, sent = asdict(mine.settings), {key: mine.record["sent"][key] for key in agent_files.FIELD_NAMES}
+    sent = {key: mine.record["sent"][key] for key in agent_files.FIELD_NAMES}   # maybe of the copy now
     show = {"file": file, "name": mine.settings.name, "fields": fields}
     if same_settings(fields, sent) and not is_listed(desk, mine.record):
         return agent_repair.plan_join(desk, mine)

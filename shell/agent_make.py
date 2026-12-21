@@ -23,6 +23,7 @@ from .old_project import empty_list
 from .platform_errors import ATTACH, MAKE_AGENT, MAKE_APP
 
 MODEL_WRITTEN = "平台要寫明模型，所以寫了現在的預設。老師以後換模型時，它不會跟著換。"
+ALL_TOOLS_WARNING = "它的工具現在是「vans-mcp 全部」。小心：日曆、寄信和傳 Discord 訊息，VansPod 都不會跳出來問你。"
 FILE_CHANGED = "Agent 設定在中斷以後改過。平台上是改以前的內容，所以還要再更新一次。"
 
 
@@ -99,6 +100,9 @@ def plan_resume(desk: Desk, file: str) -> Plan:
     work = half_done(desk.root, desk.place, desk.agents(), file)
     message = "agent 已經在 Agent Builder 建好了。接下來會讓它可以聊天，再放進 agent 名單。" if work.get("agent_id") \
         else "會在 Agent Builder 建立它，再放進 agent 名單。"
+    now = agent_files.read_one(agent_files.settings_path(desk.root, file)).settings
+    if now and now.tools == ALL_TOOLS != work["sent"]["tools"] and not work.get("agent_asked"):   # resume() takes the file
+        message += ALL_TOOLS_WARNING
     return Plan("continue", {"file": file, "name": work["sent"]["name"], "message": message},
                 {"go_on": lambda desk, plan, _given: resume(desk, plan.file)},
                 do="send", kind="make", place=desk.place, file=file, name=work["sent"]["name"])

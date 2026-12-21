@@ -51,6 +51,15 @@ def copy_agents(root: Path) -> Path:
     return folder
 
 
+def copy_new_settings(root: Path, folder: Path) -> None:
+    """Coding Agent 在專案裡寫的 Agent 設定，放進複本。比複本舊的不動，因為學生可能在視窗裡改過複本。"""
+    for path in (root / "agents").glob("*.md"):
+        copied = folder / "agents" / path.name
+        if not copied.exists() or path.stat().st_mtime_ns > copied.stat().st_mtime_ns:
+            copied.parent.mkdir(exist_ok=True)
+            shutil.copy2(path, copied)
+
+
 class MockAgents:
     """假的平台上，在這裡建立的 agent 和 App。再登入一次時還在。"""
 
