@@ -286,7 +286,8 @@ def test_a_mock_reply_thinks_uses_a_tool_and_then_replies(mock_platform, monkeyp
     messages = chat("幫我加一筆")
 
     first_delta = next(i for i, m in enumerate(messages) if "delta" in m)
-    assert messages[:first_delta] == [{"activity": "thinking"}, {"activity": "tool", "tool": mock.MOCK_TOOL},
+    assert messages[:first_delta] == [{"activity": "thinking"},
+                                      {"activity": "tool", "tool": "use_my_tool", "text": "正在使用：新增筆記"},
                                       {"activity": "thinking"}]
     assert all("delta" in m for m in messages[first_delta:-1])
     assert messages[-1] == {"done": True}

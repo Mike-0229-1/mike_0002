@@ -19,11 +19,11 @@ from shell.mitac import (AUTH_KINDS, ForbiddenError, NotFoundError, ReplyStream,
 STEP_SECONDS = 0.05   # 模擬回覆每一段之間的等待
 THINK_STEPS = 20      # 每個 agent 動態停留幾段（20 x 0.05 = 1 秒）
 OTHER_APP, DELETED_APP = 76, 81   # 用來試「你的帳號不能用」和「找不到這個 App」
-MOCK_TOOL = "run_db"  # 模擬 agent 用的假工具名稱
+MOCK_TOOL, MOCK_TOOL_NAME = "use_my_tool", "add_note"  # 模擬 agent 用「我的工具」的 tools/add_note.py
 
 CANNED_REPLY = (
     "你好！我是你在 Agent Builder 上做的 agent（現在是模擬模式）。"
-    "我剛剛用 uv run db 在 app.db 的 notes 資料表加了一筆資料。"
+    "我剛剛在 app.db 的 notes 資料表加了一筆資料。"
     "看看中間的舞台，它應該已經自動更新了。"
 )
 PRACTICE_REPLY = (   # 第二個 App 的回覆不同，才看得出是誰在回答
@@ -123,12 +123,12 @@ class MockClient:
 
     def _reply(self, s: dict | None, reply: str, text: str, stopped: threading.Event,
                after_stop: bool) -> Iterator[dict]:
-        # agent 動態：先思考，再用一個假工具，再思考，然後才回覆文字
+        # agent 動態：先思考，再用「我的工具」新增筆記，再思考，然後才回覆文字
         yield thinking_item()
         if stopped.wait(STEP_SECONDS * THINK_STEPS):
             return
-        yield tool_item(MOCK_TOOL)
-        add_note(text)  # 模擬 agent 用 uv run db 新增一筆 note
+        yield tool_item(MOCK_TOOL, MOCK_TOOL_NAME)
+        add_note(text)  # 不執行 tools/add_note.py，直接新增一筆 note
         if stopped.wait(STEP_SECONDS * THINK_STEPS):
             return
         yield thinking_item()
@@ -146,7 +146,7 @@ class MockClient:
 
 
 def add_note(text: str) -> None:
-    """Add one row to notes through the database module, as the Remote Agent does with uv run db."""
+    """Add one row to notes through the database module, as tools/add_note.py does."""
     stamp = datetime.now().strftime("%H:%M:%S")
     try:
         db.run("INSERT INTO notes (text) VALUES (?)", [f"模擬 agent 在 {stamp} 收到：{text[:30]}"], stage=db.STAGE)
