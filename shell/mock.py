@@ -128,7 +128,8 @@ class MockClient:
     # --- 建立 agent（shell/project_agents.py 用的那幾個）
     def get_space(self, space_id: int, step: str = "") -> dict:
         self._check_space(space_id)
-        return {"id": space_id, "default_llm_provider_id": 1, "default_llm_model_name": "mock-model"}
+        name = next(space["name"] for space in self.list_spaces() if space["id"] == space_id)
+        return {"id": space_id, "name": name, "default_llm_provider_id": 1, "default_llm_model_name": "mock-model"}
 
     def list_agents(self, space_id: int, name: str | None = None, step: str = "") -> list[dict]:
         self._check_space(space_id)
