@@ -11,7 +11,7 @@ from shell import agent_files, server
 from shell.agent_files import Settings
 
 SNACK = Settings("點心師傅", "推薦點心", "你會做點心")
-SEE_AND_MAKE, SEE_AND_UPDATE, SEE = ({"text": text, "do": "send"} for text in ("看內容並建立", "看差別並更新", "看差別"))
+SEE_AND_MAKE, SEE_AND_UPDATE = ({"text": text, "do": "send"} for text in ("看內容並建立", "看差別並更新"))
 EDIT, GO_ON = {"text": "修改", "do": "edit"}, {"text": "繼續", "do": "send"}
 
 
@@ -124,7 +124,8 @@ def test_a_state_of_the_second_batch_says_that_it_is_not_ready(project, state, c
     project.make()
     change(project)
     agent = only()
-    buttons = {"not_sent": [SEE_AND_MAKE], "changed": [SEE_AND_UPDATE, EDIT]}.get(state, [])
+    buttons = {"not_sent": [SEE_AND_MAKE], "changed": [SEE_AND_UPDATE, EDIT],
+               "not_listed": [{"text": "接上", "do": "send"}]}.get(state, [])
     assert (agent["state"], agent["buttons"]) == (state, buttons)
     assert buttons or state == "file_gone" or "這個還沒做好" in agent["text"]
     assert agent["can_chat"] is (state not in ("not_sent", "other_space"))
@@ -161,6 +162,7 @@ def test_a_broken_list_gives_the_reason(project):
 # --- with the platform
 
 
+PLATFORM_BUTTONS = {"gone": "重新建立", "app_gone": "修好它", "other_agent": "建立新的", "platform_changed": "看差別"}
 PLATFORM_STATES = {
     "gone": lambda platform: platform.agents.clear(),
     "app_gone": lambda platform: platform.apps.pop(90),
@@ -177,7 +179,7 @@ def test_the_check_adds_what_the_platform_says(project, state, change):
         project.platform.failures["sessions"] = (404, {})
     agent = only(check=True)
     assert agent["state"] == state
-    assert agent["buttons"] == [SEE] if state == "platform_changed" else "這個還沒做好" in agent["text"]
+    assert agent["buttons"] == [{"text": PLATFORM_BUTTONS[state], "do": "send"}] and "這個還沒做好" not in agent["text"]
     assert agent["can_chat"] is (state not in ("gone", "app_gone"))
     assert only()["state"] == "latest"
     assert project.platform.sent == []   # the list changes nothing

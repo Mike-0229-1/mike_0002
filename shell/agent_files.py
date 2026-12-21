@@ -492,6 +492,14 @@ def put_made(place: Place, file: str, record: dict) -> None:
     put(place, "agents", new, ("space_id", "file"))
 
 
+def forget_made(place: Place, space_id: int, file: str) -> None:
+    """This place has nothing to do with the agent of agents/<file>.md in this Space any more."""
+    def change(data: dict) -> None:
+        data["agents"] = [item for item in data["agents"] if not (
+            place.has(item) and (item.get("space_id"), item.get("file")) == (space_id, file))]
+    change_made(place.root, change)
+
+
 def all_work(place: Place) -> list[dict]:
     """The work of this place that is half done. kind: make | update | prepare | delete."""
     return [item for item in read_made(place.root)["work"] if place.has(item)]

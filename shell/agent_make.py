@@ -15,10 +15,11 @@ from .agent_files import ALL_TOOLS, Place, same_text
 from .agent_steps import NO_ANSWER, Steps, is_refusal, platform_name
 from .agent_tools import find_tools
 from .agent_tools_send import Sending, check_tools
+from .agent_update import Mine, check_ready
 from .agent_work import (Desk, Plan, Stop, cannot_match, check_file_name, default_model, explain, no_such_file,
-                         not_ready_yet, settings_from, success, with_chosen_tools, write_agent, write_tools)
+                         not_ready_yet, settings_from, stops, success, with_chosen_tools, write_agent, write_tools)
 from .mitac import AuthError, MitacClient, MitacError, NetworkError, NotFoundError
-from .platform_errors import ATTACH, MAKE_AGENT
+from .platform_errors import ATTACH, MAKE_AGENT, MAKE_APP
 
 MODEL_WRITTEN = "平台要寫明模型，所以寫了現在的預設。老師以後換模型時，它不會跟著換。"
 FILE_CHANGED = "Agent 設定在中斷以後改過。平台上是改以前的內容，所以還要再更新一次。"
@@ -121,6 +122,33 @@ def make_written(desk: Desk, plan: Plan, given: dict) -> dict:
     return send(desk, work)
 
 
+def make_in_place(desk: Desk, mine: Mine, given: dict, old_app: int | None = None) -> dict:
+    """A new agent for a file whose 建立記錄 has another one: 建立自己的 (agent_shared.py) and 重新建立 (agent_again.py).
+
+    The old agent does not change. The 建立記錄 and the 名單 change only at the end. given["fields"]: the words that the
+    student typed in 修改 before this window. old_app: the new agent gets this App when it has no agent."""
+    record, place = mine.record, desk.place
+    settings = settings_from(given["fields"]) if given.get("fields") else mine.settings
+    check_ready(record, settings)
+    replaces = {key: record[key] for key in ("agent_id", "app_id")}
+    desk.check_name(desk.agents(), settings.name, mine.file, replaces)
+    if settings.tools == ALL_TOOLS:   # before anything is written: the student can still choose 我的工具
+        check_tools(desk.client, record["space_id"], settings.tools)
+    if settings != mine.settings:
+        try:
+            agent_files.replace(desk.root, mine.file, settings, mine.version)
+        except agent_files.FileChanged:
+            raise Stop("file_changed")
+    work = {**new_work(mine.file, record["space_id"], settings), "replaces": replaces, "old_app": old_app}
+    agent_files.remove_work(place, mine.file)   # an update of the old agent. put_work would keep its fields
+    agent_files.put_work(place, work)
+    try:
+        with stops(desk.client, record["space_id"]):
+            return send(desk, work)
+    except Stop as stop:   # the row is half done now, so 再試一次 goes on with this work
+        raise Stop(stop.code, str(stop), stop.details, saved=True, reason=str(stop))
+
+
 def new_work(file: str, space_id: int, settings: agent_files.Settings) -> dict:
     return {"kind": "make", "file": file, "space_id": space_id, "platform_name": platform_name(file),
             "sent": asdict(settings), "mcp_id": None, "tool_names": [], "agent_id": None, "app_id": None}
@@ -149,9 +177,11 @@ def resume(desk: Desk, file: str) -> dict:
     work = half_done(desk.root, place, agents, file)
     now = agent_files.read_one(agent_files.settings_path(desk.root, file)).settings
     if not work.get("agent_asked"):   # the platform has nothing yet, so the file of now counts
+        if now and work.get("replaces") and now.name != work["sent"]["name"]:
+            raise not_ready_yet("改名")
         if now:
             work["sent"] = asdict(now)
-        desk.check_name(agents, work["sent"]["name"], file)
+        desk.check_name(agents, work["sent"]["name"], file, work.get("replaces"))
     desk.tell(name=work["sent"]["name"])
     result = send(desk, work)
     if now and asdict(now) != work["sent"]:
@@ -223,7 +253,7 @@ class Making(Steps):
         if self._work.get("model_written"):
             self._notes.append(MODEL_WRITTEN)
         record = self._record(agent, tools.fields)
-        write_agent(self._client, self._place, self._work["file"], record)
+        write_agent(self._client, self._place, self._work["file"], record, self._work.get("replaces"))
         return success(self._work["file"], record, self._notes, tools.details)
 
     # --- the agent and the App
@@ -267,6 +297,22 @@ class Making(Steps):
             if not self._different(agent):
                 return agent["id"]
         raise cannot_match(name)
+
+    def _make_app(self) -> None:
+        """重新建立 keeps the App of the agent that is gone, but only when it has no agent. Look each time: another
+        agent can get it while the work is half done."""
+        old = self._work.get("old_app")
+        if old is not None and self._work.get("app_id") in (None, old) and not self._work.get("app_asked"):
+            app = self._free_app(old)
+            self._save(app_id=app and app["id"], app_name=app["name"] if app else self._work["platform_name"])
+        super()._make_app()
+
+    def _free_app(self, number: int) -> dict | None:
+        try:
+            app = self._client.get_app(self._space, number, MAKE_APP)
+        except NotFoundError:
+            return None
+        return app if app.get("parent_agent_id") in (None, self._work["agent_id"]) else None
 
     def _attach(self) -> None:
         if self._is_attached():
