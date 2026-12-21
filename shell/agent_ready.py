@@ -29,7 +29,7 @@ def plan(desk: Desk, agents: dict, agent_id: int, name: str | None, connect: Cal
         app = space_agents.app_of(client, space, agent_id, known_apps(agents))
     if app is None and any(isinstance(record, dict) and (record["space_id"], record["agent_id"]) == (space, agent_id)
                            for record in agent_files.read_records(desk.root).values()):
-        raise not_ready_yet("修好這個專案做的 agent")
+        raise not_ready_yet("從這裡修好這個專案做的 agent。請在清單按「修好它」")
     for_chat = name is None
     if for_chat:
         entry = next((one for one in agents["agents"] if same_agent(one, {"agent_id": agent_id, "app_id": None})), None)
@@ -82,6 +82,13 @@ def prepare(desk: Desk, plan: Plan, connect: Callable[..., dict]) -> dict:
                   "notes": [], "in_space": True}
     agent_files.remove_prepare(desk.place, space, agent_id)   # last: until then a second press finds the App again
     return {**result, "notes": [*result["notes"], *preparing.notes]}
+
+
+def attach(desk: Desk, record: dict, app: dict) -> None:
+    """Connect the agent of the record to an App that is there and has no agent. There is no half-done work: a second
+    press looks at the App first, and nobody deletes this App."""
+    Preparing(desk, {**{key: record[key] for key in ("space_id", "agent_id", "platform_name")},
+                     "app_id": app["id"], "app_name": app["name"]}, set())._attach()
 
 
 class Preparing(Steps):

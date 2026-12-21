@@ -138,6 +138,13 @@ async function goOn(){
   openWindow(kept());
 }
 
+// The student chose, and the window of the same button comes next.
+function openNext(){
+  saved = false;   // the words of 修改 are not saved yet
+  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED}));
+  begin();
+}
+
 // The window was open too long, or VCStage started again. The words stay.
 async function renew(){
   const plan = await askPlan(DO, FILE);

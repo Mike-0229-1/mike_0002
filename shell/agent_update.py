@@ -8,15 +8,27 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 
-from . import agent_files, agent_names
+from . import agent_app, agent_files, agent_names
 from .agent_compare import TITLES, last_sent, lost_names, platform_texts, texts_now, was_changed
 from .agent_files import Settings, same_text
 from .agent_tools import Found, find_tools
 from .agent_tools_send import Sending, Sent, check_tools
-from .agent_work import (Desk, Plan, Stop, check_file_name, default_model, no_such_file, not_ready_yet, stops,
-                         success, write_agent)
+from .agent_work import (CHOOSE_FIRST, Desk, Plan, Stop, check_file_name, default_model, no_such_file, not_ready_yet,
+                         stops, success, write_agent)
 from .mitac import AuthError, MitacClient, MitacError, NetworkError, NotFoundError
 from .platform_errors import UPDATE_AGENT
+
+
+class FirstChange(Stop):
+    """Somebody else made the agent, and this computer, folder and account did not choose yet (agent_shared.py)."""
+
+    def __init__(self):
+        super().__init__("first_change")
+
+
+class Missing(Stop):
+    """The number of the 建立記錄 has no agent on the platform, or another one (agent_again.py).
+    code: gone | other_agent."""
 
 
 @dataclass(frozen=True)
@@ -29,10 +41,12 @@ class Mine:
     work: dict | None           # its half-done work
 
 
-def find_mine(desk: Desk, file, may_be_gone: bool = False) -> Mine:
+def find_mine(desk: Desk, file, may_be_gone: bool = False, may_be_first: bool = False) -> Mine:
     """The files of the agent. Stop when it is not of this project, or when another ticket owns its case.
 
-    may_be_gone: 儲存 can go on without the file, because the student has the words."""
+    may_be_gone: 儲存 can go on without the file, because the student has the words.
+    may_be_first: only for work that does not change the agent on the platform. Without it, the student must have
+    chosen 和組員用同一個 or made the agent here. Else it is a FirstChange."""
     if file is None:   # a row with no file was made somewhere else
         raise Stop("not_yours")
     check_file_name(file)
@@ -48,25 +62,26 @@ def find_mine(desk: Desk, file, may_be_gone: bool = False) -> Mine:
         raise not_ready_yet("刪到一半的 agent")
     if agents is not None and record["space_id"] != agents["space_id"]:
         raise not_ready_yet("換 Space")
-    if (agent_files.find_made(desk.place, record["space_id"], file) or {}).get("agent_id") != record["agent_id"]:
-        raise not_ready_yet("這台電腦第一次改別人建的 agent")
-    if found is None and may_be_gone:
-        return Mine(file, None, None, record, work)
-    if found is None:
+    if found is None and not may_be_gone:
         raise no_such_file(file)
-    if found.settings is None:
+    if found and found.settings is None:
         raise Stop("file_broken", f"{file}.md 不能用：{found.problem}")
+    made = agent_files.find_made(desk.place, record["space_id"], file) or {}
+    if not may_be_first and made.get("agent_id") != record["agent_id"]:
+        raise FirstChange()
+    if found is None:
+        return Mine(file, None, None, record, work)
     return Mine(file, found.settings, found.version, record, work)
 
 
 def read_platform(client: MitacClient, record: dict) -> dict:
-    """The agent of the 建立記錄 as it is on the platform now. A MitacError goes out."""
+    """The agent of the 建立記錄 as it is on the platform now, or Missing. A MitacError goes out."""
     try:
         agent = client.get_agent(record["space_id"], record["agent_id"], UPDATE_AGENT)
     except NotFoundError:
-        raise not_ready_yet("平台上找不到它時，重新建立")
+        raise Missing("gone")
     if agent.get("name") != record["platform_name"]:
-        raise not_ready_yet("平台上這個編號是另一個 agent 時，建立新的")
+        raise Missing("other_agent")
     return agent
 
 
@@ -99,9 +114,10 @@ def update(desk: Desk, file: str, record: dict, settings: Settings, agent: dict)
     notes = [f"平台存的和你寫的不完全一樣：{'、'.join(different)}。"] if different else []
     record = {**record, "sent": {**record["sent"], **asdict(settings)}, "platform": texts_now(after)}
     tools = send_tools(desk, file, record, agent, found) if found else Sent({})
-    record, name = {**record, **tools.fields}, agent_names.listed_name(desk, record)
+    name = agent_names.listed_name(desk, record)
+    record, app_notes = agent_app.with_app(desk, {**record, **tools.fields})
     write_agent(client, desk.place, file, record)
-    return agent_names.with_reminder(desk, name, success(file, record, notes + tools.notes, tools.details))
+    return agent_names.with_reminder(desk, name, success(file, record, notes + tools.notes + app_notes, tools.details))
 
 
 def send_tools(desk: Desk, file: str, record: dict, agent: dict, found: Found) -> Sent:
@@ -188,6 +204,6 @@ def retry(desk: Desk, file: str, agreed: str = "") -> dict:
                 raise Stop("platform_moved")
             return update(desk, file, mine.record, mine.settings, agent)
     except Stop as stop:
-        if stop.code in ("not_ready_yet", "platform_moved"):
+        if stop.code in ("not_ready_yet", "platform_moved", *CHOOSE_FIRST):
             raise
         raise not_updated(stop)

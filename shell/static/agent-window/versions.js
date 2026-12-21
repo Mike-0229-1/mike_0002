@@ -70,8 +70,8 @@ WINDOWS.typed = {
   },
 
   useTyped(){
-    if (PLAN.window !== "different") return send({choice: "save", fields: form.fields()});
-    current = WINDOWS.different;   // the platform changed too, and the student did not see that yet
+    if (["edit", "typed"].includes(PLAN.window)) return send({choice: "save", fields: form.fields()});
+    current = WINDOWS[PLAN.window];   // the platform changed too, and the student did not see that yet
     current.open(null);
   },
 

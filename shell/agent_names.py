@@ -100,9 +100,9 @@ def ask_plan(asked: Ask, desk: Desk, name: str, again: Callable[[Desk, str], dic
 
 
 def check_own(desk: Desk, file: str, record: dict, name: str, again: Callable[[Desk, str], dict], do: str,
-              agreed: str = "") -> None:
+              agreed: str = "", kind: str = "update") -> None:
     """check() for an agent that this project made already: 改名, or the same name as before."""
-    check(desk, desk.agents(), name, again, do=do, kind="update", agreed=agreed, new=record, may_replace=False, file=file)
+    check(desk, desk.agents(), name, again, do=do, kind=kind, agreed=agreed, new=record, may_replace=False, file=file)
     if name != record["sent"]["name"]:
         desk.check_file_names(name, file)
 

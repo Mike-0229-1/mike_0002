@@ -8,12 +8,12 @@ from __future__ import annotations
 
 from dataclasses import asdict, replace
 
-from . import agent_connect, agent_files, agent_names
+from . import agent_app, agent_connect, agent_files, agent_names, agent_repair
 from .agent_compare import (from_platform, has_settings, lost_names, not_usable_reason, same_settings, same_texts,
                             texts_now, was_changed)
 from .agent_tools_send import check_tools
 from .agent_update import Mine, find_mine, plan_retry, read_mine, update
-from .agent_work import Desk, Plan, Stop, not_ready_yet, stops, success, with_chosen_tools, write_agent, write_tools
+from .agent_work import CHOOSE_FIRST, Desk, Plan, Stop, stops, success, with_chosen_tools, write_agent, write_tools
 
 
 def plan(desk: Desk, file: str) -> Plan:
@@ -24,26 +24,28 @@ def plan(desk: Desk, file: str) -> Plan:
         with stops(desk.client, mine.record["space_id"]):
             mine, agent = read_mine(desk, mine)
     except Stop as stop:
-        if go_on and stop.code != "not_ready_yet":
+        if go_on and stop.code not in ("not_ready_yet", *CHOOSE_FIRST):
             return go_on   # the press says why it does not work
         raise
+    repair = agent_repair.plan(desk, mine)
+    if repair:
+        return repair
     if was_changed(agent, mine.record, mine.settings, mine.work):
         return plan_different(desk, mine, agent, "send")
     if go_on:
         return go_on
     fields, sent = asdict(mine.settings), {key: mine.record["sent"][key] for key in agent_files.FIELD_NAMES}
     show = {"file": file, "name": mine.settings.name, "fields": fields}
+    if same_settings(fields, sent) and not is_listed(desk, mine.record):
+        return agent_repair.plan_join(desk, mine)
     same_text_on_both = has_settings(agent, mine.record, mine.settings) and fields["tools"] == sent["tools"]
     if same_settings(fields, sent) or same_text_on_both:
-        if not is_listed(desk, mine.record):
-            raise not_ready_yet("把它接上")
         return new_plan(desk, mine, agent, "send", "equal", show, {"go_on": keep_both})
     return new_plan(desk, mine, agent, "send", "review", {**show, "before": sent}, {"send": send_reviewed})
 
 
 def is_listed(desk: Desk, record: dict) -> bool:
-    entries = (desk.agents() or {"agents": []})["agents"]
-    return any(entry.get("agent_id") == record["agent_id"] or entry["app_id"] == record["app_id"] for entry in entries)
+    return agent_app.entry_of(desk, record) is not None
 
 
 def plan_different(desk: Desk, mine: Mine, agent: dict, do: str, more: dict | None = None) -> Plan:
@@ -153,5 +155,6 @@ def write_as_it_is(desk: Desk, mine: Mine, settings: agent_files.Settings, agent
     record = {**old, "sent": {**old["sent"], **asdict(settings), "tools": old["sent"]["tools"]},
               "platform": texts_now(agent), "tool_names": left, "made_mcp_entry": old["made_mcp_entry"] and (bool(left) or not lost)}
     name = agent_names.listed_name(desk, record)
+    record, notes = agent_app.with_app(desk, record)
     write_agent(desk.client, desk.place, mine.file, record)
-    return agent_names.with_reminder(desk, name, success(mine.file, record, []))
+    return agent_names.with_reminder(desk, name, success(mine.file, record, notes))

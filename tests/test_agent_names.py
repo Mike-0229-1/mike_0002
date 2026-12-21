@@ -107,6 +107,39 @@ def test_without_a_page_there_is_nothing_to_copy(made):
     assert "rename" not in made.save(name=NEW) and row(NEW, False)["rename"] is None
 
 
+@pytest.mark.parametrize("window, choice", [("shared", "own"), ("again", "again")])
+def test_a_new_agent_in_the_same_file_can_have_a_new_name_too(made, window, choice):
+    pages(made.project, SHOPS)
+    if window == "shared":
+        (made.project.root / ".vcstage" / "made-agents.json").unlink()   # another computer made it
+    else:
+        del made.platform.agents[made.number]
+    made.write(name=NEW)
+    plan = made.project.plan("send", made.file)
+    assert plan["window"] == window
+    result = made.project.answer(plan, choice)
+    assert result["ok"] and result["rename"]["say"] == SAY
+    [one] = made.project.names()["agents"]
+    assert (one["agent_id"], one["name"], one["other_names"]) == (result["agent_id"], NEW, [OLD])
+    assert ask_page(OLD) == ask_page(None) == result["app_id"]
+
+
+@pytest.mark.parametrize("window, choice", [("shared", "own"), ("again", "again")])
+def test_the_old_name_of_another_agent_is_asked_there_too(made, window, choice):
+    write_list(made.project, *made.project.names()["agents"], entry(88, other_names=["小考"]), default=OLD)
+    pages(made.project, {"shop.html": "小考"})
+    if window == "shared":
+        (made.project.root / ".vcstage" / "made-agents.json").unlink()
+    else:
+        del made.platform.agents[made.number]
+    made.write(name="小考")
+    made.platform.sent.clear()
+    asked = made.nothing_changed(lambda: made.project.answer(made.project.plan("send", made.file), choice))
+    assert asked["plan"]["title"] == "還有網頁用這個舊名字"
+    done = made.project.answer(asked["plan"], "yes")
+    assert done["ok"] and ask_page("小考") == done["app_id"] and "other_names" not in by_name(made.project)[TEACHER]
+
+
 def test_the_first_name_comes_back(made):
     made.save(name=NEW)
     result = made.save(name=OLD)

@@ -326,32 +326,25 @@ def test_a_broken_record_stops_it(made):
     assert made.nothing_changed(made.plan)["code"] == "record_broken"
 
 
-# --- what other tickets make: nothing changes
+# --- another window comes first (test_shared_agent.py)
 
 
-NOT_READY = {
-    "the agent is gone": (lambda made: made.platform.agents.clear(), NEW),
-    "another agent has the number": (lambda made: made.agent.update(name="somebody_else"), NEW),
+OTHER_WINDOWS = {
+    "another agent": (lambda made: made.agent.update(name="somebody_else"), "other_agent", "again"),
+    "gone": (lambda made: made.platform.agents.clear(), "gone", "again"),
+    "another computer": (lambda made: (made.project.root / ".vcstage" / "made-agents.json").unlink(),
+                         "first_change", "shared"),
 }
 
 
-@pytest.mark.parametrize("change, fields", NOT_READY.values(), ids=NOT_READY.keys())
-def test_what_is_not_ready_changes_nothing(made, change, fields):
+@pytest.mark.parametrize("change, code, window", OTHER_WINDOWS.values(), ids=OTHER_WINDOWS.keys())
+def test_another_window_comes_first(made, change, code, window):
     plan = made.plan()
     change(made)
-    result = made.nothing_changed(lambda: made.save(plan, **fields))
-    assert result["code"] == "not_ready_yet" and "saved" not in result
+    assert made.nothing_changed(made.plan)["window"] == window
+    result = made.nothing_changed(lambda: made.save(plan, **NEW))
+    assert (result["code"], result["plan"]["window"], "saved" in result) == (code, window, False)
     assert result["message"].endswith("什麼都沒有改。")
-
-
-@pytest.mark.parametrize("change", [
-    lambda made: made.agent.update(name="somebody_else"),
-    lambda made: made.platform.agents.clear(),
-    lambda made: (made.project.root / ".vcstage" / "made-agents.json").unlink()],   # another computer made it
-    ids=["another agent", "gone", "another computer"])
-def test_the_window_does_not_open_when_another_window_comes_first(made, change):
-    change(made)
-    assert made.nothing_changed(made.plan)["code"] == "not_ready_yet"
 
 
 def test_the_same_change_on_both_sides_needs_no_question(made):

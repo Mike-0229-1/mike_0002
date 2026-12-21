@@ -35,14 +35,14 @@ MADE_STATES = {
     "other_space": ("還沒送出", "它在別的 Space。" + later("在這個 Space 再建立一個")),
     "not_sent": ("還沒送出", "Agent 設定寫好了，還沒有建立。"),
     "no_access": ("你的帳號看不到它", "請問組員，或換一個人聊。"),
-    "gone": ("平台上找不到", "它可能被刪掉了。" + later("重新建立")),
-    "other_agent": ("不是同一個", "平台上這個編號是另一個 agent。VCStage 不會動它。" + later("建立新的")),
-    "app_gone": ("現在不能聊天", "要先修好才能聊天。" + later("修好它")),
+    "gone": ("平台上找不到", "它可能被刪掉了。"),
+    "other_agent": ("不是同一個", "平台上這個編號是另一個 agent。VCStage 不會動它。"),
+    "app_gone": ("現在不能聊天", "要先修好才能聊天。"),
     "platform_changed": ("平台上改過了", "平台上的和你上次送出的不一樣。"),
     "half_updated": ("上次沒有更新成功", "已經存進專案，還沒更新到 Agent Builder。"),
     "tools_waiting": ("還沒接上工具", ""),   # the reason is in the notes
     "changed": ("有修改，還沒送出", "檔案改過，還沒更新到 Agent Builder。"),
-    "not_listed": ("還沒接上", "平台上有它，但是網頁還找不到它。" + later("接上")),
+    "not_listed": ("還沒接上", "平台上有它，但是網頁還找不到它。"),
     "latest": ("", ""),
 }
 CONNECTED_STATES = {
@@ -61,10 +61,14 @@ EDIT = ("修改", "edit")
 BUTTONS = {
     "not_sent": [("看內容並建立", "send")],
     "half": [("繼續", "send")],
+    "gone": [("重新建立", "send")],
+    "other_agent": [("建立新的", "send")],
+    "app_gone": [("修好它", "send")],
     "platform_changed": [("看差別", "send")],
     "half_updated": [("再試一次", "send"), EDIT],
     "tools_waiting": [("接上工具", "send"), EDIT],
     "changed": [("看差別並更新", "send"), EDIT],
+    "not_listed": [("接上", "send")],
     "latest": [EDIT],
 }
 # The buttons of a connected agent, as (text, do, want). want: agent_work.Asked. The first one is the main button.
@@ -94,6 +98,7 @@ class Row:
     app_id: int | None = None
     platform_name: str | None = None
     record: dict | None = None
+    only_copy: bool = False    # the project has no 建立記錄, so the record is the copy of this computer
     copy: dict | None = None   # of the record, from this computer
     work: dict | None = None   # its half-done work
     settings: Settings | None = None
@@ -158,7 +163,9 @@ def read_rows(place: Place, agents: dict | None) -> list[Row]:
             copied = next((entry for entry in agents["agents"] if same_agent(record, entry)), None)
             if copied:
                 entries[file] = copied
-        rows.append(made_row(place, file, settings.get(file), record, work.get(file), entries.get(file), agents))
+        row = made_row(place, file, settings.get(file), record, work.get(file), entries.get(file), agents)
+        row.only_copy = record is not None and file not in records
+        rows.append(row)
     mine = list(entries.values())
     return rows + [connected_row(entry) for entry in (agents or {"agents": []})["agents"] if entry not in mine]
 
@@ -349,6 +356,8 @@ def look(client, space: int, row: Row, apps: dict[int, dict], why_missing, my_to
         raise
     except NotFoundError:
         row.states.add("gone")
+        if row.only_copy and not row.listed:   # a member deleted it, and git took its files away
+            row.states.add("not_sent")
     except ForbiddenError:   # it can chat, but this account cannot read it
         if row.file is not None:
             row.notes.append(CANNOT_CHANGE)
