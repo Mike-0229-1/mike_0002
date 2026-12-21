@@ -160,11 +160,13 @@ function watchStage(){
   es.addEventListener("hello", e => {
     const v = Number(e.data);
     if (STAGE_SEEN !== null) loadToolsPage().then(showPage);   // VCStage may have started again, with a new port
+    if (STAGE_SEEN !== null) projectFilesChanged();   // and nobody knows what changed without a connection
     // a reconnect: the version may have changed while there was no connection
     if (STAGE_SEEN !== null && v > STAGE_SEEN) applyStageVersion(v);
     else STAGE_SEEN = v;   // the first connect, or a restarted server that counts from 0 again
   });
   es.addEventListener("change", e => applyStageVersion(Number(e.data)));
+  es.addEventListener("agents-change", () => projectFilesChanged());   // the stage does not reload
   // EventSource reconnects by itself after a server restart ("retry: 2000").
 }
 
