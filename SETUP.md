@@ -53,7 +53,7 @@ Space 和 agent 名單會存到 `agents.json`。這個專案做的 agent 寫在 
 先選一個 Space。一個專案只用一個 Space。下面的「Agent 設定」分成兩塊：
 
 - 上面是這個專案的 agent，也寫出每一個用在哪幾頁。不用自己選要用誰：網頁寫了誰的名字，就是在用誰。
-- 下面是「Space 裡其他的」，也就是這個 Space 裡其他的 agent。
+- 下面是「Space 裡其他的」，也就是這個 Space 裡其他的 agent。它一開始是收起來的，按標題就會打開。
 
 ### 做一個新的 agent
 
