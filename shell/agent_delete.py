@@ -8,7 +8,7 @@ When the agent cannot be deleted, it goes back into its App.
 
 from __future__ import annotations
 
-from . import agent_app, agent_delete_check, agent_files, agent_list, agent_shared, chat_partner
+from . import agent_app, agent_delete_check, agent_files, agent_list, agent_names, agent_shared, chat_partner
 from .agent_delete_check import numbers, read_agent
 from .agent_steps import LOOK_AGAIN_SECONDS, is_refusal
 from .agent_update import FirstChange, Mine, Missing, find_mine
@@ -51,6 +51,7 @@ def window(desk: Desk, work: dict, press, gone: bool, goes_on: bool = False) -> 
     agents, found, name = desk.agents(), desk.pages(), work["sent"]["name"]
     row = next((row for row in with_pages(read_rows(desk.place, agents), agents, found) if row.file == work["file"]), None)
     pages = row.pages if row else ()
+    same_name = any(one["name"] == name for one in agent_names.in_space(desk, work["space_id"]))
     partner = agents and chat_partner.find(desk.place, agents, remember=False)
     return Plan("delete", {
         "file": work["file"], "name": name, "platform_name": work["platform_name"], "agent_id": work["agent_id"],
@@ -58,6 +59,7 @@ def window(desk: Desk, work: dict, press, gone: bool, goes_on: bool = False) -> 
         "pages": [page.title for page in pages],
         "unclear": [one.page.title for one in found.unclear if one.page not in pages],
         "unnamed": len(row.unnamed_pages) if row else 0,
+        "number": work["agent_id"] if same_name else None,   # another agent has this name too
         "is_partner": bool(partner) and chat_partner.same_agent(partner, work),
     }, {"delete": press}, do="delete", kind="delete", place=desk.place, file=work["file"], name=name,
         seen={"agent_id": work["agent_id"]})

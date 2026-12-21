@@ -5,7 +5,7 @@ const MOST_PAGES = 5;
 
 WINDOWS.delete = {
   heading: () => working ? `正在刪除「${name}」`
-    : PLAN.gone && !PLAN.goes_on ? `要把「${name}」從專案拿掉嗎？` : PLAN.goes_on ? `要繼續刪除「${name}」嗎？` : `要刪掉「${name}」嗎？`,
+    : PLAN.gone && !PLAN.goes_on ? `要把${called()}從專案拿掉嗎？` : PLAN.goes_on ? `要繼續刪除${called()}嗎？` : `要刪掉${called()}嗎？`,
   get go(){ return !PLAN ? "刪掉它" : PLAN.goes_on ? "繼續刪除" : PLAN.gone ? "拿掉" : "刪掉它"; },
   working: "正在刪除…",
   cannot: "現在不能刪除",

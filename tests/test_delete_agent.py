@@ -267,6 +267,12 @@ def test_a_check_names_who_uses_it(made):
     assert "class_helper" in made.ask()["message"]
 
 
+def test_the_title_has_the_number_when_another_agent_has_the_same_name(made):
+    assert made.ask()["number"] is None
+    another(made, name=NAME)
+    assert made.ask()["number"] == made.number
+
+
 def test_an_agent_that_starts_to_use_it_during_the_checks_stops_it(made):
     """Somebody puts another agent into the App after the first look at it."""
     plan, seen = made.ask(), []
