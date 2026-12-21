@@ -22,7 +22,7 @@ The student ends a reply on the screen before the reply is done. The student's m
 _Avoid_: 取消, cancel, 中斷
 
 **對話清單** (Session list):
-All Sessions of the student in the selected App, newest first.
+The Sessions of the student with the 預設 agent, newest first. A 網頁提問 is never in it.
 _Avoid_: history list, 歷史紀錄
 
 **授權** (authorization):
@@ -46,8 +46,20 @@ One tool that the student owns in this project: one Python function that does on
 _Avoid_: MCP 工具 (that is a whole MCP server on the platform), Local Tool (that is a tool of VansPod), 外掛, plugin
 
 **Remote Agent**:
-The agent the student builds in Agent Builder, the one in the chat on the right. It runs on the platform, and it reaches the student's computer only through the Local Tools of vans-mcp-server and VansPod.
+An agent the student builds in Agent Builder. One project can use several. It runs on the platform, and it reaches the student's computer only through the Local Tools of vans-mcp-server and VansPod.
 _Avoid_: 平台 agent, App Agent, 你的 agent, AI ①
+
+**agent 名單** (agent list):
+The Remote Agents that this project can use. The student gives each one a name, and can add a purpose.
+_Avoid_: agent 設定檔, roster, App 清單 (that is all Apps of the Space)
+
+**預設 agent** (default agent):
+The one Remote Agent in the agent 名單 that the chat on the right uses. A 網頁提問 with no name also goes to it.
+_Avoid_: 主要 agent, 目前的 agent
+
+**網頁提問** (page question):
+One question from the student's page to one Remote Agent. The agent remembers nothing from an earlier 網頁提問, and the question is not in the 對話清單.
+_Avoid_: 網頁聊天, 對話, chat
 
 **Coding Agent**:
 The AI coding tool on the student's computer that writes the stage code for the student.

@@ -1,7 +1,13 @@
 // Agent settings, shown inside the chat dock: 4 steps.
-// Login, pick Space/App, authorize MCP Servers and API tools, test.
+// Login, pick the agents of this project, authorize MCP 工具 and API tools, test.
 
-const SET = {spaces: null, apps: null, appsFor: null, auth: null, loginMsg: "", selMsg: "",
+const SET = {spaces: null, auth: null, loginMsg: "",
+             apps: null, appsFor: null, appsErr: "",   // the Apps of the Space appsFor
+             list: null,   // the agent 名單 in agents.json; null = none yet
+             checks: [],   // can this account use the App of each saved agent (/api/agents/check)
+             rebuild: false,   // 重新建立名單 was clicked: the next 儲存 keeps the broken agents.json as a .bak file
+             drafts: [], dirty: false,   // step 2 as the student edits it; dirty: not saved yet
+             selMsg: "", selOk: false,
              revoke: null,   // {key: "mcp:3", busy}: the tool whose 撤銷授權 was clicked once; null = none
              revokeMsg: "",
              testState: "idle", testText: "", testErr: "",
@@ -36,22 +42,112 @@ function loginStep(){
     ${SET.loginMsg ? `<div class="msgline err">${esc(SET.loginMsg)}</div>` : ""}`);
 }
 
+// ---------- step 2: the agent 名單 (docs/design/page-question.md, section 5)
+// SET.drafts holds what the student sees and types. Only 儲存 writes agents.json.
+const draftOf = a => ({old_name: a.name, name: a.name, purpose: a.purpose, app_id: a.app_id, app_name: a.app_name,
+                       is_default: a.name === SET.list.default});
+// The agents of the saved list. In another Space they keep their names, and the student chooses an App for each one.
+const inSavedSpace = () => !!SET.list && String(SET.list.space_id) === String(SET.appsFor);
+const savedDrafts = () => !SET.list ? [] :
+  SET.list.agents.map(draftOf).map(d => inSavedSpace() ? d : {...d, app_id: null});
+const newDraft = app => ({old_name: null, name: app.name, purpose: "", app_id: app.id, app_name: app.name, is_default: false});
+
+function setDrafts(drafts){
+  SET.drafts = drafts;
+  if (drafts.length === 1) drafts[0].is_default = true;   // the only agent is the default
+}
+
+const isRenamed = d => d.old_name !== null && d.name.trim() !== d.old_name;
+const RENAME_NOTE = "網頁可能還在用舊名字，請 Coding Agent 一起改。";
+
+// What the platform says about the App of this agent. Only for a saved App, not for a new choice.
+const checkOf = d => inSavedSpace() && d.app_id !== null && SET.checks.find(c => c.app_id === d.app_id);
+const APP_PROBLEM = {no_access: "你的帳號不能用", not_found: "找不到這個 App"};
+
+function appProblem(d, i){
+  if (d.app_id === null) return `<div class="note">還沒有選 App。請選一個自己的 App。</div>`;
+  const check = checkOf(d);
+  if (!check) return "";
+  if (APP_PROBLEM[check.state])
+    return `<div class="note"><b>${APP_PROBLEM[check.state]}</b>。請選一個自己的 App 代替，名字和用途不用改。</div>`;
+  // The same id can be another App on another platform. It can also be a new name of the same App: only remind.
+  if (check.app_name && check.app_name !== d.app_name)
+    return `<div class="note">這個 App 在平台上叫「${esc(check.app_name)}」，名單裡寫的是「${esc(d.app_name)}」。請確認是不是同一個 App。
+      <button class="save ghost small" onclick="confirmApp(${i})">是同一個</button></div>`;
+  return "";
+}
+
+// An agent of the list can get another App. Its name stays, so the page code stays the same.
+function appPicker(d, i){
+  if (d.old_name === null || !SET.apps || !SET.apps.length) return "";
+  const known = SET.apps.some(app => app.id === d.app_id);
+  return `<div class="fld">App<select onchange="pickApp(${i}, this.value)">
+    ${known ? "" : `<option value="">請選擇</option>`}${SET.apps.map((app, n) =>
+      `<option value="${n}" ${app.id === d.app_id ? "selected" : ""}>${esc(app.name)}（${esc(app.id)}）</option>`).join("")}
+    </select></div>`;
+}
+
+// The fields of one agent. i is its place in SET.drafts.
+function agentFields(d, i){
+  const only = SET.drafts.length === 1;
+  return `<div class="agentfields">${appProblem(d, i)}${appPicker(d, i)}
+    <div class="fld">名字<input type="text" value="${esc(d.name)}" oninput="editDraft(${i}, 'name', this)"></div>
+    <div class="note" id="renamed-${i}" ${isRenamed(d) ? "" : "hidden"}>${RENAME_NOTE}</div>
+    <div class="fld">用途（建議填，Coding Agent 看用途選 agent）<input type="text" value="${esc(d.purpose)}"
+      placeholder="例：用海盜的口氣和客人聊天" oninput="editDraft(${i}, 'purpose', this)"></div>
+    <label class="pick"><input type="radio" name="f-default" onchange="pickDefault(${i})"
+      ${d.is_default ? "checked" : ""} ${only ? "disabled" : ""}>預設 agent（右邊聊天用這一個）</label></div>`;
+}
+
+function agentRows(){
+  const fieldsOf = wanted => SET.drafts.map((d, i) => wanted(d) ? agentFields(d, i) : "").join("");
+  const apps = SET.apps || [];   // no Apps: this account cannot use the Space
+  const rows = apps.map((app, n) => {
+    const fields = fieldsOf(d => d.app_id === app.id);
+    return `<li><label class="pick"><input type="checkbox" ${fields ? "checked" : ""}
+      onchange="toggleApp(${n}, this.checked)">${esc(app.name)}（${esc(app.id)}）</label>${fields}</li>`;
+  });
+  // An agent of the list whose App is not in this Space's App list stays, until the student takes it out.
+  const missing = [];
+  SET.drafts.forEach((d, i) => {
+    if (apps.some(app => app.id === d.app_id)) return;
+    missing.push(`<li><label class="pick"><input type="checkbox" checked onchange="removeDraft(${i})">${
+      d.app_id === null ? esc(d.name) : `${esc(d.app_name)}（${esc(d.app_id)}）`}</label>${agentFields(d, i)}</li>`);
+  });
+  return [...missing, ...rows].join("");   // the agents that need an App come first
+}
+
 function selectStep(){
-  const s = STATUS, locked = !s.logged_in;
-  const opts = (items, cur) => (items || []).map(i =>
-    `<option value="${esc(i.id)}" ${String(i.id) === String(cur) ? "selected" : ""}>${esc(i.name)}（${esc(i.id)}）</option>`).join("");
+  const s = STATUS, title = "選擇這個專案的 agent";
+  if (s.list_error && !SET.rebuild) return stepCard(2, title, `<p class="msgline err">${esc(s.list_error)}</p>
+    <p class="msgline">修好 <code>agents.json</code> 以後，按「重新讀取」。也可以${s.logged_in ? "" : "先登入，再"}按「重新建立名單」，重新選一次 agent。</p>
+    <div class="row" style="margin-top:10px"><button class="save ghost" onclick="rereadList()">重新讀取</button>
+      <button class="save ghost" onclick="startRebuild()" ${s.logged_in ? "" : "disabled"}>重新建立名單</button></div>`);
+  const locked = !s.logged_in;
   let body;
   if (locked) body = `<p>先完成第 1 步。</p>`;
   else if (SET.spaces === null) body = `<p class="meta">讀取中&hellip;</p>`;
   else if (!SET.spaces.length) body = `<p class="msgline err">這個帳號看不到任何 Space，請問老師群組授權。</p>`;
-  else body = `
-    <div class="fld">Space<select id="f-space" onchange="loadApps(this.value)">
-      <option value="">請選擇</option>${opts(SET.spaces, SET.appsFor ?? s.space_id)}</select></div>
-    <div class="fld">App（你的 agent）<select id="f-app">
-      <option value="">${SET.apps === null ? "先選 Space" : "請選擇"}</option>${opts(SET.apps, s.app_id)}</select></div>
-    <button class="save" onclick="doSelect()">儲存</button>
-    ${SET.selMsg ? `<div class="msgline ${SET.selMsg.startsWith("已") ? "okm" : "err"}">${esc(SET.selMsg)}</div>` : ""}`;
-  return stepCard(2, "選擇 Space 和 App", body, {locked, ok: !locked && s.space_id && s.app_id});
+  else {
+    const opts = SET.spaces.map(i =>
+      `<option value="${esc(i.id)}" ${String(i.id) === String(SET.appsFor) ? "selected" : ""}>${esc(i.name)}（${esc(i.id)}）</option>`);
+    body = `<div class="fld">Space<select id="f-space" onchange="pickSpace(this.value)">
+      <option value="">請選擇</option>${opts.join("")}</select></div>`;
+    if (SET.appsErr) body += `<div class="msgline err">${esc(SET.appsErr)}</div>`
+      + (SET.drafts.length ? `<ul class="agentlist">${agentRows()}</ul>` : "");   // only to look at: no 儲存
+    else if (SET.appsFor && SET.apps === null) body += `<p class="meta">讀取中&hellip;</p>`;
+    else if (SET.appsFor){
+      const rows = agentRows();
+      body += rows ? `<p>勾選這個專案要用的 agent，再給每一個取名字。</p><ul class="agentlist">${rows}</ul>
+        <button class="save" onclick="saveAgents()">儲存</button>`
+        : `<p>這個 Space 還沒有 App。請先在 Agent Builder 做一個 agent。</p>`;
+    }
+    if (SET.rebuild) body = `<div class="note">正在重新建立名單。按「儲存」以前，壞掉的 agents.json 不會變。儲存時，它會改名留著。
+      <button class="save ghost small" onclick="rereadList()">取消</button></div>${body}`;
+    if (SET.selMsg) body += `<div class="msgline ${SET.selOk ? "okm" : "err"}">${esc(SET.selMsg)}</div>`;
+  }
+  const problem = SET.checks.some(c => String(c.app_id) === s.app_id && APP_PROBLEM[c.state]);   // of the 預設 agent
+  return stepCard(2, title, body, {locked, ok: !locked && s.space_id && s.app_id && !problem});
 }
 
 // The state of one tool, from the server's check (docs/adr/0003):
@@ -119,7 +215,7 @@ function testStep(){
     `<div class="testout">${esc(SET.testText)}${running ? '<span class="caret"></span>' : ""}</div>
      ${SET.testErr ? `<div class="msgline err">${esc(SET.testErr)}</div>` : ""}`;
   return stepCard(4, "測試",
-    `<p>送出「請用一句話介紹你自己」，看看 agent 有沒有回答。</p>
+    `<p>送出「請用一句話介紹你自己」，看看預設 agent 有沒有回答。</p>
      <button class="save" onclick="doTest()" ${running || locked ? "disabled" : ""}>${running ? "等待回覆中…" : "送出測試訊息"}</button>${out}`,
     {locked, ok: SET.testState === "ok"});
 }
@@ -137,30 +233,58 @@ function renderSettings(){
     el.innerHTML = `<div class="card"><p>連不到本機程式。請確認終端機裡的程式還在執行，再按 F5 重新整理。</p></div>`;
     return;
   }
-  el.innerHTML =
-    loginStep() + selectStep() + authStep() + testStep() + doneCard();
+  if (!document.getElementById("set-1"))
+    el.innerHTML = [1, 2, 3, 4, 5].map(n => `<div id="set-${n}"></div>`).join("");
+  [loginStep, selectStep, authStep, testStep, doneCard].forEach((step, n) => {
+    const box = document.getElementById("set-" + (n + 1)), now = document.activeElement;
+    // Steps 3 and 4 can finish while the student types a name in step 2. Do not take that field away.
+    if (n === 1 && STATUS.logged_in && now && now.type === "text" && box.contains(now)) return;
+    box.innerHTML = step();
+  });
 }
 
 // Load whatever the current step needs, then render.
 async function refreshSettings(){
   await loadStatus();
   renderSettings();
-  if (!STATUS || !STATUS.logged_in) return;
+  if (!STATUS || !STATUS.logged_in || (STATUS.list_error && !SET.rebuild)) return;
   if (SET.spaces === null){
     const r = await getJSON("/api/spaces");
     if (!r.ok) return handleAuthFail(r);
     SET.spaces = r.data.spaces;
-    if (STATUS.space_id) await loadApps(STATUS.space_id, true);
-    renderSettings();
   }
+  if (!SET.dirty) await loadList();
+  renderSettings();
   if (STATUS.space_id && STATUS.app_id && !SET.auth) await loadAuth();
+}
+
+// Read agents.json again, and show it in step 2.
+async function loadList(){
+  const r = await getJSON("/api/agents");
+  if (!r.ok) return;
+  SET.list = r.data.list;
+  if (STATUS.space_id && (SET.apps === null || String(SET.appsFor) !== STATUS.space_id)) await loadApps(STATUS.space_id);
+  if (SET.dirty) return;   // the student changed something before this answer came
+  // An old project has no list: start with the App that its chat uses now.
+  const old = !SET.list && (SET.apps || []).find(app => String(app.id) === STATUS.app_id);
+  setDrafts(old ? [newDraft(old)] : savedDrafts());
+  if (SET.list) loadChecks();   // it asks the platform about each App: do not wait for it
+}
+
+async function loadChecks(){
+  const r = await getJSON("/api/agents/check");
+  SET.checks = r.ok ? r.data.agents : [];   // no answer: mark nothing
+  renderSettings();
 }
 
 function handleAuthFail(r){
   if (r.status === 401){ SET.loginMsg = r.data.error || "登入已失效，請重新登入。"; resetLoginData(); }
   refreshSettings();
 }
-function resetLoginData(){ SET.spaces = null; SET.apps = null; SET.appsFor = null; SET.auth = null; }
+function resetLoginData(){
+  Object.assign(SET, {spaces: null, apps: null, appsFor: null, appsErr: "", auth: null,
+                      list: null, checks: [], rebuild: false, drafts: [], dirty: false, selMsg: ""});
+}
 
 // The one login call, for the settings step and the dock's re-login card.
 // Returns the API answer; on success it resets the cached lists and STATUS.
@@ -197,27 +321,75 @@ async function doLogout(){
   onLoginChanged();
 }
 
-async function loadApps(spaceId, quiet){
-  SET.apps = null; SET.appsFor = spaceId;
-  if (!spaceId){ renderSettings(); return; }
-  if (!quiet) renderSettings();
+async function loadApps(spaceId){
+  SET.apps = null; SET.appsFor = spaceId; SET.appsErr = "";
+  if (!spaceId) return;
   const r = await getJSON("/api/apps?space_id=" + encodeURIComponent(spaceId));
-  if (!r.ok){ SET.selMsg = r.data.error || "讀不到 App。"; if (r.status === 401) return handleAuthFail(r); }
+  if (SET.appsFor !== spaceId) return;   // the student chose another Space before this answer came
+  if (r.status === 401) return handleAuthFail(r);
+  if (r.status === 403 || r.status === 404)
+    SET.appsErr = (r.status === 403 ? "你的帳號不能用這個 Space。" : "找不到這個 Space。") + "請在上面選自己的 Space，再幫每個 agent 選 App。";
+  else if (!r.ok) SET.appsErr = r.data.error || "讀不到 App。";
   else SET.apps = r.data.apps;
-  if (!quiet) renderSettings();
 }
 
-async function doSelect(){
-  const space = document.getElementById("f-space").value, app = document.getElementById("f-app").value;
-  if (!space || !app){ SET.selMsg = "請選 Space 和 App。"; renderSettings(); return; }
-  const r = await postJSON("/api/select", {space_id: Number(space), app_id: Number(app)});
-  SET.selMsg = r.ok ? "已儲存到 .env。" : (r.data.error || "儲存失敗。");
-  SET.auth = null;
+// The edits of step 2. They change only SET.drafts.
+async function pickSpace(spaceId){
+  SET.dirty = true; SET.selMsg = "";
+  const loading = loadApps(spaceId);
+  setDrafts(savedDrafts()); renderSettings();
+  await loading; renderSettings();
+}
+function changeDrafts(drafts){ SET.dirty = true; SET.selMsg = ""; setDrafts(drafts); renderSettings(); }
+function toggleApp(n, on){
+  const app = SET.apps[n], rest = SET.drafts.filter(d => d.app_id !== app.id);
+  if (!on) return changeDrafts(rest);
+  const saved = savedDrafts().filter(d => d.app_id === app.id   // a second click brings the saved name back
+    && !rest.some(other => other.old_name === d.old_name));   // not when that agent has another App now
+  if (rest.some(d => d.is_default)) saved.forEach(d => { d.is_default = false; });
+  changeDrafts([...rest, ...(saved.length ? saved : [newDraft(app)])]);
+}
+const changeDraft = (i, change) => changeDrafts(SET.drafts.map((d, n) => n === i ? {...d, ...change} : d));
+function pickApp(i, n){   // the name and the purpose stay
+  if (n !== "") changeDraft(i, {app_id: SET.apps[n].id, app_name: SET.apps[n].name});
+}
+const confirmApp = i => changeDraft(i, {app_name: checkOf(SET.drafts[i]).app_name});
+const removeDraft = i => changeDrafts(SET.drafts.filter((_, n) => n !== i));
+const pickDefault = i => changeDrafts(SET.drafts.map((d, n) => ({...d, is_default: n === i})));
+function editDraft(i, field, input){   // no render here: the student types in this field
+  SET.dirty = true; SET.drafts[i][field] = input.value;
+  SET.selMsg = ""; document.querySelector("#set-2 .msgline")?.remove();   // 已儲存 is not true any more
+  document.getElementById("renamed-" + i).hidden = !isRenamed(SET.drafts[i]);
+}
+
+async function saveAgents(){
+  if (document.activeElement) document.activeElement.blur();
+  const renamed = SET.drafts.some(isRenamed);
+  const chosen = SET.drafts.find(d => d.is_default);
+  const r = await postJSON("/api/agents", {space_id: Number(SET.appsFor), default: chosen ? chosen.name : "",
+    agents: SET.drafts.map(({is_default, ...agent}) => agent), rebuild: SET.rebuild});
+  SET.selOk = r.ok;
+  SET.selMsg = !r.ok ? r.data.error || "儲存失敗。" : "已儲存到 agents.json。" + (renamed ? RENAME_NOTE : "")
+    + (r.data.backup ? `壞掉的檔案留在 ${r.data.backup}。` : "");
+  if (r.ok){ SET.dirty = false; SET.auth = null; SET.rebuild = false; }
+  await syncAgent();   // the chat follows the new 預設 agent
   await refreshSettings();
-  onLoginChanged();
 }
 
-// The MCP Servers and API tools of this Space, and whether each authorization still works.
+// Show an empty step 2. The broken agents.json stays as it is until 儲存.
+async function startRebuild(){
+  Object.assign(SET, {rebuild: true, dirty: true, list: null, checks: [], drafts: [],
+                      apps: null, appsFor: null, appsErr: "", selMsg: ""});
+  await refreshSettings();
+}
+
+async function rereadList(){
+  SET.dirty = false; SET.rebuild = false; SET.selMsg = "";
+  await syncAgent();
+  await refreshSettings();
+}
+
+// The MCP 工具 and API tools of this Space, and whether each authorization still works.
 // The server checks each one on the platform, so this takes a few seconds.
 // "重新檢查" calls this again after the student authorized in the platform.
 async function loadAuth(btn){

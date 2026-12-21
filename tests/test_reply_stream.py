@@ -1,6 +1,6 @@
 """What the local HTTP API (/api/chat) sends to the browser for given platform events (VC-103).
 
-The platform is the real MitacClient with a fake requests.post. The fake response gives SSE lines
+The platform is the real MitacClient with a fake Session.post of requests. The fake response gives SSE lines
 from iter_lines, with event shapes from the platform (API docs v1.2.2, Ch.14): ADK events in
 camelCase, content.parts, partial, thought: true, and the event: line with the display mode.
 """
@@ -12,6 +12,7 @@ import time
 
 import pytest
 from clients import this_computer
+from fake_platform import SILENT, FakePlatform
 
 from shell import mitac, server
 
@@ -44,6 +45,11 @@ def event(parts, partial=False, mode="display", author="root_agent"):
     return [f"event: {mode}", "data: " + json.dumps(data, ensure_ascii=False), ""]
 
 
+@pytest.fixture(autouse=True)
+def no_agent_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "AGENTS_FILE", tmp_path / "agents.json")
+
+
 @pytest.fixture
 def platform(monkeypatch):
     """Log in with the real platform client. Set platform.lines to the SSE lines of the next reply."""
@@ -59,7 +65,7 @@ def platform(monkeypatch):
         requests: list = []
         bodies: list = []   # the JSON body of each run_sse request
 
-    def fake_post(url, **kw):
+    def fake_post(_http, url, **kw):
         Platform.requests.append(url)
         Platform.bodies.append(kw.get("json"))
         Platform.responses.append(FakeResponse(Platform.lines))
@@ -71,7 +77,7 @@ def platform(monkeypatch):
         resp.json = lambda: {"id": "test-session"}
         return resp
 
-    monkeypatch.setattr(mitac.requests, "post", fake_post)
+    monkeypatch.setattr(mitac.requests.Session, "post", fake_post)
     monkeypatch.setattr(mitac.requests, "request", fake_request)
     yield Platform
     server.STATE.client, server.STATE.chat_session = None, None
@@ -352,7 +358,7 @@ def stop(reply_id="r1"):
 
 def test_a_stop_ends_the_chat_stream_at_once_with_no_error_and_closes_the_platform_response(platform, monkeypatch):
     response = BlockingResponse(event([{"text": "一半"}], partial=True))
-    monkeypatch.setattr(mitac.requests, "post", lambda url, **kw: response)
+    monkeypatch.setattr(mitac.requests.Session, "post", lambda _http, url, **kw: response)
     thread, messages = chat_in_thread()
     assert response.waiting.wait(5)
 
@@ -405,7 +411,7 @@ def test_a_stop_for_an_earlier_reply_does_not_stop_the_next_reply(platform):
 
 def test_a_stop_does_not_touch_a_running_settings_test(platform, monkeypatch):
     response = BlockingResponse(event([{"text": "測試"}], partial=True))
-    monkeypatch.setattr(mitac.requests, "post", lambda url, **kw: response)
+    monkeypatch.setattr(mitac.requests.Session, "post", lambda _http, url, **kw: response)
     thread, messages = chat_in_thread("測試一下", test=True)
     assert response.waiting.wait(5)
 
@@ -466,3 +472,26 @@ def test_a_stop_ends_a_read_that_waits_on_a_real_socket():
         for conn in peers:
             conn.close()
         listener.close()
+
+
+def test_a_stop_ends_a_chat_reply_that_the_platform_did_not_start_yet(monkeypatch):
+    """The platform sends its header only with the first text, so an agent that thinks gives no response to close."""
+    monkeypatch.setenv("MITAC_SPACE_ID", "2")
+    monkeypatch.setenv("MITAC_APP_ID", "74")
+    thinking = FakePlatform()
+    thinking.reply = SILENT
+    monkeypatch.setattr(server.STATE, "client", thinking.client())
+    monkeypatch.setattr(server.STATE, "chat_session", "s1")
+    try:
+        thread, messages = chat_in_thread()
+        assert thinking.asked.wait(5)
+
+        started = time.monotonic()
+        assert stop().status_code == 200
+        thread.join(5)
+
+        assert thinking.closed.wait(5)
+        assert time.monotonic() - started < 1
+        assert messages == []   # no error and no done
+    finally:
+        thinking.stop()

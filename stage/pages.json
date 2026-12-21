@@ -1,3 +1,4 @@
 [
-  {"title": "舞台", "file": "index.html", "icon": "home"}
+  {"title": "舞台", "file": "index.html", "icon": "home"},
+  {"title": "問 agent 範例", "file": "agent-example.html", "icon": "chat"}
 ]

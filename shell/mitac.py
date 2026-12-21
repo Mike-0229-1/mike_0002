@@ -29,10 +29,12 @@ from __future__ import annotations
 
 import json
 import socket
+import threading
 import uuid
 from typing import Callable, Iterator
 
 import requests
+from requests.adapters import HTTPAdapter
 
 # 要授權的兩種工具：(connectable 回應裡的組名, 授權連結, 撤銷授權的路徑)。平台把 API 工具叫做 "w1"。
 # 撤銷是軟刪除，而且冪等：沒有授權也回 204。
@@ -79,6 +81,14 @@ class NotFoundError(MitacError):
     """404：找不到，例如 Space 已經刪掉。"""
 
 
+class TooManyError(MitacError):
+    """429：太多人同時用。seconds 是平台說要等的秒數，沒有說時是 None。"""
+
+    def __init__(self, message: str, seconds: int | None = None):
+        super().__init__(message)
+        self.seconds = seconds
+
+
 class NetworkError(MitacError):
     """連不到伺服器。"""
 
@@ -113,6 +123,14 @@ class ReplyStream:
     def close(self) -> None:
         self.closed = True
         self._on_close()
+
+
+def json_body(resp: requests.Response):
+    """The JSON of a response, or None when the body is not JSON."""
+    try:
+        return resp.json()
+    except ValueError:
+        return None
 
 
 def connect_links(base: str, connectable: dict) -> dict:
@@ -262,7 +280,11 @@ class MitacClient:
         if resp.status_code == 404:
             raise NotFoundError("找不到（404）。")
         if resp.status_code >= 400:
-            raise MitacError(f"伺服器回傳錯誤 {resp.status_code}：{resp.text[:200]}")
+            message = f"伺服器回傳錯誤 {resp.status_code}：{resp.text[:200]}"
+            if resp.status_code == 429:
+                wait = resp.headers.get("Retry-After", "")   # 秒數，或一個日期。日期不用
+                raise TooManyError(message, int(wait) if wait.isdecimal() else None)
+            raise MitacError(message)
 
     # --- Ch.3
     def login(self, email: str, password: str) -> str:
@@ -302,16 +324,17 @@ class MitacClient:
         return self._request("GET", "/api/v1/spaces").json().get("spaces", [])
 
     def list_apps(self, space_id: int) -> list[dict]:
-        return self._request("GET", f"/api/v1/spaces/{space_id}/apps").json().get("apps", [])
+        data = json_body(self._request("GET", f"/api/v1/spaces/{space_id}/apps"))
+        apps = data.get("apps") if isinstance(data, dict) else None
+        if not isinstance(apps, list) or not all(isinstance(app, dict) and {"id", "name"} <= app.keys() for app in apps):
+            raise MitacError("平台回傳的 App 清單格式不對。")
+        return apps
 
     # --- Ch.8：這個 Space 裡要使用者自己授權的 MCP Server 和 API 工具，以及這個帳號授權過沒有。
     # 回應：{"w1": [{"server_id", "server_name", "connected"}], "mcp": [...]}
     def list_connectable(self, space_id: int) -> dict:
         resp = self._request("GET", "/api/v1/identity/oauth/connectable", params={"space_id": space_id})
-        try:
-            data = resp.json()
-        except ValueError:
-            data = None
+        data = json_body(resp)
         if not isinstance(data, dict):
             raise MitacError("平台回傳的授權清單格式不對。")
         return data
@@ -331,12 +354,24 @@ class MitacClient:
         data = self._request("GET", f"{self._sessions_path(space_id, app_id)}/{session_id}/events").json()
         return chat_history(data.get("events") or [])
 
-    def create_session(self, space_id: int, app_id: int, name: str) -> str:
-        resp = self._request(
+    def create_session(self, space_id: int, app_id: int, name: str, session_id: str | None = None) -> str:
+        """session_id：自己指定 ID。網頁提問用 page- 開頭的 ID（docs/adr/0008）。"""
+        wanted = session_id or f"stage-{uuid.uuid4().hex[:12]}"
+        data = json_body(self._request(
             "POST", self._sessions_path(space_id, app_id),
-            json={"session_id": f"stage-{uuid.uuid4().hex[:12]}", "session_name": name},
-        )
-        return resp.json()["id"]
+            json={"session_id": wanted, "session_name": name},
+        ))
+        made = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(made, str) or not made:
+            def delete() -> None:
+                try:
+                    self.delete_session(space_id, app_id, wanted)
+                except MitacError:
+                    pass   # the error below is the one that counts
+            # The platform may have made it. In the background: the student does not wait for the delete.
+            threading.Thread(target=delete, daemon=True).start()
+            raise MitacError("平台回傳的 Session 格式不對。")
+        return made
 
     def delete_session(self, space_id: int, app_id: int, session_id: str) -> None:
         self._request("DELETE", f"{self._sessions_path(space_id, app_id)}/{session_id}")
@@ -379,22 +414,32 @@ class MitacClient:
             "new_message": {"role": "user", "parts": message_parts(text, after_stop)},
             "streaming": True,
         }
+        sockets: list[socket.socket] = []
         responses: list[requests.Response] = []
 
+        def connected(sock: socket.socket) -> None:
+            sockets.append(sock)
+            if stream.closed:   # 連線的時候，close() 來了：問題還沒有送出，所以不要送
+                raise ConnectionAbortedError("close() 已經呼叫過")
+
         def close() -> None:
+            for sock in sockets:
+                shutdown_socket(sock)   # 先做這一步：在 Windows，只有 resp.close() 會等讀取結束
             for resp in responses:
-                shutdown_socket(resp)   # 先做這一步：在 Windows，只有 resp.close() 會等讀取結束
                 resp.close()
 
         def items() -> Iterator[dict]:
             try:
-                resp = requests.post(
-                    f"{self.base}/api/v1/spaces/{space_id}/apps/{app_id}/run_sse",
-                    headers=self.headers,
-                    json=payload,
-                    stream=True,
-                    timeout=(30, 300),
-                )
+                with requests.Session() as http:   # 和 requests.post 一樣，但是記住 socket
+                    for scheme in ("http://", "https://"):
+                        http.mount(scheme, SocketAdapter(connected))
+                    resp = http.post(
+                        f"{self.base}/api/v1/spaces/{space_id}/apps/{app_id}/run_sse",
+                        headers=self.headers,
+                        json=payload,
+                        stream=True,
+                        timeout=(30, 300),
+                    )
             except requests.RequestException as e:
                 raise NetworkError(f"連不到伺服器 {self.base}：{e.__class__.__name__}") from e
             responses.append(resp)
@@ -413,20 +458,41 @@ class MitacClient:
         return stream
 
 
-def shutdown_socket(resp) -> None:
-    """結束一個已經在等這個回應的讀取，從別的 thread 呼叫也可以。
+class SocketAdapter(HTTPAdapter):
+    """每次連上平台時，在送出要求以前呼叫 on_connect(socket)。
 
-    在 Windows，從別的 thread 呼叫 resp.close() 會等那個讀取結束，shutdown() 也叫不醒它。
+    平台等到第一段回答才送出 header（Ch.14），在那以前 requests 不會給我們回應。
+    agent 想很久時，只有這個 socket 可以用來關掉連線。"""
+
+    def __init__(self, on_connect: Callable[[socket.socket], None]):
+        super().__init__()
+        self._on_connect = on_connect
+
+    def get_connection_with_tls_context(self, *args, **kw):
+        pool, on_connect = super().get_connection_with_tls_context(*args, **kw), self._on_connect
+
+        class Connection(pool.ConnectionCls):
+            def connect(self):
+                super().connect()
+                on_connect(self.sock)   # HTTPS 時，這是握手以後的 SSLSocket
+
+        pool.ConnectionCls = Connection
+        return pool
+
+
+def shutdown_socket(sock: socket.socket) -> None:
+    """結束一個正在用這個 socket 的讀取，從別的 thread 呼叫也可以。還在等 header 時也可以。
+
+    在 Windows，從別的 thread 呼叫 Response.close() 會等那個讀取結束，shutdown() 也叫不醒它。
     關掉作業系統的 socket 才叫得醒它。在 Linux，shutdown() 就叫得醒它（VC-106）。所以兩個都做。
     先 detach()，之後 Python 才不會再關一次同一個 socket 編號。
-    回應沒有開著的 socket（例如測試裡的假回應）就什麼都不做。
+    socket 已經關了就什麼都不做。
 
     HTTPS 的 sock 是 ssl.SSLSocket。它沒有自己的 detach()，用的是 socket.socket.detach()：
     只把物件標成已關閉，交出編號，不做 TLS 的關閉握手，所以不會卡住。
     SSLSocket.shutdown() 也先放掉 TLS 物件，所以正在等的讀取醒來時，只會丟 OSError 或 ValueError，
     ReplyStream 把 close() 之後的錯誤當成正常結束。"""
-    sock = getattr(getattr(getattr(resp, "raw", None), "connection", None), "sock", None)
-    if sock is None or sock.fileno() == -1:
+    if sock.fileno() == -1:
         return
     try:
         sock.shutdown(socket.SHUT_RDWR)

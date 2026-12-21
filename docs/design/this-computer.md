@@ -72,11 +72,11 @@ VC-368 只使用 `shell/this_computer.py`，不改它。
 |---|---|
 | 狀態 | `GET /api/status`、`GET /api/connection` |
 | 登入和登出 | `POST /api/login`、`POST /api/logout` |
-| 選 Space 和 App | `GET /api/spaces`、`GET /api/apps`、`POST /api/select` |
+| 選 Space 和 App | `GET /api/spaces`、`GET /api/apps` |
 | 授權和撤銷授權 | `GET /api/oauth_links`、`POST /api/oauth_revoke` |
 | 對話清單 | `GET /api/sessions`、`POST /api/session/open`、`POST /api/session/new`、`POST /api/session/delete` |
 | 聊天和停止 | `POST /api/chat`、`POST /api/chat/stop` |
-| 網頁提問和 agent 名單（VC-368） | `POST /api/agent/ask`，以及讀寫名單的入口。VC-368 會用名單的入口取代 `POST /api/select` |
+| 網頁提問和 agent 名單（VC-368） | `POST /api/agent/ask`、`GET /api/agents`、`POST /api/agents`、`GET /api/agents/check` |
 
 VCStage 不提供 `/openapi.json`，因為專案用不到它。
 

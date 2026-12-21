@@ -1,7 +1,8 @@
 """殼層（後端）：FastAPI 路由。可以改；改完重新執行 uv run app 才會生效。
 
 啟動：uv run app      （選項：--host 0.0.0.0、--port 8790、--no-browser）
-密碼和 token 只放在記憶體（STATE），不寫檔。.env 只寫 Base URL、Email、Space ID、App ID。
+密碼和 token 只放在記憶體（STATE），不寫檔。.env 只寫 Base URL 和 Email。
+這個專案的 agent 寫在 agents.json（shell/agent_list.py）。
 """
 
 from __future__ import annotations
@@ -19,20 +20,23 @@ from pathlib import Path
 
 import uvicorn
 from dotenv import load_dotenv, set_key
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
-from . import db
+from . import agent_list, db, page_question, page_question_cleanup
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
+from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError, WaitingPage
+from .stage_version import QuestionHold, StageVersion
 from .this_computer import ThisComputerOnly
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
 STAGE = ROOT / "stage"
 ENV_FILE = ROOT / ".env"
+AGENTS_FILE = ROOT / "agents.json"
 DEFAULT_PORT = 8790
 POLL_SECONDS = 1.0
 
@@ -52,6 +56,7 @@ class State:
 
     client = None
     chat_session: str | None = None
+    chat_session_app: tuple | None = None   # (chat_session, the ids of its App): another App drops the Session
     # 停止 (docs/adr/0005). The browser gives each reply in the Session a reply_id, and 停止 sends the same id.
     # Not the settings test: it has no reply_id.
     reply: tuple[str, object] | None = None   # (reply_id, reply stream) of the reply that runs now
@@ -80,10 +85,70 @@ def require_client():
 
 
 def require_ids() -> tuple[int, int]:
-    space, app_id = env("MITAC_SPACE_ID"), env("MITAC_APP_ID")
+    """The Space and the App of the 預設 agent. Each call reads agents.json again."""
+    agents = read_agents()
+    if agents:
+        agent = agent_list.default_agent(agents)
+        if agent["app_id"] is None:
+            raise HTTPException(400, f"「{agent['name']}」還沒有選 App，請到「Agent 設定」選一個。")
+        return agents["space_id"], agent["app_id"]
+    space, app_id = env("MITAC_SPACE_ID"), env("MITAC_APP_ID")   # an old project: no agent 名單 yet
     if not space or not app_id:
-        raise HTTPException(400, "還沒選 Space 和 App，請打開「Agent 設定」完成第 2 步。")
+        raise HTTPException(400, "還沒有選 agent，請打開「Agent 設定」完成第 2 步。")
     return int(space), int(app_id)
+
+
+def read_agents() -> dict | None:
+    """The agent 名單, or None when the project has none. A broken one is a 400, and .env does not take its place."""
+    try:
+        return agent_list.load(AGENTS_FILE)
+    except agent_list.BrokenFile as e:
+        raise HTTPException(400, f"agent 名單（agents.json）壞了：{e}。請打開「Agent 設定」。")
+
+
+def default_problem(status: int) -> str:
+    """Why the 預設 agent does not work, when the platform answered 403 or 404 for its App."""
+    try:
+        agents = agent_list.load(AGENTS_FILE)
+    except agent_list.BrokenFile:   # it broke after the call started
+        agents = None
+    if agents:
+        name = agent_list.default_agent(agents)["name"]
+        reason = f"你的帳號不能用「{name}」" if status == 403 else f"找不到「{name}」的 App"
+    else:   # an old project with no agent 名單
+        reason = "你的帳號不能用現在的 App" if status == 403 else "找不到現在的 App"
+    return f"{reason}，請到「Agent 設定」換成自己的 App。"
+
+
+def call_default(fn, *args):
+    """call() for a call where a 403 or a 404 can only mean the App of the 預設 agent, not one Session."""
+    try:
+        return call(fn, *args)
+    except HTTPException as e:
+        if e.status_code not in (403, 404):
+            raise
+        raise HTTPException(e.status_code, default_problem(e.status_code))
+
+
+def apps_of_project() -> list[tuple[int, int]]:
+    """The Space and the App of each agent in the agent 名單, or the one App of .env when there is no list."""
+    agents = read_agents()
+    if agents is None:
+        return [require_ids()]
+    return [(agents["space_id"], agent["app_id"]) for agent in agents["agents"] if agent["app_id"] is not None]
+
+
+def chat_ids() -> tuple[int, int]:
+    """require_ids() for the chat on the right. It drops the open Session when the 預設 agent has another App now."""
+    ids = require_ids()
+    session_id, session_ids = STATE.chat_session_app or (None, None)
+    if session_id == STATE.chat_session and session_ids != ids:
+        STATE.chat_session = None
+    return ids
+
+
+def use_session(session_id: str, ids: tuple[int, int]) -> None:
+    STATE.chat_session, STATE.chat_session_app = session_id, (session_id, ids)
 
 
 def call(fn, *args):
@@ -107,7 +172,8 @@ def call(fn, *args):
 # The watcher polls about once a second. After an agent reply the page also asks
 # /api/stage/check, which looks at stage/ at once. Both share one version number,
 # so the page shows each change once, whichever report comes first.
-STAGE_VERSION = 0
+# During a 網頁提問 the new number waits (stage_version.py).
+STAGE_VERSION = StageVersion()
 STAGE_LAST: dict = {}
 STAGE_LOCK = threading.Lock()
 
@@ -130,14 +196,14 @@ def stage_snapshot() -> dict:
 
 
 def check_stage() -> int:
-    """Compare stage/ with the last snapshot. Bump the version when anything changed."""
-    global STAGE_VERSION, STAGE_LAST
+    """Compare stage/ with the last snapshot. Bump the version when anything changed. Return the published one."""
+    global STAGE_LAST
     with STAGE_LOCK:
         now = stage_snapshot()
         if now != STAGE_LAST:
             STAGE_LAST = now
-            STAGE_VERSION += 1
-        return STAGE_VERSION
+            STAGE_VERSION.files_changed()
+        return STAGE_VERSION.published()
 
 
 # --- database watcher: the stage watcher skips app.db. A change of its change time
@@ -184,7 +250,28 @@ async def lifespan(_app):
     task.cancel()
 
 
+class AnswerSent:
+    """ASGI middleware: tells STAGE_VERSION when the response of a 網頁提問 was sent, also after an error.
+
+    agent_ask cannot see this moment, because the response leaves after it returns."""
+
+    def __init__(self, app):
+        self._app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope["path"] != "/api/agent/ask":
+            await self._app(scope, receive, send)
+            return
+        hold = QuestionHold(STAGE_VERSION)
+        scope.setdefault("state", {})["hold"] = hold   # request.state.hold
+        try:
+            await self._app(scope, receive, send)
+        finally:
+            hold.answer_sent()
+
+
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(AnswerSent)
 # Each entry below accepts only this computer, except the open list in this_computer.py (docs/adr/0007).
 app.add_middleware(ThisComputerOnly)
 
@@ -208,24 +295,37 @@ def index():
 # --- status / settings
 @app.get("/api/status")
 def status():
-    c = STATE.client
+    c, list_error, agent = STATE.client, None, ""
+    try:
+        agents = read_agents()
+        agent = agents["default"] if agents else ""
+        space, app_id = ((agents["space_id"], agent_list.default_agent(agents)["app_id"]) if agents
+                         else (env("MITAC_SPACE_ID"), env("MITAC_APP_ID")))
+    except HTTPException as e:
+        space, app_id, list_error = "", "", e.detail
     return {
         "mock": MOCK,
         "logged_in": bool(c and c.token),
         "base_url": env("MITAC_BASE_URL"),
         "email": env("MITAC_EMAIL"),
-        "space_id": env("MITAC_SPACE_ID"),
-        "app_id": env("MITAC_APP_ID"),
+        "space_id": str(space),   # of the 預設 agent
+        "app_id": "" if app_id is None else str(app_id),
+        "agent": agent,   # the name of the 預設 agent, "" without an agent 名單
+        "list_error": list_error,   # why agents.json cannot be used, or None
     }
 
 
 @app.get("/api/connection")
 def connection():
     """連線狀態：現在問一次平台和選好的 App。/api/status 只看記憶體，這裡才真的連線。"""
-    c, space, app_id = STATE.client, env("MITAC_SPACE_ID"), env("MITAC_APP_ID")
-    if not (c and c.token and space and app_id):
+    c = STATE.client
+    try:
+        space, app_id = require_ids()
+    except HTTPException:   # no agent chosen yet, or a broken agent 名單
         return {"state": "setup"}
-    state = c.check_connection(int(space), int(app_id))
+    if not (c and c.token):
+        return {"state": "setup"}
+    state = c.check_connection(space, app_id)
     if state == "relogin":
         STATE.client, STATE.chat_session = None, None
     return {"state": state}
@@ -246,6 +346,7 @@ def login(body: LoginBody):
     call(client.login, body.email.strip(), body.password)
     STATE.client, STATE.chat_session = client, None
     save_env(MITAC_BASE_URL=base, MITAC_EMAIL=body.email.strip())  # 不存密碼
+    page_question_cleanup.start(client, apps_of_project)
     return {"ok": True}
 
 
@@ -270,16 +371,85 @@ def apps(space_id: int):
     return {"apps": call(c.list_apps, space_id)}
 
 
-class SelectBody(BaseModel):
+class AgentBody(BaseModel):
+    name: str
+    purpose: str = ""
+    app_id: int | None
+    app_name: str
+    old_name: str | None = None   # the name in agents.json now; None for a new agent
+
+
+class AgentsBody(BaseModel):
     space_id: int
-    app_id: int
+    default: str
+    agents: list[AgentBody]
+    rebuild: bool = False   # the student chose 重新建立名單: a broken agents.json becomes a .bak file
 
 
-@app.post("/api/select")
-def select(body: SelectBody):
-    save_env(MITAC_SPACE_ID=body.space_id, MITAC_APP_ID=body.app_id)
-    STATE.chat_session = None
-    return {"ok": True}
+@app.get("/api/agents")
+def agents():
+    """The agent 名單 for Agent 設定第 2 步. list is None when there is none, and also when it is broken (error)."""
+    try:
+        return {"list": read_agents(), "error": None}
+    except HTTPException as e:
+        return {"list": None, "error": e.detail}
+
+
+@app.post("/api/agents")
+def save_agents(body: AgentsBody):
+    """Agent 設定第 2 步：存 agent 名單。"""
+    try:
+        backup = agent_list.save(AGENTS_FILE, body.space_id, body.default,
+                                 [agent.model_dump() for agent in body.agents], rebuild=body.rebuild)
+    except agent_list.BrokenFile as e:
+        raise HTTPException(400, f"沒有儲存，因為現在的 agents.json 壞了：{e}。請先修好這個檔案，或按「重新建立名單」。")
+    except agent_list.BadList as e:
+        raise HTTPException(400, f"沒有儲存：{e}。")
+    except OSError as e:
+        raise HTTPException(500, f"寫不了 agents.json（{e.strerror}）。請關掉正在使用這個檔案的程式，再試一次。")
+    # Without this, a project that loses its agents.json would go back to the old App in silence.
+    if env("MITAC_SPACE_ID") or env("MITAC_APP_ID"):
+        save_env(MITAC_SPACE_ID="", MITAC_APP_ID="")
+    return {"ok": True, "backup": backup.name if backup else None}
+
+
+@app.get("/api/agents/check")
+def check_agents():
+    """Can this account use the App of each agent (docs/design/page-question.md, section 4.2)?
+    state: ok | no_access | not_found | no_app | unknown. app_name is the name on the platform now, or None."""
+    c = require_client()
+    agents = read_agents()
+    if not agents:
+        return {"agents": []}
+    space, closed, names = agents["space_id"], None, {}
+    try:
+        names = {item["id"]: item["name"] for item in call(c.list_apps, space)}
+    except HTTPException as e:
+        if e.status_code not in (403, 404):
+            raise
+        closed = "no_access" if e.status_code == 403 else "not_found"   # the whole Space
+
+    def state_of(app_id: int | None) -> str:
+        if app_id is None:
+            return "no_app"
+        return closed or ("ok" if app_id in names else missing_app_state(c, space, app_id))
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        states = list(pool.map(state_of, [agent["app_id"] for agent in agents["agents"]]))
+    return {"agents": [{"name": agent["name"], "app_id": agent["app_id"], "state": state,
+                        "app_name": names.get(agent["app_id"])}
+                       for agent, state in zip(agents["agents"], states)]}
+
+
+def missing_app_state(client, space: int, app_id: int) -> str:
+    """Why the App list of this account does not have this App. Only a 403 tells that the App is there."""
+    try:
+        call(client.list_sessions, space, app_id)
+    except HTTPException as e:
+        if e.status_code == 401:
+            raise
+        return {403: "no_access", 404: "not_found"}.get(e.status_code, "unknown")
+    return "not_found"
 
 
 @app.get("/api/oauth_links")
@@ -294,7 +464,7 @@ def oauth_links():
         if e.status_code == 403:
             raise HTTPException(403, "這個帳號不是這個 Space 的成員，看不到要授權的工具。請問老師。")
         if e.status_code == 404:
-            raise HTTPException(404, "找不到這個 Space。請回到第 2 步，重新選擇 Space 和 App。")
+            raise HTTPException(404, "找不到這個 Space。請回到第 2 步，重新選擇 Space 和 agent。")
         raise
     links = connect_links(c.base, data)
     checks = [(item, c.check_mcp if kind == "mcp" else c.check_api) for kind in links for item in links[kind]]
@@ -334,6 +504,11 @@ def check_one(run_check, space: int, item_id: int) -> dict:
 
 
 # --- chat
+# The platform gives the same 404 when only the Session is gone and when the App is deleted.
+SESSION_OR_APP_GONE = ("找不到這個對話，也可能是預設 agent 的 App 已經不在了。請按「新對話」再試一次。"
+                       "還是不行時，請到「Agent 設定」換成自己的 App。")
+
+
 def sse(obj: dict) -> str:
     return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
 
@@ -364,6 +539,10 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
         yield sse({"error": str(e), "code": "auth"})
     except NetworkError as e:
         yield sse({"error": str(e), "code": "network"})
+    except ForbiddenError:
+        yield sse({"error": default_problem(403), "code": "config"})
+    except NotFoundError:   # the Session of the settings test is new, so there only the App can be gone
+        yield sse({"error": default_problem(404) if throwaway else SESSION_OR_APP_GONE, "code": "config"})
     except MitacError as e:
         yield sse({"error": str(e), "code": "agent"})
     finally:
@@ -380,7 +559,8 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
 
 
 def error_stream(e: HTTPException) -> StreamingResponse:
-    code = {401: "auth", 400: "config", 502: "network"}.get(e.status_code, "agent")
+    # 403 and 404: this account cannot use the App of the 預設 agent
+    code = {401: "auth", 400: "config", 403: "config", 404: "config", 502: "network"}.get(e.status_code, "agent")
     return StreamingResponse(iter([sse({"error": e.detail, "code": code})]), media_type="text/event-stream")
 
 
@@ -406,17 +586,19 @@ class SessionBody(BaseModel):
 @app.get("/api/sessions")
 def sessions():
     c = require_client()
-    space, app_id = require_ids()
-    return {"sessions": call(c.list_sessions, space, app_id), "current": STATE.chat_session}
+    space, app_id = chat_ids()
+    found = call_default(c.list_sessions, space, app_id)
+    # 不給臨時 Session：右邊會打開最新的 Session，可能剛好是網頁提問的（docs/adr/0008）
+    return {"sessions": [s for s in found if not s["id"].startswith(PAGE_PREFIX)], "current": STATE.chat_session}
 
 
 @app.post("/api/session/open")
 def open_session(body: SessionBody):
     """接著一個舊的 Session 聊。回傳它的對話記錄。"""
     c = require_client()
-    space, app_id = require_ids()
+    space, app_id = chat_ids()
     messages = call(c.session_history, space, app_id, body.session_id)
-    STATE.chat_session = body.session_id
+    use_session(body.session_id, (space, app_id))
     return {"messages": messages}
 
 
@@ -429,7 +611,7 @@ def new_session():
 @app.post("/api/session/delete")
 def delete_session(body: SessionBody):
     c = require_client()
-    space, app_id = require_ids()
+    space, app_id = chat_ids()
     call(c.delete_session, space, app_id, body.session_id)
     if STATE.chat_session == body.session_id:
         STATE.chat_session = None
@@ -440,15 +622,15 @@ def delete_session(body: SessionBody):
 def chat(body: ChatBody):
     try:
         c = require_client()
-        space, app_id = require_ids()
+        space, app_id = chat_ids()
         after_stop = body.after_stop and not body.test   # no note for the settings test
         if body.test:
-            session_id = call(c.create_session, space, app_id, "設定測試")
+            session_id = call_default(c.create_session, space, app_id, "設定測試")
         else:
             if not STATE.chat_session:
                 after_stop = False   # no note for the first message of a new Session
                 name = " ".join(body.message.split())[:SESSION_NAME_LEN] or "舞台對話"
-                STATE.chat_session = call(c.create_session, space, app_id, name)
+                use_session(call_default(c.create_session, space, app_id, name), (space, app_id))
             session_id = STATE.chat_session
     except HTTPException as e:
         return error_stream(e)
@@ -473,6 +655,75 @@ def chat_stop(body: StopBody):
     return {"ok": True}
 
 
+# --- 網頁提問（docs/adr/0008）：stage/agent.js 呼叫這裡。流程在 page_question.py。
+class AskBody(BaseModel):
+    question: str = ""
+    agent: str | None = None
+
+    @field_validator("agent", mode="before")
+    @classmethod
+    def name_as_text(cls, agent):
+        """{agent: 5} asks for the name "5", so the page gets agent_not_found and not the 422 of FastAPI."""
+        return None if agent is None else str(agent)
+
+
+def agents_for_question() -> dict | None:
+    try:
+        return read_agents()
+    except HTTPException as e:
+        raise PageQuestionError("list_broken", e.detail)
+
+
+def agent_for_question(client, agents: dict | None, name: str | None) -> tuple[str | None, int, int]:
+    """這次要問的 Remote Agent：(名字, Space, App)。沒寫名字時是預設 agent。不可以偷偷換成別的。"""
+    if agents is None:   # 舊專案：只有 .env 的 App，它沒有名字，所以不可以用它代替網頁寫的名字
+        if name is not None:
+            raise PageQuestionError("no_list")
+        try:
+            return None, *require_ids()
+        except HTTPException:
+            raise PageQuestionError("no_list")
+    agent = agent_list.default_agent(agents) if name is None else agent_list.find(agents, name)
+    if agent is None:
+        raise page_question.agent_not_found(client, agents, name.strip())
+    if agent["app_id"] is None:
+        raise PageQuestionError("agent_no_app", f"「{agent['name']}」還沒有選 App，請到「Agent 設定」選一個。")
+    return agent["name"], agents["space_id"], agent["app_id"]
+
+
+@app.post("/api/agent/ask")
+async def agent_ask(body: AskBody, request: Request):
+    page = WaitingPage(request.is_disconnected)
+    if not body.question.strip():
+        raise PageQuestionError("empty_question")
+    c = STATE.client
+    if not c or not c.token:
+        raise PageQuestionError("not_logged_in")
+    agents = await page.run(agents_for_question)   # a read of the file can wait for another program
+    name, space, app_id = await page.run(agent_for_question, c, agents, body.agent)
+    try:
+        answer = await page_question.ask(c, space, app_id, body.question, page, request.state.hold.start)
+    except PageQuestionError as e:
+        if e.code == "not_logged_in" and STATE.client is c:   # 等回答時，學生可能已經重新登入
+            STATE.client, STATE.chat_session = None, None
+        if name is not None and e.code == "agent_no_access":
+            raise PageQuestionError(e.code, f"你的帳號不能用「{name}」，請到「Agent 設定」換成自己的 App。") from e
+        if name is not None and e.code == "agent_not_found":
+            raise await page.run(page_question.agent_not_found, c, agents, name, app_id) from e
+        raise
+    return {"answer": answer, "agent": name}
+
+
+@app.exception_handler(PageLeft)
+async def page_left(_req, _exc: PageLeft):
+    return Response(status_code=204)   # 沒有人會收到
+
+
+@app.exception_handler(PageQuestionError)
+async def page_question_error(_req, exc: PageQuestionError):
+    return JSONResponse({"error": exc.message, "code": exc.code}, status_code=exc.status)
+
+
 # --- database: the stage's db.js calls this. All database rules are in shell/db.py (docs/adr/0004).
 # The endpoint is open also with --host 0.0.0.0, so people on the same network can change the rows.
 class SqlBody(BaseModel):
@@ -487,6 +738,7 @@ def db_sql(body: SqlBody):
     except db.DbError as e:
         return JSONResponse({"detail": str(e), "sql": body.sql}, status_code=400)
     if "changes" in result:   # also a change with RETURNING, which gives rows too
+        STAGE_VERSION.page_saved()
         check_db(force=True)   # send db-change at once, not at the next poll
     return result
 
@@ -500,7 +752,7 @@ def stage_check():
 @app.get("/api/stage/events")
 async def stage_events(request: Request):
     async def gen():
-        seen, db_seen = STAGE_VERSION, DB_VERSION
+        seen, db_seen = STAGE_VERSION.published(), DB_VERSION
         yield "retry: 2000\n\n"
         # "hello" gives the current version on every connect, also after a server
         # restart, when the version starts again at 0.
@@ -508,8 +760,9 @@ async def stage_events(request: Request):
         while True:
             if await request.is_disconnected():
                 break
-            if STAGE_VERSION != seen:
-                seen = STAGE_VERSION
+            published = STAGE_VERSION.published()
+            if published != seen:
+                seen = published
                 yield f"event: change\ndata: {seen}\n\n"
             if DB_VERSION != db_seen:
                 db_seen = DB_VERSION

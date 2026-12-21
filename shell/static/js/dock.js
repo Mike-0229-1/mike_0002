@@ -15,6 +15,8 @@ let SENDING = false;
 let CURRENT_REPLY = null;  // while SENDING: {id, abort: AbortController, request: the POST /api/chat/stop or null, reply}
 let SESSIONS = [];        // the 對話清單: [{id, name, updated}], newest first
 let CURRENT = null;       // the open Session id; null = no Session yet: the next message makes one
+let SESSIONS_FOR = "";    // agentKey() when the 對話清單 was read
+let LIST_ERROR = "";      // why agents.json cannot be used: the chat stops and shows it
 let SETTINGS_OPEN = false;
 
 // ---------- 連線狀態
@@ -22,7 +24,7 @@ let SETTINGS_OPEN = false;
 // "unreachable": the platform did not answer. "agent": the App's agent failed its health check,
 // or the App is gone. "unknown": the App's health check gave no clear answer; chat may still work.
 // "relogin": everything is set, only the password is gone (or the token expired).
-// "setup": first run, or Space/App not chosen yet. "offline": the local program did not answer.
+// "setup": first run, or no agent chosen yet, or a broken agents.json. "offline": the local program did not answer.
 // "elsewhere": the page is not open at the local address of the computer that runs VCStage (docs/adr/0007).
 const PLATFORM_CONN = {ok: "ok", unreachable: "unreachable", agent_broken: "agent", app_missing: "agent", unknown: "unknown"};
 function connState(){
@@ -47,7 +49,24 @@ function syncConn(){
   const needsLogin = s === "relogin" && !SETTINGS_OPEN;
   document.body.classList.toggle("needs-login", needsLogin);
   renderRelogin(needsLogin);
+  const broken = STATUS && STATUS.list_error || "";
+  if (broken !== LIST_ERROR){ LIST_ERROR = broken; syncChatLog(); syncSessions(); }
 }
+
+// Read /api/status again. When the 預設 agent has another App now (a save, or a git pull), show the Sessions of that App.
+// During a reply it does nothing: sendChat() calls it at the end.
+async function syncAgent(){
+  if (SENDING) return;
+  await loadStatus();
+  if (SENDING || !(isConfigured() || noApp() || LIST_ERROR) || agentKey() === SESSIONS_FOR) return;
+  if (SET.testState !== "running") SET.testState = "idle";   // the last test was for another App
+  onLoginChanged();
+}
+// The 預設 agent has no App yet: after another Space in step 2, the student chooses the Apps one by one.
+const noApp = () => !!(STATUS && STATUS.logged_in && STATUS.space_id && !STATUS.app_id);
+// With no App the key has the name: the chat must say which agent has no App, also after a repair or another default.
+const agentKey = () => isConfigured() || noApp()
+  ? [STATUS.email, STATUS.space_id, STATUS.app_id || STATUS.agent].join("|") : "";
 
 // Another computer, or the network address of this one: one clear text in place of the chat and the settings.
 function showElsewhere(){
@@ -119,6 +138,7 @@ function activityText(m){
 }
 
 function renderChatLog(){
+  if (LIST_ERROR) return `<div class="card error"><div class="r">${esc(LIST_ERROR)}</div>${errorHint("config")}</div>`;
   if (!CHAT.length)
     return `<div class="empty">在這裡和你在 Agent Builder 做的 agent 對話。它改了 <code>stage/</code> 裡的檔案，中間的舞台會自動更新。</div>`;
   return CHAT.map(m => {
@@ -187,8 +207,9 @@ async function sendChat(){
   else syncSessions();
   input.focus();
   checkStage();   // the agent may have changed stage/ just before the reply ended
-  if (reply.code === "auth") await loadStatus();   // shows the re-login card
-  else if (!reply.error && connState() !== "ok") checkPlatform(true);   // the agent answered: the chip can say 已連線
+  await syncAgent();   // shows the re-login card after an expired login, and follows a new agents.json
+  if (reply.code === "auth") return;
+  if (!reply.error && connState() !== "ok") checkPlatform(true);   // the agent answered: the chip can say 已連線
   else if (reply.code === "network") checkPlatform(true);   // the chip shows if the platform is gone
 }
 
@@ -220,7 +241,8 @@ function syncSessions(){
   pick.value = CURRENT || "";
   pick.disabled = busy() || !isConfigured();
   const send = document.getElementById("dsend");   // while the agent replies, it is the 停止 button
-  send.disabled = LOADING || (SENDING && !!CURRENT_REPLY && !!CURRENT_REPLY.request);
+  send.disabled = LOADING || (!!LIST_ERROR && !SENDING) || (SENDING && !!CURRENT_REPLY && !!CURRENT_REPLY.request);
+  document.getElementById("dmsg").disabled = !!LIST_ERROR;
   send.textContent = SENDING ? "■ 停止" : "送出";
   send.classList.toggle("stop", SENDING);
   document.getElementById("newchat").disabled = busy() || !CURRENT;
@@ -229,8 +251,8 @@ function syncSessions(){
   if (del.disabled) disarmDelete();
 }
 
-function chatError(text){
-  CHAT.push({role: "agent", text: "", error: text, code: "agent"});
+function chatError(text, code = "agent"){
+  CHAT.push({role: "agent", text: "", error: text, code});
   syncChatLog();
 }
 
@@ -245,10 +267,16 @@ async function dropSession(){
 // openNewest false (after the first message of a new chat): only learn the new Session's id and name.
 async function loadSessions(openNewest){
   if (SENDING){ PENDING_LOAD = PENDING_LOAD || openNewest; return; }
-  if (!isConfigured()){ SESSIONS = []; CURRENT = null; syncSessions(); return; }
+  SESSIONS_FOR = agentKey();
+  if (!isConfigured() && !noApp()){ SESSIONS = []; CURRENT = null; syncSessions(); return; }
   LOADING = true; syncSessions();
   const r = await getJSON("/api/sessions");
   LOADING = false;
+  if ([400, 403, 404].includes(r.status) && !LIST_ERROR){   // the 預設 agent does not work: say why, use no other agent
+    SESSIONS = []; CURRENT = null;
+    if (openNewest){ CHAT.length = 0; chatError(r.data.error, "config"); }   // else the failed reply already says it
+    syncSessions(); return;
+  }
   if (!r.ok){ if (r.status === 401) await loadStatus(); syncSessions(); return; }
   SESSIONS = r.data.sessions;
   if (openNewest){
