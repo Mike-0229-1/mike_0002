@@ -98,19 +98,21 @@ def names_on_platform(desk: Desk, agents: dict, entry: dict) -> tuple[str, str]:
 # --- what a press does
 
 
-def connect(desk: Desk, name: str, agent_id: int | None, app_id: int | None = None, agreed: str = "") -> dict:
+def connect(desk: Desk, name: str, agent_id: int | None, app_id: int | None = None, agreed: str = "",
+            is_first: bool = False) -> dict:
     """The pages that write this name ask this agent from now on. app_id: only when nobody knows the agent.
-    agreed: agent_names.check()."""
+    agreed: agent_names.check(). is_first: this press is the first 建立 of the project, so the agent also becomes the one
+    for the pages without a name."""
     agents, name = the_list(desk), name.strip()
     wanted = {"agent_id": agent_id, "app_id": app_id}
     before = free_entry(desk, agents, name, wanted)
     new = find_entry(desk, agents, agent_id, app_id)
-    agent_names.check(desk, agents, name, lambda desk, agreed: connect(desk, name, agent_id, app_id, agreed),
+    agent_names.check(desk, agents, name, lambda desk, agreed: connect(desk, name, agent_id, app_id, agreed, is_first),
                       do="connect", kind="connect", agreed=agreed, new=new or wanted)
     if new is None:
-        plan = agent_ready.plan(desk, agents, agent_id, name, partial(connect, agreed=agreed)) if agent_id is not None else None
+        plan = agent_ready.plan(desk, agents, agent_id, name, partial(connect, agreed=agreed, is_first=is_first)) if agent_id is not None else None
         raise Stop("not_prepared", "它還不能聊天，要先準備好。請再選一次。", plan=plan)
-    write(desk, agents, name, new, rename=False)
+    write(desk, agents, name, new, rename=False, is_first=is_first)
     moved = bool(before) and before["app_id"] not in (None, new["app_id"]) \
         and before.get("agent_id") is not None and before["agent_id"] == new["agent_id"]
     return connected(agents, name, new, [OLD_CHATS] if moved else [],
@@ -230,12 +232,13 @@ def find_entry(desk: Desk, agents: dict, agent_id: int | None, app_id: int | Non
             "agent_id": agent_id, **({"agent_name": agent["name"]} if agent else {})}
 
 
-def write(desk: Desk, agents: dict, name: str, new: dict, rename: bool) -> None:
+def write(desk: Desk, agents: dict, name: str, new: dict, rename: bool, is_first: bool = False) -> None:
     parents = parents_of(desk.client, agents["space_id"], agents)
 
     def change(now: dict | None) -> dict:
         check_space(now, agents["space_id"])
-        return with_connected(now, name.strip(), new, parents, rename)
+        found = with_connected(now, name.strip(), new, parents, rename)
+        return {**found, "default": name.strip()} if is_first and not now["agents"] else found
     desk.keep_list(agents)
     agent_list.update(desk.root / "agents.json", change)
 

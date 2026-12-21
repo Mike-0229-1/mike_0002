@@ -44,9 +44,10 @@ def plan_create(desk: Desk, _file: str | None) -> Plan:
     return plan(*space_to_use(desk, desk.agents()))
 
 
-def use_that_one(desk: Desk, _plan: Plan, given: dict) -> dict:
+def use_that_one(desk: Desk, _plan: Plan, given: dict, is_first: bool = False) -> dict:
     """用那一個: nothing new is made. The agent of the Space gets the name that the student typed."""
-    return agent_link.connect(desk, (given.get("fields") or {}).get("name") or "", given.get("agent_id"), given.get("app_id"))
+    return agent_link.connect(desk, (given.get("fields") or {}).get("name") or "", given.get("agent_id"),
+                              given.get("app_id"), is_first=is_first)
 
 
 def plan_written(desk: Desk, file: str) -> Plan:
@@ -150,7 +151,7 @@ def ask_one_more(desk: Desk, fields: dict, space_id: int, name: str) -> None:
     def use(desk: Desk, plan: Plan, given: dict) -> dict:
         # the press chose the Space too, so the project uses it from now on
         agent_list.update(desk.root / "agents.json", lambda now: now or empty_list(space_id))
-        return use_that_one(desk, plan, {**given, "fields": fields})
+        return use_that_one(desk, plan, {**given, "fields": fields}, is_first=True)
     raise Stop("name_used", plan=Plan(
         "ask", {"name": name, "title": f"這個 Space 已經有「{name}」", "text": text + "要用那一個，還是再做一個？",
                 "buttons": [*buttons, {"text": "再做一個", "choice": "yes"}]},

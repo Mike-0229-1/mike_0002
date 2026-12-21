@@ -392,6 +392,15 @@ def test_a_new_project_can_use_that_one_and_makes_nothing(project, platform):  #
     done = project.answer(result["plan"], "use", agent_id=88, app_id=None)
     assert done["ok"] and platform.sent == []
     assert (project.names()["space_id"], [one["agent_id"] for one in project.names()["agents"]]) == (2, [88])
+    assert project.names()["default"] == OLD   # as after the first 建立
+
+
+def test_a_new_project_can_use_one_that_is_not_ready_yet(project, platform):  # noqa: F811
+    platform.agents[88] = {"id": 88, "name": OLD, "type": "llm", "description": "x"}
+    asked = project.answer(project.make()["plan"], "use", agent_id=88, app_id=None)
+    assert asked["plan"]["window"] == "ready" and platform.sent == []
+    assert project.answer(asked["plan"], "ready")["ok"]
+    assert (project.names()["default"], [one["agent_id"] for one in project.names()["agents"]]) == (OLD, [88])
 
 
 def test_a_space_that_nobody_can_read_stops_nothing(made, platform):  # noqa: F811
