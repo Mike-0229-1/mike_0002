@@ -22,7 +22,7 @@ The student ends a reply on the screen before the reply is done. The student's m
 _Avoid_: 取消, cancel, 中斷
 
 **對話清單** (Session list):
-The Sessions of the student with the 預設 agent, newest first. A 網頁提問 is never in it.
+The Sessions of the student with the 聊天對象, newest first. A 網頁提問 is never in it.
 _Avoid_: history list, 歷史紀錄
 
 **授權** (authorization):
@@ -34,7 +34,7 @@ Whether one authorization works now. One of: 正常, 未授權 (no authorization
 _Avoid_: 已授權 (it does not tell if the authorization works)
 
 **連線狀態** (connection state):
-Whether the student can chat with the Remote Agent now. The chip at the top of the chat shows it. One of: 已連線, 檢查連線中, 連不到 Agent Builder, agent 有問題, 無法確認 agent, 需要登入, 尚未設定, 連不到本機程式, 不能在這台電腦聊天 (the browser did not open VCStage at the local address of its own computer). Only 已連線 means that the platform and the chosen App answered.
+Whether the student can chat with the Remote Agent now. The chip at the top of the chat shows it. One of: 已連線, 檢查連線中, 連不到 Agent Builder, agent 有問題, 無法確認 agent, 需要登入, 尚未設定, 還沒有 agent (there is no 聊天對象), 連不到本機程式, 不能在這台電腦聊天 (the browser did not open VCStage at the local address of its own computer). Only 已連線 means that the platform and the App of the 聊天對象 answered.
 _Avoid_: 授權 (that is one tool, not the platform)
 
 **MCP 工具** (MCP tool):
@@ -58,16 +58,48 @@ What VCStage last saw of the path from VansPod to the 我的工具 of this proje
 _Avoid_: 連線狀態 (that is the chat with the Remote Agent), 授權狀態
 
 **Remote Agent**:
-An agent the student builds in Agent Builder. One project can use several. It runs on the platform, and it reaches the student's computer only through the Local Tools of vans-mcp-server and VansPod.
+An agent of the student in Agent Builder. The student makes it on the platform web page, or in a project with an Agent 設定. One project can use several, and several projects can use the same one. It runs on the platform, and it reaches the student's computer only through the Local Tools of vans-mcp-server and VansPod.
 _Avoid_: 平台 agent, App Agent, 你的 agent, AI ①
 
 **agent 名單** (agent list):
-The Remote Agents that this project can use. The student gives each one a name, and can add a purpose.
-_Avoid_: agent 設定檔, roster, App 清單 (that is all Apps of the Space)
+The names that the pages of this project can write, and the Remote Agent behind each name. It does not say which page uses an agent: that comes from the files of the pages. The student sees no list to tick. An agent made in the project gets its name and purpose from its Agent 設定. The list can be empty.
+_Avoid_: agent 設定檔 (say Agent 設定 for the text that describes one agent), roster, App 清單, the agents in the Space (those are all agents there, also the ones that this project does not use)
+
+**連線設定** (connection settings):
+The screen on the right in which the student logs in, sees the agents, gives the 授權 and tests the 聊天對象. Before VC-369 its name was Agent 設定.
+_Avoid_: Agent 設定 (that describes one agent), 設定畫面, 連線狀態 (that tells if the chat works now)
+
+**Agent 設定** (agent description):
+The text in the project that describes one Remote Agent: its name, its purpose, its tools and its personality. The Coding Agent or the student writes it. The part of the 連線設定 with this name lists all agents of the Space: first the ones that this project uses, then the others. The others have no Agent 設定 in this project. Before VC-369 this name meant the whole screen on the right, which is now 連線設定.
+_Avoid_: agent 設定檔 (the old word for this text), 代理人設定, 角色卡, 連線設定 (that is the whole screen)
+
+**送到 Agent Builder** (send):
+Make the agent of an Agent 設定 on the platform, or update it there, and put it into the agent 名單. It happens when the student saves in VCStage, or when the Coding Agent asks for it. On the screen the buttons say 建立, 儲存 and 送出. 重新建立 and 建立新的 also do this.
+_Avoid_: 發布, 上傳, 部署, 同步, deploy, sync
+
+**送出狀態** (send state):
+How an Agent 設定 compares with the agent on the platform. The three normal ones are 還沒送出, 有修改，還沒送出 (something other than VCStage changed the file) and 已經是最新. The screen writes no text for 已經是最新. The other ones say what is wrong, for example 平台上找不到.
+_Avoid_: 連線狀態 (that is the chat with the Remote Agent), 授權狀態
+
+**建立記錄** (creation record):
+What the project remembers about one agent that it made: which agent and App on the platform, and what was sent last. VCStage changes and deletes only an agent for which it has such a record, or that it began to make and could not finish. When the project has no record for the current Space, the copy on this computer counts. An agent without this record can be used, but not changed or deleted here. The record does not say who made the agent.
+_Avoid_: agent 名單 (that is what the project can use), log, 歷史紀錄
+
+**確認視窗** (confirmation window):
+The window over VCStage in which the student sees what will change on the platform and decides. A page on the stage and the Coding Agent can make it open, but only the student can answer it.
+_Avoid_: 對話框 (students know this word for the chat on the right), popup, alert. The question that VansPod shows before a tool is not a 確認視窗.
+
+**接上** (connect):
+Give a Remote Agent that was made somewhere else a name in the agent 名單, so that the pages of this project can use it. It changes nothing on the platform. The button 接上 also puts an agent that this project made back into the 名單, when it is not there.
+_Avoid_: 匯入, 複製 (the project gets no copy), 連線, 打勾
+
+**聊天對象** (chat partner):
+The one Remote Agent that the chat on the right talks to now. The student can change it, and each agent has its own Sessions. It does not change which agent a page uses. It belongs to one project folder on one computer, one account and one Space. VCStage changes it by itself only when 重新建立 or 建立新的 replaces this agent: then it is the new agent.
+_Avoid_: 預設 agent, 目前的 agent
 
 **預設 agent** (default agent):
-The one Remote Agent in the agent 名單 that the chat on the right uses. A 網頁提問 with no name also goes to it.
-_Avoid_: 主要 agent, 目前的 agent
+The Remote Agent that gets a 網頁提問 with no name. New pages always write a name, so only old pages and the example page need it. There can be none. The chat on the right uses it only as its first 聊天對象, when the student has not chosen one yet. Before VC-369 the chat always used it. The student does not see this word.
+_Avoid_: 主要 agent, 目前的 agent, 聊天對象
 
 **網頁提問** (page question):
 One question from the student's page to one Remote Agent. The agent remembers nothing from an earlier 網頁提問, and the question is not in the 對話清單.
