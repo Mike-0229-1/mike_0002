@@ -28,7 +28,8 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import (agent_command, agent_files, agent_list, agent_window, chat_partner, db, my_tools, my_tools_page, page_hint,
+from . import (agent_command, agent_files, agent_list, agents_order, agent_window, chat_partner, db, my_tools,
+               my_tools_page, page_hint,
                page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
 from .agent_work import Stop
 from .answering import Answering
@@ -551,7 +552,8 @@ def project_agents():
     pages: the pages that name no agent (project_agents_list.other_pages), or None with an error.
     needed: the hint of the newest page that nobody could answer, or None.
     space: 「Space 裡其他的」 as the last check of the platform said, or None when there was none.
-    request: the window that the Coding Agent asked for, or None. Each tab opens it while its state is waiting."""
+    request: the window that the Coding Agent asked for, or None. Each tab opens it while its state is waiting.
+    The order of agents, and needed, counted_as and order of each one: agents_order. no_answer: the platform did not answer."""
     def from_files(place: agent_files.Place, found: dict | None, pages: Found) -> dict:
         listed = {"agents": project_agents_list.from_files(place, found, pages), "note": None}
         space = found["space_id"] if found else project_space()
@@ -721,14 +723,16 @@ def list_of_agents(read) -> dict:
         found = read_agents()
     except HTTPException as e:
         return {"agents": [], "note": None, "details": None, "space": None, "error": e.detail, "window": window,
-                "pages": None, "needed": None, "request": window_request()}
+                "no_answer": False, "pages": None, "needed": None, "request": window_request()}
     pages = pages_now()
     try:
-        answer = {"details": None, "space": None, **read(this_place(), found, pages), "error": None, "window": window,
+        answer = {"details": None, "space": None, "no_answer": False,
+                  **read(this_place(), found, pages), "error": None, "window": window,
                   "pages": project_agents_list.other_pages(found, pages), "needed": needed_by_page(found),
                   "request": window_request()}
     except OSError as e:
         raise HTTPException(500, f"讀不到 .vcstage/made-agents.json（{e.strerror}）。請關掉正在使用它的程式，再試一次。")
+    answer["agents"] = agents_order.ordered(answer["agents"], answer["needed"] and answer["needed"]["agent"])
     for agent in answer["agents"]:   # why the last work with this agent stopped, also after the window is closed
         if agent["file"] is not None and agent["file"] == last.get("file"):
             agent["details"] = agent["details"] or last.get("details")

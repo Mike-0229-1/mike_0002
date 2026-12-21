@@ -28,6 +28,7 @@ const windowAddress = (url, what, file, more) => `${url}#do=${encodeURIComponent
   Object.entries(more).filter(([, value]) => value !== null && value !== undefined).map(([key, value]) => `&${key}=${encodeURIComponent(value)}`).join("")}${STATUS && STATUS.mock ? "&mock=1" : ""}`;
 
 function showAgentWindow(url){
+  rememberRows();
   const frame = document.createElement("iframe");
   Object.assign(frame, {id: "agent-window", title: "agent 的視窗", src: url});
   frame.onload = () => frame.focus();   // the window chooses the field
@@ -46,6 +47,7 @@ function closeAgentWindow(){
   sessionStorage.removeItem(WINDOW_PRESSED);
   for (const one of document.body.children) one.inert = false;
   (document.getElementById(WINDOW_OPENER) || document.getElementById("make-agent"))?.focus();
+  goToRow();   // the agent that the student just made
   AGENT_REQUEST = null;
   readAgentRequest();   // one can wait until this window is closed
 }
@@ -99,6 +101,7 @@ async function reopenAgentWindow(){
 
 // An answer came: the list, and the first 聊天對象 can be new.
 async function agentsChanged(){
+  WORK_DONE = true;
   loadPageHint(true);
   readGoneAgain();
   await syncAgent();

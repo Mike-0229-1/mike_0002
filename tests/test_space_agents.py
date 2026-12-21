@@ -123,7 +123,7 @@ def test_a_connected_agent_that_no_page_uses_is_in_the_list_below(space):
     connect(space, 88)
     entries = json.loads(server.AGENTS_FILE.read_text(encoding="utf-8"))
     names = lambda query="": [row["name"] for row in check(query)["agents"]]  # noqa: E731
-    assert names() == ["接上的88", "點心師傅"] and [row["agent_id"] for row in rows()] == [87]
+    assert names() == ["點心師傅", "接上的88"] and [row["agent_id"] for row in rows()] == [87]
 
     (space.root / "stage" / "shop.html").unlink()
     first, second = rows()

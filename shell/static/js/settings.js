@@ -11,6 +11,7 @@ const SET = {spaces: null, auth: null, loginMsg: "",
              projectOpen: {},   // which 詳細內容 of the list the student opened: the file or the name of the agent, "" for the note
              space: undefined,   // Space 裡其他的 (/api/project-agents/check); undefined = not read yet, null = no Space
              spaceFind: "", spaceSaid: null,   // the words of the search. {row, copied | error}: the result in one row
+             reading: false, noAnswer: false,   // 重新讀取 runs now. The platform did not answer the last question
              spaceOpen: false,   // the 詳細內容 of the block is open
              window: {url: null, problem: ""},   // the 確認視窗, or why there is none
              selMsg: "", selOk: false, selDetails: null, selOpen: false,   // the result under the Space
@@ -68,13 +69,18 @@ function selectStep(){
   return stepCard(2, title, body + project + others, {locked, ok: !locked && s.space_id && s.app_id && !problem});
 }
 
-// A new render makes new buttons. The one with the focus gets it back, so the keyboard stays in its place.
+// A new render makes new buttons. The one with the focus gets it back, so the keyboard stays in its place. In a row of a
+// list the button must be in the same row again. When it is gone, the name of the row gets the focus.
 function keepFocus(box, render){
-  const all = () => [...box.querySelectorAll("button, summary, select")];
-  const at = all().indexOf(document.activeElement), text = at < 0 ? "" : document.activeElement.textContent;
+  const now = document.activeElement, key = box.contains(now) ? now.closest("[data-row]")?.dataset.row : undefined;
+  const part = () => key === undefined ? box : [...box.querySelectorAll("[data-row]")].find(row => row.dataset.row === key);
+  const all = () => [...(part()?.querySelectorAll("button, summary, select, .box, .who") || [])];
+  const at = all().indexOf(now), text = at < 0 ? "" : now.textContent, id = at < 0 ? "" : now.id;
   render();
-  const same = at < 0 ? null : all()[at];
-  if (same && same.textContent === text) same.focus();
+  if (at < 0) return;
+  const named = all().find(one => id && one.id === id), same = all()[at];
+  const next = named || (same && same.textContent === text ? same : key === undefined ? null : part()?.querySelector(".who"));
+  next?.focus({preventScroll: !!box.closest("#settings")});   // there keepPlace() scrolls
 }
 
 // The state of one tool, from the server's check (docs/adr/0003):
@@ -163,13 +169,14 @@ function renderSettings(){
   }
   if (!document.getElementById("set-1"))
     el.innerHTML = [1, 2, 3, 4, 5].map(n => `<div id="set-${n}"></div>`).join("");
-  [loginStep, selectStep, authStep, testStep, doneCard].forEach((step, n) => {
+  keepPlace(() => [loginStep, selectStep, authStep, testStep, doneCard].forEach((step, n) => {
     const box = document.getElementById("set-" + (n + 1)), now = document.activeElement;
     // Steps 3 and 4 can finish while the student types in the search field of step 2. Do not take that field away.
     if (n === 1 && STATUS.logged_in && now && now.type === "text" && box.contains(now)) return;
-    const render = () => keepFocus(box, () => { box.innerHTML = step(); });
-    n === 1 ? keepSpaceList(render) : render();
-  });
+    keepFocus(box, () => { box.innerHTML = step(); });
+    if (n === 1) findSpaceAgents();
+  }));
+  goToSpaceAgents();
 }
 
 // Load whatever the current step needs, then render.
@@ -196,7 +203,8 @@ function resetLoginData(){
   Object.assign(SET, {spaces: null, auth: null, move: null, spaceBusy: false, rebuild: false,
                       selMsg: "", selDetails: null,
                       project: null, projectNote: "", projectFiles: [], pages: null,
-                      space: undefined, spaceFind: "", spaceSaid: null});
+                      space: undefined, spaceFind: "", spaceSaid: null, reading: false, noAnswer: false});
+  startLists();
 }
 
 // The one login call, for the settings step and the dock's re-login card.

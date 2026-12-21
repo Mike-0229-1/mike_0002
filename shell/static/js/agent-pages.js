@@ -15,6 +15,7 @@ function pageTitles(pages, key){
 
 function togglePages(key){
   PAGES_OPEN[key] = !PAGES_OPEN[key];
+  delete HEIGHTS.made;
   renderProjectAgents();
   [...document.querySelectorAll("#project-agents .morepages")].find(button => button.dataset.pages === key)?.focus();
 }

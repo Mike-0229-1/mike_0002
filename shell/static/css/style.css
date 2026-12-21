@@ -109,12 +109,34 @@ main{flex:1;min-width:0;height:100vh;display:flex;flex-direction:column;position
 .badge{font-size:12px;font-weight:600;border-radius:99px;padding:1px 9px;white-space:nowrap;
        color:var(--ink);background:var(--warn-soft);box-shadow:inset 0 0 0 1px var(--warn)}
 /* step 2: Space 裡其他的 */
-.sethead h4{font-size:13.5px;font-weight:600;margin:0}
 .no{font-size:12.5px;font-weight:400;color:var(--ink2)}
 .find{width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:8px 12px;color:var(--ink);
       font-size:13.5px;font-family:inherit}
-.made.scrolls{max-height:60vh;overflow-y:auto}
-.made li[hidden],.made[hidden]{display:none}
+/* step 2: the two lists. Each title is a button that folds its list. agent-lists.js sets the height */
+.foldhead{display:flex;align-items:center;gap:8px;margin-top:10px}
+.foldhead .save{flex-shrink:0}
+.save[aria-disabled=true]{opacity:.4;cursor:default}
+.fold{flex:1;min-width:0;margin:0;font-size:inherit}
+.fold button{display:flex;align-items:flex-start;gap:8px;width:100%;text-align:left;font:inherit;color:var(--ink);cursor:pointer;
+             background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:8px 10px}
+.fold button:hover{border-color:var(--accent)}
+.fold svg{width:14px;height:14px;flex-shrink:0;margin-top:4px;fill:none;stroke:var(--ink2);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.fold [aria-expanded=true] svg{transform:rotate(90deg)}
+.fold .line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;flex:1}
+.fold .name{font-size:13.5px;font-weight:600}
+.fold .badge{white-space:normal;overflow-wrap:anywhere}
+.foldbody{padding-top:8px}
+.box{border:1px solid var(--line);border-radius:8px}
+.card .box .made{border:0;margin:0}
+.box.scrolls{overflow-y:auto;border-color:var(--line2);scroll-padding:12px 0}
+.box.scrolls,.box.scrolls:hover{scrollbar-color:var(--ink2) var(--line)}   /* it always shows */
+.settingspane,.box{overflow-anchor:none}   /* keepPlace() does this */
+.box.scrolls:focus-visible,.fold button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.made li.needed{outline:2px solid var(--accent);outline-offset:-2px;border-radius:8px}
+.badge.bad{background:var(--bad-soft);box-shadow:inset 0 0 0 1px var(--bad)}
+.badge.quiet{background:var(--line);box-shadow:none}
+.badge.need{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.made li[hidden],.box[hidden],.foldbody[hidden]{display:none}
 .say-this{margin-top:6px;padding:8px 11px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);
           color:var(--ink);overflow-wrap:anywhere;user-select:all}
 .card .nobody{padding:12px;border:1px dashed var(--line2);border-radius:8px}
@@ -137,7 +159,7 @@ main{flex:1;min-width:0;height:100vh;display:flex;flex-direction:column;position
 .choose .pick{padding:8px 12px;align-items:flex-start}
 .choose .pick small{display:block;color:var(--ink2);font-size:12px}
 .choose .row{justify-content:flex-end;margin-top:14px}
-.card.locked .nologin{pointer-events:auto}   /* 先登入 and 複製給 Coding Agent */
+.card.locked :is(.nologin,.box){pointer-events:auto}   /* 先登入, 複製給 Coding Agent and the list: to look at it */
 .save.ghost.talk{color:var(--accent);border-color:var(--accent)}
 /* the 確認視窗 lies on all of VCStage. Its page draws the dark background */
 #agent-window{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;z-index:40}
