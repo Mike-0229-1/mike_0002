@@ -2,7 +2,7 @@
 
 This module holds the rules, and it knows nothing about HTTP or MCP. The doors are thin adapters on it.
 The list and the check read the text of each file and never run it, so a broken tool cannot stop the others.
-Only use_my_tool runs a tool, each time in a new process (shell/my_tool_process.py).
+Only use_my_tool and try_my_tool run a tool, in the same way: each time in a new process (shell/my_tool_process.py).
 """
 
 from __future__ import annotations
@@ -16,13 +16,13 @@ import subprocess
 import sys
 import tempfile
 from bisect import bisect_right
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import dotenv_values
 
 from . import process_tree
-from .my_tool_process import clean
+from .my_tool_process import clean, find_returns
 
 ROOT = Path(__file__).resolve().parent.parent
 RUN_SECONDS = 30
@@ -52,7 +52,11 @@ class Value:
     name: str
     label: str   # the Chinese label from the docstring, or the name
     type: str    # one of TYPES.values()
-    required: bool
+    default: ast.expr | None   # None when the value is required
+
+    @property
+    def required(self) -> bool:
+        return self.default is None
 
 
 @dataclass
@@ -89,9 +93,19 @@ def list_my_tools(root: Path = ROOT) -> dict:
 
 
 def list_with_programs(root: Path = ROOT) -> dict:
-    """The list for the 我的工具 page: each tool also has its file, the text of it, and the places in it."""
-    return {"ok": True, "tools": [{**describe(tool), "file": f"tools/{tool.path.name}", "text": tool.text,
+    """The list for the 我的工具 page: each tool also has its file, the text of it, and the places in it.
+    Each value also has its default as the program writes it, or None when it is required."""
+    return {"ok": True, "tools": [{**describe(tool), "values": describe_with_defaults(tool),
+                                   "file": f"tools/{tool.path.name}", "text": tool.text,
                                    "places": find_places(tool)} for tool in find_tools(root)]}
+
+
+def describe_with_defaults(tool: MyTool) -> list[dict]:
+    if not tool.values:
+        return []
+    program = Program(tool.text)
+    return [{**describe_value(value), "default": None if value.required else program.text_of(value.default)}
+            for value in tool.values]
 
 
 def check_my_tool(tool_name, values=None, root: Path = ROOT) -> dict:
@@ -101,9 +115,23 @@ def check_my_tool(tool_name, values=None, root: Path = ROOT) -> dict:
 
 def use_my_tool(tool_name, values=None, root: Path = ROOT) -> dict:
     """The answer of the shared tool use_my_tool. It runs the tool only when the check passes."""
+    return use(tool_name, values, root)[0]
+
+
+def try_my_tool(tool_name, values=None, root: Path = ROOT) -> dict:
+    """The answer of a 試用: the same run and the same answer as use_my_tool, and more for the page.
+
+    After a good run: return_line, the line of the return that ran, or None when the function ended without one;
+    and values_text and result_text, the values as Python writes them. After an error in the run: reason."""
+    answer, more = use(tool_name, values, root)
+    return {**answer, **more}
+
+
+def use(tool_name, values, root: Path) -> tuple[dict, dict]:
+    """(the answer of use_my_tool, what only a 試用 also gets)."""
     tool, answer = check(tool_name, values, root)
     if not answer["ok"]:
-        return answer
+        return answer, {}
     return run(tool, {value["name"]: value["value"] for value in answer["values"]}, root)
 
 
@@ -179,8 +207,8 @@ def has_type(value, expected: str) -> bool:
     return isinstance(value, {"text": str, "integer": int, "decimal": (int, float), "yes_no": bool}[expected])
 
 
-def run(tool: MyTool, values: dict, root: Path) -> dict:
-    """Call the function in a new process, so a loop or a crash cannot stop VCStage."""
+def run(tool: MyTool, values: dict, root: Path) -> tuple[dict, dict]:
+    """Call the function in a new process, so a loop or a crash cannot stop VCStage. The answer is that of use()."""
     with tempfile.TemporaryDirectory(prefix="my-tool-", ignore_cleanup_errors=True) as name:
         folder = Path(name)
         (folder / "request.json").write_text(json.dumps({"file": str(tool.path.resolve()), "values": values}),
@@ -191,7 +219,7 @@ def run(tool: MyTool, values: dict, root: Path) -> dict:
                                     seconds=RUN_SECONDS, cwd=root, env=environment(root))
         except subprocess.TimeoutExpired:
             return refuse("timed_out", f"工具「{tool.names}」超過 {RUN_SECONDS} 秒還沒做完，所以已經停止。"
-                                       "它可能已經做了一部分。不要自己再試一次，請先告訴使用者，並檢查結果。", tool)
+                                       "它可能已經做了一部分。不要自己再試一次，請先告訴使用者，並檢查結果。", tool), {}
         except OSError as error:
             return failed(tool, f"開不了新的程序：{error.strerror or error}")
         try:
@@ -199,15 +227,18 @@ def run(tool: MyTool, values: dict, root: Path) -> dict:
         except (OSError, ValueError):
             return failed(tool, f"程式突然結束，沒有回答（結束代碼 {code}）。")
     if "result" in result:
-        return {"ok": True, "tool_name": tool.tool_name, "title": tool.title, "result": result["result"]}
+        return ({"ok": True, "tool_name": tool.tool_name, "title": tool.title, "result": result["result"]},
+                {"return_line": result["return_line"], "result_text": repr(result["result"]),
+                 "values_text": {name: repr(value) for name, value in values.items()}})
     return failed(tool, result["reason"], result["file"], result["line"])
 
 
-def failed(tool: MyTool, reason: str, file: str | None = None, line: int | None = None) -> dict:
+def failed(tool: MyTool, reason: str, file: str | None = None, line: int | None = None) -> tuple[dict, dict]:
     if file is None:
         file, line = f"tools/{tool.path.name}", tool.line
     return refuse("tool_failed", f"工具「{tool.names}」執行時出錯。{file} 第 {line} 行：{reason}\n"
-                                 "它可能已經做了一部分。不要自己再試一次，請先告訴使用者。", tool, file=file, line=line)
+                                 "它可能已經做了一部分。不要自己再試一次，請先告訴使用者。",
+                  tool, file=file, line=line), {"reason": reason}
 
 
 def environment(root: Path) -> dict[str, str]:
@@ -224,12 +255,16 @@ def describe(tool: MyTool) -> dict:
         "tool_name": tool.tool_name,
         "title": tool.title,
         "purpose": tool.purpose,
-        "values": [asdict(value) for value in tool.values],
+        "values": [describe_value(value) for value in tool.values],
         "usable": tool.broken is None,
     }
     if tool.broken:
         found.update(file=f"tools/{tool.path.name}", line=tool.broken.line, reason=tool.broken.reason)
     return found
+
+
+def describe_value(value: Value) -> dict:
+    return {"name": value.name, "label": value.label, "type": value.type, "required": value.required}
 
 
 def find_tools(root: Path = ROOT) -> list[MyTool]:
@@ -361,13 +396,11 @@ def find_title(function: ast.FunctionDef) -> ast.Constant | None:
     return None
 
 
-def parameters(function: ast.FunctionDef) -> list[tuple[ast.arg, bool]]:
-    """Each parameter that a value can fill, with True when it has no default."""
+def parameters(function: ast.FunctionDef) -> list[tuple[ast.arg, ast.expr | None]]:
+    """Each parameter that a value can fill, with its default, or None when it has no default."""
     args = function.args
-    with_default = len(args.defaults)
-    required = [True] * (len(args.args) - with_default) + [False] * with_default
-    return list(zip(args.args, required)) + [
-        (arg, default is None) for arg, default in zip(args.kwonlyargs, args.kw_defaults)]
+    defaults = [None] * (len(args.args) - len(args.defaults)) + args.defaults
+    return list(zip(args.args + args.kwonlyargs, defaults + args.kw_defaults))
 
 
 def read_values(function: ast.FunctionDef, labels: dict[str, str]) -> list[Value]:
@@ -377,8 +410,8 @@ def read_values(function: ast.FunctionDef, labels: dict[str, str]) -> list[Value
             raise Broken(arg.lineno, f"工具不能用 {stars}{arg.arg}。請把每一個值分開寫。")
     if args.posonlyargs:
         raise Broken(args.posonlyargs[0].lineno, "工具的括號裡不能用 /。請刪掉它。")
-    return [Value(arg.arg, labels.get(arg.arg, arg.arg), read_type(arg), required)
-            for arg, required in parameters(function)]
+    return [Value(arg.arg, labels.get(arg.arg, arg.arg), read_type(arg), default)
+            for arg, default in parameters(function)]
 
 
 def read_type(arg: ast.arg) -> str:
@@ -451,18 +484,6 @@ def find_docstring_places(program: Program, tool: MyTool) -> tuple[list[dict], d
     return [whole] if whole in purpose else purpose, labels
 
 
-def find_returns(function: ast.FunctionDef) -> list[ast.Return]:
-    """Each return of this function, in the order of the lines. A function inside it has its own."""
-    found, todo = [], list(function.body)
-    while todo:
-        node = todo.pop()
-        if isinstance(node, ast.Return):
-            found.append(node)
-        elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.expr)):
-            todo += ast.iter_child_nodes(node)
-    return sorted(found, key=lambda node: (node.lineno, node.col_offset))
-
-
 class Program:
     """The text of a program. It turns a position of the syntax tree (a UTF-8 byte in a line) into a place."""
 
@@ -473,6 +494,10 @@ class Program:
     def place(self, node: ast.expr | ast.stmt | ast.arg) -> dict:
         return self._between(self._offset(node.lineno, node.col_offset),
                              self._offset(node.end_lineno, node.end_col_offset))
+
+    def text_of(self, node: ast.expr) -> str:
+        return self._text[self._offset(node.lineno, node.col_offset):
+                          self._offset(node.end_lineno, node.end_col_offset)]
 
     def name_of(self, function: ast.FunctionDef) -> dict:
         after_def = self._offset(function.lineno, function.col_offset) + len("def")

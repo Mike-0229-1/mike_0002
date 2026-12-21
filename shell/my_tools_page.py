@@ -9,9 +9,11 @@ request that is not a GET when it has no Origin, so the entry needs no check of 
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-from fastapi import FastAPI
+import anyio.to_thread
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers, MutableHeaders
@@ -53,7 +55,23 @@ def make_app(root: Path) -> FastAPI:
     def tools():
         return my_tools.list_with_programs(root)
 
+    @app.post("/api/tools/try")
+    async def try_tool(request: Request):
+        """試用: run the saved tool, as a call of the agent does."""
+        given = await read_object(request)
+        return await anyio.to_thread.run_sync(
+            my_tools.try_my_tool, given.get("tool_name"), given.get("values"), root)
+
     return app
+
+
+async def read_object(request: Request) -> dict:
+    """The JSON object in the body, or an empty one: then my_tools says in Chinese what is missing."""
+    try:
+        given = json.loads(await request.body())
+    except (ValueError, RecursionError):
+        return {}
+    return given if isinstance(given, dict) else {}
 
 
 class Guard:

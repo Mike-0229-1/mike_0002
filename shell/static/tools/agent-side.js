@@ -1,9 +1,12 @@
-// The left column 「agent 看到的」: the names, the purpose and the values of one tool.
+// The left column 「agent 看到的」: the names, the purpose and the values of one tool. The 試用 in it is in try.js.
 
 const TYPE_TEXT = {text: "文字", integer: "整數", decimal: "小數", yes_no: "是／否"};
 
 function showAgentSide(tool){
-  document.getElementById("agent-side").replaceChildren(
+  const side = document.getElementById("agent-side");
+  const focused = side.contains(document.activeElement) ? document.activeElement : null;
+  const {id, selectionStart, selectionEnd} = focused || {};
+  side.replaceChildren(
     el("h2", {}, "agent 看到的"),
     ...(tool.usable ? [] : [brokenNote(tool)]),
     el("dl", {},
@@ -12,21 +15,28 @@ function showAgentSide(tool){
       // a broken tool can have no purpose and no values only because its program is not readable
       ...(tool.usable || tool.purpose ? [item("purpose", "用途", tool.purpose || "（沒有寫用途）")] : []),
       ...(tool.usable ? [
-        el("div", {}, el("dt", {}, "要填的值"), el("dd", {}, valueList(tool.values))),
-        item("result", "結果", tool.places.result.length ? "函式用 return 回答的話" : "這個函式沒有用 return 回答"),
+        el("div", {}, el("dt", {}, "要填的值"), el("dd", {}, valueList(tool))),
+        tryPart(tool),
+        item("result", "結果", el("div", {id: "try-result"}, resultText(tool))),
       ] : [])));
+  const again = id && document.getElementById(id);
+  if (!again) return;
+  again.focus();   // the student was typing here when the file changed
+  if (selectionStart != null && again.setSelectionRange) again.setSelectionRange(selectionStart, selectionEnd);
 }
 
 // One thing with places in the program: places.js lights them up together. tabindex: also for the keyboard.
 const item = (key, name, content) =>
   el("div", {"data-item": key, tabindex: "0"}, el("dt", {}, name), el("dd", {}, content));
 
-function valueList(values){
-  if (!values.length) return "這個工具不用填值。";
-  return el("ul", {class: "values"}, ...values.map(value => el("li", {"data-item": `value:${value.name}`, tabindex: "0"},
-    el("span", {class: "label"}, value.label), " ",
+function valueList(tool){
+  if (!tool.values.length) return "這個工具不用填值。";
+  // no tabindex: the keyboard stops at the input box in it
+  return el("ul", {class: "values"}, ...tool.values.map(value => el("li", {"data-item": `value:${value.name}`},
+    el("label", {class: "label", for: `value-${value.name}`}, value.label), " ",
     ...(value.label === value.name ? [] : [el("code", {}, value.name), " "]),
-    el("span", {class: "kind"}, `${TYPE_TEXT[value.type]}，${value.required ? "一定要填" : "可以不填"}`))));
+    el("span", {class: "kind", id: `about-${value.name}`}, `${TYPE_TEXT[value.type]}，${defaultText(value)}`),
+    valueInput(tool, value))));
 }
 
 function brokenNote(tool){
