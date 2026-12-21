@@ -9,6 +9,9 @@ const SET = {spaces: null, auth: null, loginMsg: "",
              project: null, projectNote: "",   // the agents of this project (/api/project-agents); null = not read yet
              projectDetails: null,   // the 詳細內容 of projectNote
              projectOpen: {},   // which 詳細內容 of the list the student opened: the file or the name of the agent, "" for the note
+             space: undefined,   // Space 裡其他的 (/api/project-agents/check); undefined = not read yet, null = no Space
+             spaceFind: "", spaceSaid: null,   // the words of the search. {row, copied | error}: the result in one row
+             spaceOpen: false,   // the 詳細內容 of the block is open
              window: {url: null, problem: ""},   // the 確認視窗, or why there is none
              drafts: [], dirty: false,   // step 2 as the student edits it; dirty: not saved yet
              selMsg: "", selOk: false,
@@ -79,7 +82,8 @@ function selectStep(){
   // The list of the agents of this project has its own box, so it can change while the student types above it.
   const project = `<div id="project-agents">${projectAgents()}</div>`;
   const problem = SET.checks.some(c => String(c.app_id) === s.app_id && APP_PROBLEM[c.state]);   // of the 聊天對象
-  return stepCard(2, title, body + project, {locked, ok: !locked && s.space_id && s.app_id && !problem});
+  const others = `<div id="space-agents">${spaceAgents()}</div>`;
+  return stepCard(2, title, body + project + others, {locked, ok: !locked && s.space_id && s.app_id && !problem});
 }
 
 // A new render makes new buttons. The one with the focus gets it back, so the keyboard stays in its place.
@@ -181,15 +185,17 @@ function renderSettings(){
     const box = document.getElementById("set-" + (n + 1)), now = document.activeElement;
     // Steps 3 and 4 can finish while the student types a name in step 2. Do not take that field away.
     if (n === 1 && STATUS.logged_in && now && now.type === "text" && box.contains(now)) return;
-    keepFocus(box, () => { box.innerHTML = step(); });
+    const render = () => keepFocus(box, () => { box.innerHTML = step(); });
+    n === 1 ? keepSpaceList(render) : render();
   });
 }
 
 // Load whatever the current step needs, then render.
-async function refreshSettings(){
+// opened: the student opened the screen now, so old answers about the Space do not count.
+async function refreshSettings(opened){
   await loadStatus();
   renderSettings();
-  if (STATUS) loadProjectAgents();   // it asks the platform too: do not wait for it
+  if (STATUS) loadProjectAgents(opened ? "?opened=1" : "");   // it asks the platform too: do not wait for it
   if (!STATUS || !STATUS.logged_in || (STATUS.list_error && !SET.rebuild)) return;
   if (SET.spaces === null){
     const r = await getJSON("/api/spaces");
@@ -208,7 +214,7 @@ function handleAuthFail(r){
 function resetLoginData(){
   Object.assign(SET, {spaces: null, apps: null, appsFor: null, appsErr: "", auth: null,
                       list: null, checks: [], rebuild: false, drafts: [], dirty: false, selMsg: "",
-                      project: null, projectNote: ""});
+                      project: null, projectNote: "", space: undefined, spaceFind: "", spaceSaid: null});
 }
 
 // The one login call, for the settings step and the dock's re-login card.

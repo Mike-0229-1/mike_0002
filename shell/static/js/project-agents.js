@@ -21,7 +21,7 @@ function projectRow(a, i, ready){
   const buttons = !ready ? "" :
     (a.can_continue ? `<button class="save small" onclick="continueAgent(SET.project[${i}].file)" ${SET.window.url ? "" : "disabled"}>繼續</button>` : "")
     + (a.can_chat ? `<button class="save ghost small talk" onclick="talkTo(SET.project[${i}])" ${busy() ? "disabled" : ""}>和它聊</button>` : "");
-  return `<li><span class="who">${esc(a.name)}</span>${a.label ? ` <span class="badge">${esc(a.label)}</span>` : ""}
+  return `<li><span class="who">${esc(a.name)}</span>${a.other_project ? ` <span class="no">（別的專案做的）</span>` : ""}${a.label ? ` <span class="badge">${esc(a.label)}</span>` : ""}
     ${a.purpose ? `<p class="does">${esc(a.purpose)}</p>` : ""}
     ${[a.text, ...a.notes].filter(Boolean).map(text => `<p class="small">${esc(text)}</p>`).join("")}
     ${projectDetails(a.file || a.name, a.details)}
@@ -35,7 +35,7 @@ function renderProjectAgents(){
 
 // During a reply nobody can change the agent of the chat. dock.js calls this when that changes.
 function syncTalkButtons(){
-  document.querySelectorAll("#project-agents .talk").forEach(button => { button.disabled = busy(); });
+  document.querySelectorAll("#project-agents .talk, #space-agents .talk").forEach(button => { button.disabled = busy(); });
   document.querySelectorAll("#project-agents .talk-why").forEach(text => {
     text.hidden = !SENDING; text.textContent = waitToSwitch();
   });
@@ -43,7 +43,8 @@ function syncTalkButtons(){
 
 // Read the list again: first from the files, then with what the platform says. Call it after each change of an agent.
 let PROJECT_READ = 0;   // only the newest read may show its answer
-async function loadProjectAgents(){
+// query: "" uses the answers that VCStage has. "?opened=1" and "?again=1": server.py, check_project_agents.
+async function loadProjectAgents(query = ""){
   const read = ++PROJECT_READ;
   const show = (r, failed) => {
     if (read !== PROJECT_READ) return false;
@@ -55,8 +56,9 @@ async function loadProjectAgents(){
   };
   const files = await getJSON("/api/project-agents");
   if (!show(files, files.data.error || "讀不到清單。") || !STATUS || !STATUS.logged_in || files.data.error) return;
-  const checked = await getJSON("/api/project-agents/check");
+  const checked = await getJSON("/api/project-agents/check" + query);
   if (read === PROJECT_READ && checked.status === 401) return handleAuthFail(checked);
+  if (read === PROJECT_READ) showSpaceAgents(checked);
   show(checked, "現在連不到平台，所以先照專案裡的檔案顯示。");
-  renderWhoBar();
+  renderWhoBar(); loadPartnerTools();
 }

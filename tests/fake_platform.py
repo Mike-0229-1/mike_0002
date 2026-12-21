@@ -46,6 +46,8 @@ class FakePlatform:
         self.apps: dict[int, dict] = {81: {"id": 81, "name": "quiz_teacher"}}
         self.mcp_servers: list[dict] = []
         self.mcp_tools: dict[int, list[str]] = {}        # the id of an MCP server: the names of its tools
+        self.agents_total: int | None = None     # the number of agents that the list says, when it says one
+        self.reads: list[str] = []               # the path and the query of each GET for agents, Apps and the Space
         self.sent: list[tuple[str, str, dict]] = []      # (method, path, body) of each POST and PUT for agents and Apps
         # What fails: "create" (a Session), "run", "sessions", or (method, end of the path): (status, body).
         self.failures: dict = {}
@@ -93,7 +95,12 @@ class FakePlatform:
         items = self.agents if kind == "agents" else self.apps
         if not number:
             if method == "GET":
-                return 200, {kind: [self._basic(item) for item in items.values() if self._matches(item, query)]}
+                found = [self._basic(item) for item in items.values() if self._matches(item, query)]
+                if kind == "agents" and "parent" in query:   # only the agents that an App has
+                    parents = {app.get("parent_agent_id") for app in self.apps.values()}
+                    found = [item for item in found if item["id"] in parents]
+                total = {"total": self.agents_total} if kind == "agents" and self.agents_total is not None else {}
+                return 200, {kind: found, **total}
             if any(item["name"] == body["name"] for item in items.values()):
                 return 409, {"detail": f"{body['name']} already exists", "error_type": "DuplicateResourceError"}
             new = {**self.store(body), "id": max([100, *self.agents, *self.apps]) + 1}
@@ -118,7 +125,8 @@ class FakePlatform:
     @staticmethod
     def _basic(item: dict) -> dict:
         """A list has no instruction and no tools."""
-        return {key: value for key, value in item.items() if key in ("id", "name", "description", "type", "parent_agent_id")}
+        fields = ("id", "name", "description", "type", "template", "parent_agent_id")
+        return {key: value for key, value in item.items() if key in fields}
 
     @staticmethod
     def _matches(item: dict, query: dict) -> bool:
@@ -169,6 +177,8 @@ class FakePlatform:
 
             def answer(self, method, path, body=None):
                 """Agents, Apps, the Space and its MCP servers."""
+                if method == "GET":
+                    platform.reads.append(self.path)
                 if body is not None:
                     platform.sent.append((method, path, body))
                 if self.fails(*[key for key in platform.failures

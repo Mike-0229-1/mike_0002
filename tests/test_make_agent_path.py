@@ -42,7 +42,7 @@ class Project:
 
 
 def listed(check=False):
-    answer = this_computer().get("/api/project-agents" + ("/check" if check else ""))
+    answer = this_computer().get("/api/project-agents" + ("/check?again=1" if check else ""))
     assert answer.status_code == 200, answer.text
     return answer.json()
 

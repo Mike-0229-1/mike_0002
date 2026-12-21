@@ -58,7 +58,7 @@ def project(tmp_path, monkeypatch):
 
 
 def listed(check=False):
-    answer = this_computer().get("/api/project-agents" + ("/check" if check else ""))
+    answer = this_computer().get("/api/project-agents" + ("/check?again=1" if check else ""))
     assert answer.status_code == 200, answer.text
     return answer.json()
 
@@ -72,7 +72,7 @@ def only(check=False):
 
 
 def test_a_new_project_has_an_empty_list(project):
-    assert listed() == listed(check=True) == {"agents": [], "note": None, "details": None, "error": None,
+    assert listed() == listed(check=True) == {"agents": [], "note": None, "details": None, "space": None, "error": None,
                                              "window": {"url": None, "problem": "「建立 agent」的視窗沒有啟動。", "made": None}}
 
 

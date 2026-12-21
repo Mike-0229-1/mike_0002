@@ -28,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
 from . import (agent_files, agent_list, agent_window, chat_partner, db, my_tools, my_tools_page, page_question,
-               page_question_cleanup, project_agents_list)
+               my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .my_tool_calls import MyToolCalls
@@ -77,6 +77,7 @@ class State:
 
 
 STATE = State()
+SPACE_MEMORY = space_agents.Memory()   # what the platform said about the agents of the Space, for step 2
 MY_TOOL_CALLS = MyToolCalls()   # 停止 tells it which calls it ended, and the tool port refuses them
 REPLY_LOCK = threading.Lock()   # for STATE.reply, STATE.stopped_reply and STATE.messages
 
@@ -446,6 +447,7 @@ def login(body: LoginBody):
     client = make_client(base)
     call(client.login, body.email.strip(), body.password)
     STATE.client, STATE.chat_session = client, None
+    SPACE_MEMORY.forget()
     save_env(MITAC_BASE_URL=base, MITAC_EMAIL=body.email.strip())  # 不存密碼
     page_question_cleanup.start(client, apps_of_project)
     return {"ok": True}
@@ -456,6 +458,7 @@ def logout():
     # 「用別的帳號登入」：忘掉這個帳號。沒有 Email，對話框就不會要求舊帳號的密碼。
     # Base URL、Space、App 留著，換帳號時通常不變。
     STATE.client, STATE.chat_session = None, None
+    SPACE_MEMORY.forget()
     save_env(MITAC_EMAIL="")
     return {"ok": True}
 
@@ -583,15 +586,40 @@ def project_agents():
 
 
 @app.get("/api/project-agents/check")
-def check_project_agents():
-    """The same list with what the platform says. note: the platform did not answer, or the Space is closed."""
+def check_project_agents(opened: bool = False, again: bool = False):
+    """The same list with what the platform says, and 「Space 裡其他的」 in space (space_agents.shown), or None without
+    a Space. note: the platform did not answer, or the Space is closed.
+
+    The platform gets no question again while the answers are in the memory. opened: the student opened 連線設定, so
+    answers of more than 60 seconds do not count. again: 重新讀取."""
     c = require_client()
 
     def checked(place: agent_files.Place, found: dict | None) -> dict:
-        if found is None:
+        space = found["space_id"] if found else project_space()
+        if space is None:
             return {"agents": project_agents_list.from_files(place, found), "note": None}
-        return call(project_agents_list.with_platform, c, place, found, missing_app_state)
+        reads = space_reads(c, space, opened, again)
+        with ThreadPoolExecutor(max_workers=1) as pool:   # the two lists do not wait for each other
+            pool.submit(reads.list_all_agents, space)
+            listed = {"agents": project_agents_list.from_files(place, found), "note": None} if found is None else \
+                call(project_agents_list.with_platform, reads, place, found, missing_app_state, my_tool_titles())
+        work = [item for item in agent_files.all_work(place) if item.get("space_id") == space]
+        return {**listed, "space": call(space_agents.shown, SPACE_MEMORY, reads, space, listed["agents"], work,
+                                        found is not None)}
     return list_of_agents(checked)
+
+
+def space_reads(client, space: int, opened: bool = False, again: bool = False) -> space_agents.KeptReads:
+    last = STATE.agents.work()["last"] if STATE.agents else None   # after a new work the platform can be different
+    return SPACE_MEMORY.reads(client, space, last, opened, again)
+
+
+def my_tool_titles() -> list[str] | None:
+    """The 我的工具 of this project that work, or None when nobody can read tools/."""
+    try:
+        return [tool.title for tool in my_tools.find_tools(ROOT) if tool.broken is None]
+    except OSError:
+        return None
 
 
 def list_of_agents(read) -> dict:
@@ -602,9 +630,9 @@ def list_of_agents(read) -> dict:
     try:
         found = read_agents()
     except HTTPException as e:
-        return {"agents": [], "note": None, "details": None, "error": e.detail, "window": window}
+        return {"agents": [], "note": None, "details": None, "space": None, "error": e.detail, "window": window}
     try:
-        answer = {"details": None, **read(this_place(), found), "error": None, "window": window}
+        answer = {"details": None, "space": None, **read(this_place(), found), "error": None, "window": window}
     except OSError as e:
         raise HTTPException(500, f"讀不到 .vcstage/made-agents.json（{e.strerror}）。請關掉正在使用它的程式，再試一次。")
     for agent in answer["agents"]:   # why the last work with this agent stopped, also after the window is closed
@@ -648,26 +676,73 @@ def get_partner():
     return {"partner": chat_agent(agents), "agents": chat_partner.everyone(AGENTS_FILE.parent, agents)}
 
 
+@app.get("/api/chat/partner/tools")
+def partner_tools():
+    """What the 聊天對象 finds with 我的工具 here: {"note": text or None}. Only for an agent of somewhere else.
+    It asks the platform one time for this agent, when step 2 did not read it before."""
+    c, agents = require_client(), read_agents()
+    partner = chat_agent(agents) if agents else None
+    if not partner or partner["state"] == chat_partner.GONE or partner["app_id"] is None:
+        return {"note": None}
+    records = agent_files.read_records(AGENTS_FILE.parent).values()
+    if any(isinstance(record, dict) and chat_partner.same_agent(record, partner) for record in records):
+        return {"note": None}   # this project made it, so its tools are here
+    space, reads = agents["space_id"], space_reads(c, agents["space_id"])
+    try:
+        whole = call(reads.parent_agent, space, partner["app_id"]) if partner["agent_id"] is None \
+            else call(reads.get_agent, space, partner["agent_id"])
+    except HTTPException as e:
+        if e.status_code == 401:
+            raise
+        return {"note": None}   # no guess
+    return {"note": my_tools_elsewhere.note(my_tools_elsewhere.has_my_tools(whole), my_tool_titles())}
+
+
 class PartnerBody(BaseModel):
-    app_id: int
+    app_id: int | None = None
     name: str | None = None
+    in_space: bool = False   # an agent of 「Space 裡其他的」: agent_id tells which one, or app_id when nobody knows it
+    agent_id: int | None = None
 
 
 @app.post("/api/chat/partner")
 def set_partner(body: PartnerBody):
     """和它聊: it writes only .vcstage/chat.json. The next call of the chat drops the open Session (chat_ids)."""
-    require_client()
+    c = require_client()
+    wanted, space = person_in_space(c, body) if body.in_space else (None, None)
     with REPLY_LOCK:   # a message counts from its start, so its agent cannot change
-        if STATE.messages or STATE.reply is not None:
-            raise ApiError(409, "它正在回答。等它說完，或先按「停止」，才能換人。", "chat_running")
+        refuse_during_reply()
         agents = read_agents()
         try:
-            chosen = agents and chat_partner.choose(this_place(), agents, body.app_id, body.name)
+            if wanted:
+                chosen = agents and agents["space_id"] == space and \
+                    chat_partner.choose_from_space(this_place(), agents, wanted)
+            else:
+                chosen = agents and chat_partner.choose(this_place(), agents, body.app_id, body.name)
         except OSError as e:
             raise ApiError(500, f"寫不了 .vcstage/chat.json（{e.strerror}）。請關掉正在使用它的程式，再試一次。", "not_written")
     if not chosen:
         raise ApiError(404, "這個專案沒有這個 agent 了。請再選一次。", "no_such_agent")
     return {"ok": True, "partner": {**chosen, "state": chat_partner.OK}}
+
+
+def refuse_during_reply() -> None:
+    if STATE.messages or STATE.reply is not None:
+        raise ApiError(409, "它正在回答。等它說完，或先按「停止」，才能換人。", "chat_running")
+
+
+def person_in_space(client, body: PartnerBody) -> tuple[dict, int]:
+    """The agent of 「Space 裡其他的」 that the student chose, as the platform says now, and its Space."""
+    refuse_during_reply()
+    agents = read_agents()
+    if agents is None:
+        raise ApiError(409, "這個還沒做好：舊專案直接和 Space 裡其他的聊。請先在第 2 步選好現在的 agent，按一次「儲存」。",
+                       "not_ready_yet")
+    space = agents["space_id"]
+    found = call(space_agents.find_person, client, space, body.agent_id, body.app_id)
+    if found is None:
+        raise ApiError(409, "它還沒準備好，現在不能聊天。這個還沒做好：準備好。什麼都沒有改。", "not_ready_yet")
+    return found, space
 
 
 @app.get("/api/oauth_links")
