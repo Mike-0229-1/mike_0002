@@ -57,6 +57,7 @@ body{background:rgba(0,0,0,.42);padding:20px;overflow-y:auto}   /* VCStage stays
 .win .about-name p{color:var(--ink);margin:0;font-size:13px}
 .win .about-name p + p{margin-top:4px}
 .about-name .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:7px}
+.about-name .save.ghost{background:var(--panel)}
 .win .say{border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--ink);padding:10px 13px;margin-top:10px}
 
 /* the two choices (shared.js) */

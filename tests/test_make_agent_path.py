@@ -106,6 +106,17 @@ def test_go_on_after_an_interruption_makes_one_agent_and_one_app(project, platfo
 # --- the 詳細內容 of the platform
 
 
+def test_a_row_without_words_for_the_failure_does_not_show_its_details(project, platform):
+    """A 刪除 that the platform refused changed nothing, so the row is as before. The window says why it stopped."""
+    project.make()
+    file, number = row()["file"], row()["agent_id"]
+    platform.failures["DELETE", f"/agents/{number}"] = (500, LOST)
+    plan = project.ask_window("window/plan", do="delete", file=file)
+    stopped = project.ask_window("window/answer", plan_id=plan["plan_id"], choice="delete")
+    assert not stopped["ok"] and stopped["details"]["platform_says"] == LOST["detail"]
+    assert row()["state"] == "tools_waiting" and row()["details"] is None   # as after the making
+
+
 def test_the_details_are_in_the_list_and_the_chat_and_not_on_the_stage(project, platform):
     project.make()
     talk_to_made()

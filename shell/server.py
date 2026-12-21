@@ -735,10 +735,13 @@ def list_of_agents(read) -> dict:
         raise HTTPException(500, f"讀不到 .vcstage/made-agents.json（{e.strerror}）。請關掉正在使用它的程式，再試一次。")
     answer["agents"] = agents_order.ordered(answer["agents"], answer["needed"] and answer["needed"]["agent"])
     for agent in answer["agents"]:   # why the last work with this agent stopped, also after the window is closed
-        if agent["file"] is not None and agent["file"] == last.get("file"):
+        if agent["file"] is None or agent["file"] != last.get("file"):
+            continue
+        stopped = agent["state"] in ("half", "half_updated", "half_deleted") and not last["ok"]
+        if stopped:
+            agent["notes"].append(last.get("reason") or last["message"])
+        if stopped or agent["state"] == "tools_waiting" and last["ok"]:   # else no words of the row belong to the details
             agent["details"] = agent["details"] or last.get("details")
-            if agent["state"] in ("half", "half_updated", "half_deleted") and not last["ok"]:
-                agent["notes"].append(last.get("reason") or last["message"])
     return answer
 
 

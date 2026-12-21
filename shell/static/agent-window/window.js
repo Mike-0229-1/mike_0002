@@ -58,14 +58,14 @@ function button(label, onclick, kind = "ghost"){   // kind: ghost, main or dange
   return el("button", {class: kind === "main" ? "save" : `save ${kind}`, type: "button", onclick}, label);
 }
 
-// parts and buttons are elements. focus: the element that gets the focus.
-function show(title, parts, buttons, {hint = "", focus = null, role = "dialog"} = {}){
-  if (role === "dialog") shown = [title, parts, buttons, {hint, focus}];
+// parts and buttons are elements. top: elements above the title. focus: the element that gets the focus.
+function show(title, parts, buttons, {hint = "", focus = null, role = "dialog", top = []} = {}){
+  if (role === "dialog") shown = [title, parts, buttons, {hint, focus, top}];
   WIN.setAttribute("role", role);
   WIN.classList.toggle("wide", role === "dialog" && (!!current && !!current.wide || !!form && parts.includes(form.element)));
   const tiny = el("p", {id: "hint", role: "status"}, hint);
   const mock = MOCK ? [el("p", {class: "mock"}, "模擬模式：不會真的建立，也不會改檔案。")] : [];
-  WIN.replaceChildren(el("h1", {id: "title"}, title), ...mock, ...parts, el("div", {class: "foot"}, tiny, ...buttons));
+  WIN.replaceChildren(...top, el("h1", {id: "title"}, title), ...mock, ...parts, el("div", {class: "foot"}, tiny, ...buttons));
   (focus || WIN).focus();
 }
 

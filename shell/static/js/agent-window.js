@@ -30,7 +30,7 @@ const windowAddress = (url, what, file, more) => `${url}#do=${encodeURIComponent
 function showAgentWindow(url){
   rememberRows();
   const frame = document.createElement("iframe");
-  Object.assign(frame, {id: "agent-window", title: "agent 的視窗", src: url});
+  Object.assign(frame, {id: "agent-window", title: "agent 的視窗", allow: "clipboard-write", src: url});
   frame.onload = () => frame.focus();   // the window chooses the field
   for (const one of document.body.children) one.inert = true;   // nothing behind the window works
   document.body.append(frame);
