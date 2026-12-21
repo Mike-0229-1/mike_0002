@@ -19,9 +19,9 @@ from pathlib import Path
 from typing import Iterator
 
 from shell import db
+from shell.agent_tools import MY_TOOL_NAMES, VANS_MCP_HOST
 from shell.mitac import (AUTH_KINDS, ForbiddenError, MitacError, NotFoundError, ReplyStream, chat_history, delta_item,
                          message_parts, session_list, thinking_item, tool_item)
-from shell.project_agents import MY_TOOL_NAMES, VANS_MCP_HOST
 from shell.tool_connection import LIST_TOOL, QUESTION
 
 STEP_SECONDS = 0.05   # 模擬回覆每一段之間的等待

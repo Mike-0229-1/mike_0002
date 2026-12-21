@@ -18,16 +18,35 @@ function projectAgents(){
 const projectDetails = (key, details) =>
   detailsBox(details, SET.projectOpen[key], `SET.projectOpen[${JSON.stringify(key)}] = this.open`);
 
+// a.buttons: what the backend allows for this state. Its text and its "do" are for openAgentWindow().
 function projectRow(a, i, ready, firstUnused){
-  const buttons = !ready ? "" :
-    (a.can_continue ? `<button class="save small" onclick="continueAgent(SET.project[${i}].file)" ${SET.window.url ? "" : "disabled"}>繼續</button>` : "")
-    + (a.can_chat ? `<button class="save ghost small talk" onclick="talkTo(SET.project[${i}])" ${busy() ? "disabled" : ""}>和它聊</button>` : "");
+  const change = main => a.buttons.filter(one => (one.do === "send") === main).map(one =>
+    `<button class="save ${main ? "" : "ghost "}small" id="agent-${esc(one.do)}-${esc(a.file)}"
+      onclick="openAgentWindow('${esc(one.do)}', SET.project[${i}].file)" ${SET.window.url ? "" : "disabled"}>${esc(one.text)}</button>`).join("");
+  const talk = a.can_chat ? `<button class="save ghost small talk" onclick="talkTo(SET.project[${i}])" ${busy() ? "disabled" : ""}>和它聊</button>` : "";
+  const login = !STATUS.logged_in && (a.buttons.length || a.can_chat)
+    ? `<button class="save ghost small nologin" onclick="goToLogin()">先登入</button>` : "";
+  const buttons = (ready ? change(true) + talk + change(false) : login)
+    + (a.to_copy ? `<button class="save ghost small nologin" onclick="copyForAgent(this, SET.project[${i}].to_copy)">複製給 Coding Agent</button>` : "");
   return `<li>${firstUnused ? `<p class="sub">還沒有網頁用到</p>` : ""}<span class="who">${esc(a.name)}</span>${a.label ? ` <span class="badge">${esc(a.label)}</span>` : ""}
     ${a.purpose ? `<p class="does">${esc(a.purpose)}</p>` : ""}
     ${[a.text, ...a.notes].filter(Boolean).map(text => `<p class="small">${esc(text)}</p>`).join("")}
     ${pagesOfAgent(a)}
     ${projectDetails(a.file || a.name, a.details)}
     ${buttons ? `<div class="row">${buttons}</div>` : ""}</li>`;
+}
+
+// 先登入: go to step 1. Nothing starts by itself after the login.
+function goToLogin(){
+  const field = document.getElementById(document.getElementById("f-email")?.value ? "f-pass" : "f-email");
+  field?.scrollIntoView({block: "center"});
+  field?.focus({preventScroll: true});
+}
+
+async function copyForAgent(button, text){
+  const label = button.textContent;
+  button.textContent = await copyText(text) ? "已複製" : "複製不了，請自己選取文字";
+  setTimeout(() => { button.textContent = label; }, 2000);
 }
 
 function renderProjectAgents(){

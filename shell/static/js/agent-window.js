@@ -1,17 +1,22 @@
 // The 確認視窗 on top of VCStage (docs/adr/0010, docs/design/make-agent.md, section 4.4): a frame of its own port.
-// The window makes the agent. This file only opens and closes it, and shows the result in the list and in the chat.
+// The window makes and changes the agent. This file only opens and closes it, and shows the result in the list and in
+// the chat.
 
 let AGENT_WINDOW = null;             // the open frame; null = closed
 const WINDOW_OPEN = "agent-window";  // in sessionStorage: the address of the open window, for F5
 
-const makeAgent = () => openAgentWindow("do=create");                                          // ＋ 建立 agent
-const continueAgent = file => openAgentWindow("do=send&file=" + encodeURIComponent(file));     // 繼續
+let WINDOW_OPENER = "";              // the id of the button that opened it, for the focus after it closes
 
+const makeAgent = () => openAgentWindow("create");   // ＋ 建立 agent
+
+// what: the "do" of a button from the backend (project_agents_list.BUTTONS). The backend decides what the window shows.
 // Read the address first: after a restart of VCStage the window has another port.
-async function openAgentWindow(what){
+async function openAgentWindow(what, file){
+  WINDOW_OPENER = document.activeElement?.id || "";
   const r = await getJSON("/api/project-agents");
   if (AGENT_WINDOW) return;
-  if (r.ok && r.data.window.url) return showAgentWindow(`${r.data.window.url}#${what}${STATUS && STATUS.mock ? "&mock=1" : ""}`);
+  if (r.ok && r.data.window.url) return showAgentWindow(`${r.data.window.url}#do=${encodeURIComponent(what)}${
+    file ? "&file=" + encodeURIComponent(file) : ""}${STATUS && STATUS.mock ? "&mock=1" : ""}`);
   if (r.ok) SET.window = r.data.window;
   else SET.projectNote = r.data.error || "打不開視窗。請再試一次。";
   renderProjectAgents();
@@ -19,7 +24,7 @@ async function openAgentWindow(what){
 
 function showAgentWindow(url){
   const frame = document.createElement("iframe");
-  Object.assign(frame, {id: "agent-window", title: "建立 agent", src: url});
+  Object.assign(frame, {id: "agent-window", title: "agent 的視窗", src: url});
   frame.onload = () => frame.focus();   // the window chooses the field
   for (const one of document.body.children) one.inert = true;   // nothing behind the window works
   document.body.append(frame);
@@ -32,7 +37,7 @@ function closeAgentWindow(){
   AGENT_WINDOW = null;
   sessionStorage.removeItem(WINDOW_OPEN);
   for (const one of document.body.children) one.inert = false;
-  document.getElementById("make-agent")?.focus();
+  (document.getElementById(WINDOW_OPENER) || document.getElementById("make-agent"))?.focus();
 }
 
 // F5 while the window is open: open it again. Not after a restart of VCStage: then the window knows nothing any more.

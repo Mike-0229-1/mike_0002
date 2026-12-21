@@ -1,8 +1,14 @@
 // The fields of the 確認視窗: Space, 名字, 用途, 個性, 工具. The backend checks them (shell/agent_window.py).
 
-// makeForm(spaces, typed, onType): spaces is empty when the project already has a Space. typed: the words before F5.
-function makeForm(spaces, typed, onType){
-  const boxes = {}, notes = {}, saved = typed.fields || {};
+// start: the fields of the Agent 設定, or {} for a new agent. typed: {fields, space_id}, the words before F5.
+// spaces is empty when the project already has a Space.
+const MY_TOOLS = "我的工具", ALL_TOOLS = "vans-mcp 全部";
+const TEXTS = ["name", "purpose", "personality"];
+const sameFields = (one, other) =>
+  [...TEXTS, "tools"].every(key => (one[key] || "").trim() === (other[key] || "").trim());
+
+function makeForm({spaces = [], start = {}, typed = {}, onType}){
+  const boxes = {}, notes = {}, begin = {tools: MY_TOOLS, ...start}, words = {...begin, ...typed.fields};
 
   function field(key, label, box){
     box.id = key;
@@ -30,7 +36,7 @@ function makeForm(spaces, typed, onType){
   function tool(name, about, chosen){
     const attributes = {type: "radio", name: "tools", value: name};
     return el("label", {class: chosen ? "tool" : "tool off"},
-      el("input", chosen ? {...attributes, checked: ""} : {...attributes, disabled: ""}),
+      el("input", {...attributes, ...(chosen ? {checked: ""} : {}), ...(name === MY_TOOLS && chosen ? {} : {disabled: ""})}),
       el("span", {}, name, el("small", {}, about)));
   }
 
@@ -43,26 +49,27 @@ function makeForm(spaces, typed, onType){
   const element = el("div", {class: "form"}, ...spaceField(), ...field("name", "名字", name),
     ...field("purpose", "用途", purpose), ...field("personality", "個性", personality),
     el("fieldset", {}, el("legend", {}, "工具"),
-      tool("我的工具", "只用你自己做的工具。", true),
-      tool("vans-mcp 全部", "這個還沒做好，現在不能選。", false)),
+      tool(MY_TOOLS, "只用你自己做的工具。", words.tools === MY_TOOLS),
+      tool(ALL_TOOLS, "這個還沒做好，現在不能選。", words.tools === ALL_TOOLS)),
     notes.tools);
-  for (const key of ["name", "purpose", "personality"]) boxes[key].value = saved[key] || "";
+  for (const key of TEXTS) boxes[key].value = words[key] || "";
   name.addEventListener("input", () => problem("name", name.value.trim() ? "" : "還沒有寫名字。"));
+  const fields = () => ({name: name.value, purpose: purpose.value.replace(/\s*\n\s*/g, " "),   // a paste can have more lines
+                         personality: personality.value, tools: words.tools});
 
   return {
     element,
+    fields,
     first: name,
     hasName: () => !!name.value.trim(),
-    hasWords: () => [name, purpose, personality].some(box => box.value.trim()),
-    fields: () => ({name: name.value, purpose: purpose.value.replace(/\s*\n\s*/g, " "),   // a paste can have more lines
-                    personality: personality.value, tools: "我的工具"}),
+    changed: () => !sameFields(fields(), begin),
     space: () => spaces.length === 1 ? spaces[0].id : boxes.space && boxes.space.value ? Number(boxes.space.value) : null,
     // The radios stay as they are: only 我的工具 can be chosen, and a disabled one does not show that it is chosen.
     lock(on){ for (const box of element.querySelectorAll("input[type=text], textarea, select")) box.disabled = on; },
     // Show the text under each wrong field, and give the first of them.
     show(problems){
       for (const key of Object.keys(notes)) problem(key, problems[key] || "");
-      return ["space", "name", "purpose", "personality"].filter(key => problems[key]).map(key => boxes[key])[0];
+      return ["space", ...TEXTS].filter(key => problems[key]).map(key => boxes[key])[0];
     },
   };
 }

@@ -18,6 +18,7 @@ STAGE_PORT = 8790
 STAGE = "http://127.0.0.1:8790"
 FIELDS = {"name": "海盜店長", "purpose": "和客人聊天", "personality": "你是一位海盜。", "tools": "我的工具"}
 MADE = {"ok": True, "file": "agent_k3f9", "name": "海盜店長", "space_id": 12, "agent_id": 104, "app_id": 76, "notes": []}
+NOTHING = {"fields": {}, "space_id": None, "agent_id": None}
 
 
 class FakeAgents:
@@ -32,17 +33,15 @@ class FakeAgents:
         self.asked.append(("plan", do, file))
         return {"ok": True, "do": do, "space_id": None, "spaces": [{"id": 12, "name": "第 3 組"}]}
 
-    def make(self, fields, space_id=None):
-        self.asked.append(("make", fields, space_id))
-        self.running = {"do": "create", "file": None, "name": fields["name"]}
+    def answer(self, plan_id, choice, given):
+        self.asked.append(("answer", plan_id, choice, given))
+        if choice == "go_on":
+            return {**MADE, "file": plan_id}
+        self.running = {"do": "create", "file": None, "name": "海盜店長"}
         self.started.set()
         self.go_on.wait(10)
         self.running, self.last = None, {**MADE, "do": "create"}
         return MADE
-
-    def resume(self, file):
-        self.asked.append(("resume", file))
-        return {**MADE, "file": file}
 
     def work(self):
         return {"running": self.running, "last": self.last}
@@ -56,7 +55,7 @@ def agents():
 
 
 def as_work(fake):
-    return agent_window.AgentWork(plan=fake.plan, make=fake.make, resume=fake.resume, work=fake.work)
+    return agent_window.AgentWork(plan=fake.plan, answer=fake.answer, work=fake.work)
 
 
 @pytest.fixture
@@ -86,57 +85,33 @@ def test_the_plan_says_what_to_show(window, agents):
     assert agents.asked == [("plan", "create", None), ("plan", "send", "agent_k3f9")]
 
 
-def test_make_gets_the_words_and_the_space(window, agents):
-    assert answer(window, choice="make", fields=FIELDS, space_id=12) == MADE
-    assert agents.asked == [("make", FIELDS, 12)]
+def test_an_answer_has_the_plan_the_choice_and_what_the_student_gave(window, agents):
+    assert answer(window, plan_id="p1", choice="make", fields=FIELDS, space_id=12) == MADE
+    assert agents.asked == [("answer", "p1", "make", {"fields": FIELDS, "space_id": 12, "agent_id": None})]
 
 
-def test_make_without_a_choice_of_space(window, agents):
-    assert answer(window, choice="make", fields=FIELDS, space_id=None)["ok"] is True
-    assert agents.asked == [("make", FIELDS, None)]
+def test_an_answer_with_nothing_more(window, agents):
+    assert answer(window, plan_id="p1", choice="go_on")["ok"] is True
+    assert agents.asked == [("answer", "p1", "go_on", NOTHING)]
 
 
-@pytest.mark.parametrize("space_id", ["12", True, {}])
-def test_a_space_that_is_not_a_number_makes_nothing(window, agents, space_id):
-    assert answer(window, choice="make", fields=FIELDS, space_id=space_id)["ok"] is False
+@pytest.mark.parametrize("key", ["space_id", "agent_id"])
+@pytest.mark.parametrize("number", ["12", True, {}])
+def test_a_number_that_is_not_one_changes_nothing(window, agents, key, number):
+    assert answer(window, plan_id="p1", choice="make", fields=FIELDS, **{key: number})["ok"] is False
     assert agents.asked == []
 
 
-@pytest.mark.parametrize("key, value, says", [
-    ("name", "  ", "還沒有寫名字。"),
-    ("name", "海" * 31, "名字最多 30 個字，現在有 31 個字。"),
-    ("purpose", "", "還沒有寫用途。"),
-    ("personality", None, "還沒有寫個性。"),
-    ("personality", "你好，{name}。", "第 1 行的 {name} 會讓 agent 不能回答。請拿掉大括號。"),
-    ("tools", "日曆", "工具只能寫「我的工具」或「vans-mcp 全部」。"),
-])
-def test_a_wrong_field_has_its_own_text_and_makes_nothing(window, agents, key, value, says):
-    result = answer(window, choice="make", fields={**FIELDS, key: value})
-    assert (result["ok"], result["code"], result["fields"]) == (False, "fields_wrong", {key: says})
-    assert agents.asked == []
+def test_what_is_not_text_arrives_as_empty_text(window, agents):
+    answer(window, plan_id=7, choice=None, fields={"name": 7, "purpose": None})
+    answer(window, plan_id="p1", choice="save", fields="x")
+    assert agents.asked == [("answer", "", "", {**NOTHING, "fields": {"name": "", "purpose": ""}}),
+                            ("answer", "p1", "save", NOTHING)]
 
 
-def test_each_missing_field_has_a_text(window, agents):
-    assert set(answer(window, choice="make")["fields"]) == {"name", "purpose", "personality"}
-    assert agents.asked == []
-
-
-def test_resume_goes_on_with_the_file(window, agents):
-    assert answer(window, choice="resume", file="agent_k3f9")["file"] == "agent_k3f9"
-    assert agents.asked == [("resume", "agent_k3f9")]
-
-
-@pytest.mark.parametrize("file", ["../agent_k3f9", "agents/agent_k3f9", "agent_k3f9.md", "", None, 7])
+@pytest.mark.parametrize("file", ["../agent_k3f9", "agents/agent_k3f9", "agent_k3f9.md", "", 7])
 def test_a_file_that_is_not_a_name_is_not_used(window, agents, file):
-    assert answer(window, choice="resume", file=file)["code"] == "no_such_file"
-    if file is not None:   # 建立 has no file
-        assert post(window, "window/plan", {"do": "send", "file": file}).json()["code"] == "no_such_file"
-    assert agents.asked == []
-
-
-@pytest.mark.parametrize("choice", ["delete", None])
-def test_another_choice_changes_nothing(window, agents, choice):
-    assert answer(window, choice=choice, file="agent_k3f9")["code"] == "not_ready_yet"
+    assert post(window, "window/plan", {"do": "send", "file": file}).json()["code"] == "no_such_file"
     assert agents.asked == []
 
 
@@ -177,19 +152,19 @@ def test_the_window_finds_the_answer_of_its_own_request(window, agents):
 
 def test_each_answer_belongs_to_its_request(window):
     answer(window, choice="make", fields=FIELDS, request="one")
-    wrong = answer(window, choice="make", fields={**FIELDS, "name": ""}, request="two")
-    answer(window, choice="resume", file="agent_other", request="three")
+    wrong = answer(window, choice="make", space_id="x", request="two")
+    answer(window, plan_id="agent_other", choice="go_on", request="three")
     assert look_for(window, "one") == {"answer": MADE}
-    assert look_for(window, "two") == {"answer": wrong} and wrong["code"] == "fields_wrong"
+    assert look_for(window, "two") == {"answer": wrong} and wrong["ok"] is False
     assert look_for(window, "three")["answer"]["file"] == "agent_other"
 
 
 def test_a_request_that_vcstage_could_not_finish_does_not_run_for_ever(window, agents, monkeypatch):
     def broken(*_):
         raise RuntimeError("a bug")
-    monkeypatch.setattr(agents, "resume", broken)
+    monkeypatch.setattr(agents, "answer", broken)
     client = TestClient(agent_window.make_app(as_work(agents)), raise_server_exceptions=False)
-    assert client.post("/window/answer", json={"choice": "resume", "file": "agent_k3f9", "request": "one"}).status_code == 500
+    assert client.post("/window/answer", json={"choice": "go_on", "request": "one"}).status_code == 500
     assert client.get("/window/work", params={"request": "one"}).json()["request"] is None
 
 
@@ -236,7 +211,7 @@ def ask(agents):
 
     def ask_window(method="GET", path="/window/work", host="127.0.0.1:50123", source="127.0.0.1", **headers):
         sent = {"host": host} | {name.replace("_", "-"): value for name, value in headers.items()}
-        body = {"choice": "resume", "file": "agent_k3f9", "do": "create"} if method == "POST" else None
+        body = {"choice": "go_on", "do": "create"} if method == "POST" else None
         return TestClient(app, base_url=WINDOW, client=(source, 50000)).request(
             method, path, headers=sent, json=body).status_code
 

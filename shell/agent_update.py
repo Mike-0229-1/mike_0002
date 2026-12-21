@@ -1,0 +1,184 @@
+"""更新 an agent of this project on the platform (docs/design/make-agent.md, sections 6.3 and 6.6), and 再試一次.
+
+find_mine() and read_platform() say if VCStage may change this agent now. Use them before each change: only an agent
+with a 建立記錄, found by its number, and never by its name. update() sends the changed fields and reads them back.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+
+from . import agent_files
+from .agent_files import Settings, same_text
+from .agent_work import (Desk, Plan, Stop, check_file_name, default_model, no_such_file, not_ready_yet, stops,
+                         success, write_agent)
+from .mitac import AuthError, MitacClient, MitacError, NetworkError, NotFoundError
+from .platform_errors import UPDATE_AGENT
+
+TITLES = {"description": "名字和用途", "instruction": "個性"}   # what the student calls the fields of the platform
+
+
+@dataclass(frozen=True)
+class Mine:
+    """One agent of this project that this computer may change."""
+    file: str
+    settings: Settings
+    version: str         # of the .md file
+    record: dict         # its 建立記錄
+    work: dict | None    # its half-done work
+
+
+def find_mine(desk: Desk, file) -> Mine:
+    """The files of the agent. Stop when it is not of this project, or when another ticket owns its case."""
+    if file is None:   # a row with no file was made somewhere else
+        raise Stop("not_yours")
+    check_file_name(file)
+    root, agents = desk.root, desk.agents()
+    found = agent_files.read_all(root).get(file)   # also: two files with the same name
+    record = agent_files.record_to_use(desk.place, agents, file, agent_files.read_record(root, file))
+    work = agent_files.find_work(desk.place, file)
+    if work and work.get("kind") == "make":
+        raise Stop("not_yours", "它還沒有建立完，所以還不能改。請先按「繼續」。")
+    if record is None:
+        raise Stop("not_yours", "它還沒有建立到 Agent Builder，所以這裡還不能改。") if found else no_such_file(file)
+    if work and work.get("kind") != "update":
+        raise not_ready_yet("刪到一半的 agent")
+    if agents is not None and record["space_id"] != agents["space_id"]:
+        raise not_ready_yet("換 Space")
+    if (agent_files.find_made(desk.place, record["space_id"], file) or {}).get("agent_id") != record["agent_id"]:
+        raise not_ready_yet("這台電腦第一次改別人建的 agent")
+    if found is None:
+        raise no_such_file(file)
+    if found.settings is None:
+        raise Stop("file_broken", f"{file}.md 不能用：{found.problem}")
+    return Mine(file, found.settings, found.version, record, work)
+
+
+def read_platform(client: MitacClient, record: dict) -> dict:
+    """The agent of the 建立記錄 as it is on the platform now. A MitacError goes out."""
+    try:
+        agent = client.get_agent(record["space_id"], record["agent_id"], UPDATE_AGENT)
+    except NotFoundError:
+        raise not_ready_yet("平台上找不到它時，重新建立")
+    if agent.get("name") != record["platform_name"]:
+        raise not_ready_yet("平台上這個編號是另一個 agent 時，建立新的")
+    return agent
+
+
+def platform_texts(settings: Settings) -> dict[str, str]:
+    """What the platform gets for these settings."""
+    return {"description": f"{settings.name}：{settings.purpose}", "instruction": settings.personality}
+
+
+def texts_now(agent: dict) -> dict[str, str]:
+    return {key: agent.get(key) or "" for key in TITLES}
+
+
+def same_texts(one: dict, other: dict) -> bool:
+    return all(same_text(one[key], other[key]) for key in TITLES)
+
+
+def was_changed(agent: dict, record: dict, settings: Settings | None) -> bool:
+    """Is the text on the platform neither what VCStage read last, nor what the file says now?"""
+    known = [record["platform"], *([platform_texts(settings)] if settings else [])]
+    return not any(same_texts(texts_now(agent), one) for one in known)
+
+
+def check_ready(record: dict, settings: Settings) -> None:
+    """The changes that other tickets own."""
+    if settings.name != record["sent"]["name"]:
+        raise not_ready_yet("改名")
+    if settings.tools != record["sent"]["tools"]:
+        raise not_ready_yet("改工具")
+
+
+def update(desk: Desk, file: str, record: dict, settings: Settings, agent: dict) -> dict:
+    """Send what is different, read it back, and write the files. agent: what the platform has now.
+
+    Without a difference it sends nothing and only writes the files, for example after a PUT with no answer."""
+    client, target = desk.client, platform_texts(settings)
+    changes = changed_texts(record, target, texts_now(agent))
+    after = agent
+    if changes:
+        check_model(client, record["space_id"], agent)
+        after = put_and_read_back(client, record, changes, agent)
+    different = [title for key, title in TITLES.items()
+                 if key in changes and not same_text(after.get(key) or "", target[key])]
+    notes = [f"平台存的和你寫的不完全一樣：{'、'.join(different)}。"] if different else []
+    record = {**record, "sent": {**record["sent"], **asdict(settings)}, "platform": texts_now(after)}
+    write_agent(client, desk.place, file, record)
+    return success(file, record, notes)
+
+
+def changed_texts(record: dict, target: dict[str, str], now: dict[str, str]) -> dict[str, str]:
+    """Only the texts to send. The platform can store a text in its own way: the text that was sent last, and that
+    nobody changed, is not a change."""
+    sent = platform_texts(Settings(**{key: record["sent"][key] for key in agent_files.FIELD_NAMES}))
+    return {key: text for key, text in target.items() if not same_text(now[key], text)
+            and not (same_text(sent[key], text) and same_text(record["platform"][key], now[key]))}
+
+
+def check_model(client: MitacClient, space_id: int, agent: dict) -> None:
+    """Without a model the agent cannot answer (section 6.5). When nobody can tell, go on: an update keeps the model."""
+    if agent.get("provider_id") and agent.get("model_name"):
+        return
+    try:
+        default_model(client, space_id)
+    except Stop as stop:
+        if stop.code not in ("model_unknown", "too_many"):
+            raise
+
+
+def put_and_read_back(client: MitacClient, record: dict, changes: dict[str, str], before: dict) -> dict:
+    space_id, number, no_answer = record["space_id"], record["agent_id"], None
+    try:
+        client.update_agent(space_id, number, UPDATE_AGENT, **changes)
+    except NetworkError as error:   # maybe the platform did it
+        no_answer = error
+    try:
+        after = client.get_agent(space_id, number)
+    except AuthError:
+        raise
+    except MitacError as error:
+        raise Stop("not_sure", details=error.details)
+    if any(same_text(after.get(key) or "", before.get(key) or "") for key in changes):
+        raise Stop("not_sure", details=no_answer.details) if no_answer else Stop("not_applied")
+    return after
+
+
+# --- when the file is saved, and the platform is not updated
+
+
+def not_updated(stop: Stop) -> Stop:
+    """The same Stop for the student whose words are already in the project. 再試一次 is always possible."""
+    reason = "登入過期了，請再登入。" if stop.code in ("login_ended", "not_logged_in") else str(stop)
+    code = "login_ended" if stop.code == "not_logged_in" else stop.code
+    message = reason if code == "not_written" else f"已經存進專案，但是還沒更新到 Agent Builder：{reason}"
+    return Stop(code, message, stop.details, saved=True, reason=reason)
+
+
+def plan_retry(desk: Desk, file: str) -> Plan:
+    """再試一次: the row is half_updated."""
+    mine = find_mine(desk, file)
+    return Plan("continue", {"file": file, "name": mine.settings.name,
+                             "message": "已經存進專案。接下來會更新到 Agent Builder。"},
+                {"go_on": lambda desk, plan, _given: retry(desk, plan.file)},
+                do="send", kind="update", place=desk.place, file=file, name=mine.settings.name)
+
+
+def retry(desk: Desk, file: str) -> dict:
+    """Update the platform with the file that 儲存 wrote."""
+    mine = find_mine(desk, file)
+    if not agent_files.is_saved_version(mine.work, mine.version):
+        raise not_ready_yet("檔案改過以後，看差別並更新")
+    check_ready(mine.record, mine.settings)
+    try:
+        with stops(desk.client, mine.record["space_id"]):
+            agent = read_platform(desk.client, mine.record)
+            if was_changed(agent, mine.record, mine.settings):
+                raise not_ready_yet("平台上的內容改過了，看差別再選")
+            return update(desk, file, mine.record, mine.settings, agent)
+    except Stop as stop:
+        if stop.code == "not_ready_yet":
+            raise
+        raise not_updated(stop)
