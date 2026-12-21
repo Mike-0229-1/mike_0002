@@ -272,7 +272,8 @@ def test_an_agent_without_tools_says_why(project, servers, tools, failures, reas
     assert only()["notes"] == ["它可以聊天，但是還沒接上工具。"]
     agent = only(check=True)
     assert (agent["state"], agent["can_chat"]) == ("tools_waiting", True)
-    assert reason in agent["notes"][0] and "再按" not in agent["notes"][0]
+    assert reason in agent["notes"][0]
+    assert [one["text"] for one in agent["buttons"]] == ["接上工具", "修改"]
 
 
 # --- who can read it

@@ -15,8 +15,7 @@ from typing import Callable
 
 from . import agent_files, my_tools_elsewhere
 from .agent_files import AgentFile, BrokenRecord, Place, Settings
-from .agent_tools import (MY_TOOL_NAMES, NO_VANS_MCP, NOT_AUTHORIZED, NOT_OPEN, TOOLS_UNCLEAR, TOOLS_UNREACHABLE,
-                          find_vans_mcp)
+from .agent_tools import TOOLS_UNCLEAR, find_tools
 from .agent_update import was_changed
 from .chat_partner import same_agent
 from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError
@@ -62,7 +61,7 @@ EDIT = ("修改", "edit")
 BUTTONS = {
     "half": [("繼續", "send")],
     "half_updated": [("再試一次", "send"), EDIT],
-    "tools_waiting": [EDIT],
+    "tools_waiting": [("接上工具", "send"), EDIT],
     "changed": [EDIT],
     "latest": [EDIT],
 }
@@ -162,7 +161,7 @@ def made_row(file: str, agent: AgentFile | None, record, work: dict | None, entr
         if good["tools_waiting"]:
             row.states.add("tools_waiting")
             row.notes.append(NO_TOOLS)
-        elif not good["tool_names"]:
+        elif good["mcp_id"] is None:
             row.notes.append(TOOLS_UNCLEAR)
     if agent and agent.problem:
         row.text = f"{file}.md：{agent.problem}"
@@ -270,9 +269,9 @@ def with_platform(client, place: Place, agents: dict, why_missing: Callable[[obj
             with ThreadPoolExecutor(max_workers=8) as pool:
                 list(pool.map(lambda row: look(client, space, row, apps, why_missing, my_tools), here))
             waiting = [row for row in here if NO_TOOLS in row.notes]
-            if waiting:
-                reason, tools_details = why_no_tools(client, space)
-                for row in waiting:
+            for choice in {row.record["sent"]["tools"] for row in waiting}:
+                reason, tools_details = why_no_tools(client, space, choice)
+                for row in [row for row in waiting if row.record["sent"]["tools"] == choice]:
                     row.details = row.details or tools_details
                     row.notes[row.notes.index(NO_TOOLS)] = reason
     return {"agents": [row.shown() for row in rows], "note": note, "details": details}
@@ -360,16 +359,8 @@ def parent_of(client, space: int, app: dict, expected: int) -> int | None:
         return expected
 
 
-def why_no_tools(client, space: int) -> tuple[str, dict | None]:
-    """Why an agent of this Space has no 我的工具 yet (section 6.4), and the 詳細內容 of an error.
-    The 建立記錄 says only that it has none."""
-    try:
-        mcp_id = find_vans_mcp(client, space)
-        if mcp_id is None:
-            return NO_VANS_MCP, None
-        tools = client.list_mcp_tools(space, mcp_id)
-    except AuthError:
-        raise
-    except MitacError as error:
-        return (NOT_AUTHORIZED, None) if error.status == 428 else (TOOLS_UNREACHABLE, error.details)
-    return (NO_TOOLS + later("建立以後才接上工具") if set(MY_TOOL_NAMES) <= set(tools) else NOT_OPEN), None
+def why_no_tools(client, space: int, choice: str) -> tuple[str, dict | None]:
+    """Why an agent of this Space does not have the tools of its Agent 設定 yet (section 6.4), and the 詳細內容 of an
+    error. The 建立記錄 says only that they wait."""
+    found = find_tools(client, space, choice)
+    return found.reason or NO_TOOLS + "請按「接上工具」。", found.details
