@@ -6,13 +6,13 @@ Agent Builder 學生專案範本。`README.md` 是你自己專案的說明，這
 
 - 左邊：選單。之後放你專案的頁面。下面的「我的工具」顯示你自己的 Python 工具。
 - 中間：舞台。它顯示選單上選的頁面，第一頁是 `stage/index.html`。之後你會用 Coding Agent，把舞台改成你自己的專案。
-- 右邊：和你在 Agent Builder（神通）平台做的 Remote Agent 對話。Agent 的設定也在這裡：按對話框右上角的狀態按鈕。
+- 右邊：和你的 Remote Agent 對話。它在 Agent Builder（神通）平台上執行。連線設定也在這裡：按對話框右上角的狀態按鈕。
 
 你的 Remote Agent 可以透過 MCP 修改 `stage/` 裡的檔案。檔案一改，舞台會自動重新載入。
 
-你的專案可以用好幾個 agent。右邊的對話框用其中一個，叫做「預設 agent」。
+你的專案可以用好幾個 agent。右邊一次和一個聊，最上面的「和誰聊」寫著現在是誰。按那個名字就可以換人。它正在回答時不能換：等它說完，或先按「停止」。換人只影響右邊，不會改到網頁用的 agent。
 
-對話都存在平台上，不存在你的電腦裡。對話框上方的清單只列出你和預設 agent 的對話。從網頁問 agent 時，清單不會多出東西。你可以：
+對話都存在平台上，不存在你的電腦裡。對話框上方的清單只列出你和現在這個 agent 的對話。換人以後，會打開你和那個 agent 最新的對話。從網頁問 agent 時，清單不會多出東西。你可以：
 
 - 選一個舊的對話，就可以接著聊。Agent 記得那個對話前面的內容。
 - 「+ 新對話」：開始新的對話。第一句話會變成這個對話的名稱。
@@ -36,42 +36,71 @@ Agent Builder 學生專案範本。`README.md` 是你自己專案的說明，這
 
    瀏覽器會自動打開 <http://127.0.0.1:8790/>。沒有自動打開，就自己貼這個網址。要結束時，在終端機按 `Ctrl+C`。
 
-3. 第一次打開時，右邊會自動顯示「Agent 設定」。完成 4 個步驟：
+3. 第一次打開時，右邊會自動顯示「連線設定」。完成 4 個步驟：
    1. 登入 Agent Builder（Base URL、Email、密碼）。
-   2. 選擇這個專案的 agent，再按「儲存」。做法見「挑選 agent」。
-   3. 授權 MCP 工具和 API 工具：點每一個「授權」或「重新授權」，授權完按「重新檢查」。每一項都顯示「正常」就好了。顯示「工具故障」時，請告訴老師。要換一個帳號授權時，先按「撤銷授權」，再按「確定撤銷？」，然後重新授權。
-   4. 送出測試訊息，看到預設 agent 的回覆就完成了。
+   2. 選一個 Space，再按「＋ 建立 agent」做一個 agent，或從 Space 裡選一個來聊。做法見「建立和使用 agent」。
+   3. 授權 MCP 工具和 API 工具：點每一個「授權」或「重新授權」，授權完按「重新檢查」。每一項都顯示「正常」就好了。顯示「工具故障」時，請告訴老師。要換一個帳號授權時，先按「撤銷授權」，再按「確定撤銷？」，然後重新授權。如果第 2 步的 agent 寫著「還沒接上工具」，授權完再按它的「接上工具」。
+   4. 送出測試訊息，看到 agent 的回覆就完成了。問的是右邊「和誰聊」的那一個。
 
 密碼只放在程式的記憶體裡，不會存檔。程式重新啟動後，右邊的對話框會請你再輸入一次密碼。
 Base URL 和 Email 會存到 `.env`。`.env` 不會進 git。
-Space 和選好的 agent 會存到 `agents.json`。請把它 commit 進 git，換電腦時 agent 名單也在。裡面沒有 Email 和密碼。
+Space 和 agent 名單會存到 `agents.json`。這個專案做的 agent 寫在 `agents/`。請把這兩個都 commit 進 git，換電腦時 agent 也在。VCStage 不會把 Email 和密碼寫進去。
 
-## 挑選 agent
+## 建立和使用 agent
 
-在「Agent 設定」第 2 步挑選。按對話框右上角的狀態按鈕，隨時可以回來改。
+都在「連線設定」第 2 步。按對話框右上角的狀態按鈕，隨時可以回來。
 
-1. 選一個 Space。一個專案只用一個 Space。
-2. 勾選這個專案要用的 App。每一個 App 是你在 Agent Builder 做的一個 agent。
-3. 幫每一個 agent 填名字和用途。名字一開始是 App 的名字，可以改成中文，例如「海盜店長」。用途寫它會做什麼，Coding Agent 會看用途選 agent。
-4. 選一個預設 agent。右邊的對話框用它。網頁沒有指定名字時，也問它。
-5. 按「儲存」。
+先選一個 Space。一個專案只用一個 Space。下面的「Agent 設定」分成兩塊：
 
-改了 agent 的名字後，請 Coding Agent 把網頁裡的舊名字一起改。
+- 上面是這個專案的 agent，也寫出每一個用在哪幾頁。不用自己選要用誰：網頁寫了誰的名字，就是在用誰。
+- 下面是「Space 裡其他的」，也就是這個 Space 裡其他的 agent。它一開始是收起來的，按標題就會打開。
 
-有問題時，也在第 2 步修好：
+### 做一個新的 agent
 
-- 用別人的專案時，你的帳號可能不能用裡面的 agent。第 2 步會標出「你的帳號不能用」或「找不到這個 App」。選一個自己的 App 代替，名字和用途不用改。整個 Space 都不能用時，先選自己的 Space，再幫每個 agent 選 App。
-- `agents.json` 壞掉時，對話和網頁問 agent 都會停用，舞台和資料照常能用。修好檔案後按「重新讀取」，或按「重新建立名單」重選一次。重選並儲存後，壞的檔案會改名成 `agents.json.bak` 留著。已經有這個檔案時，名字後面會加編號。
+有兩種做法：
 
-舊專案的 `.env` 裡有 Space 和 App，而且還沒有 `agents.json` 時，照常能用。第一次儲存名單後，就只看 `agents.json`。
+- **自己做**：按「＋ 建立 agent」，填名字、用途、個性和工具，再按「建立」。做好就可以在右邊和它聊。
+- **請 Coding Agent 做**：告訴它你想要什麼，例如「我的點心店想要一個海盜店長，會跟客人聊天」。它會先問你，要用 Space 裡現成的，還是做一個新的。
+
+工具先選「我的工具」就好，agent 會用你在 `tools/` 裡的工具。
+
+> 警告：選「vans-mcp 全部」時，agent 也可以用日曆、寄信和傳 Discord 訊息，VansPod 都不會跳出來問你。確定需要再選。
+
+### 修改和刪除
+
+- **修改**：按 agent 旁邊的「修改」，改完按「儲存」。Agent Builder 上的也會一起更新。如果它還是照舊的說，請按「新對話」。
+- **改名**：改名以後，如果還有網頁寫著舊名字，清單會告訴你。按「複製給 Coding Agent 的話」，貼給 Coding Agent，請它一起改。
+- **刪除**：按「刪除」，再到視窗裡確認。別的專案也可能在用它，但是 VCStage 看不到。
+
+> 警告：刪除會把 agent 從 Agent Builder 刪掉，刪了就救不回來，和它的對話也可能不見。`agents/` 裡的 Agent 設定會留著，以後可以再建一個新的。
+
+只有這個專案做的 agent 可以修改和刪除。別的地方做的只能用。要改時，請到 Agent Builder。
+
+### 用 Space 裡其他的 agent
+
+- **和它聊**：右邊換成和它聊。它還不能聊天時，VCStage 會先問你要不要準備好。
+- **讓網頁用它**：VCStage 會複製一句話。把它貼給 Coding Agent，Coding Agent 會問你要放在哪一頁。
+
+### 有問題時
+
+- **agent 旁邊寫著問題**：看它的說明，再按旁邊的按鈕。例如「平台上找不到」時，可以按「重新建立」或「換一個 agent」。
+- **Coding Agent 請你到 VCStage 選**：VCStage 會打開一個視窗。看完再按，按好以後告訴 Coding Agent。
+- **VCStage 說「已經有人建好了」**：這台電腦第一次改別人建的 agent 時會問。同一組一起用的，選「和組員用同一個」：你改了，組員的也會跟著變。老師發的範例或別組的專案，選「建立自己的」。
+- **用別人的專案，但是你的帳號不能用那個 Space**：選自己的 Space，再按「換過去」。這個專案的 agent 要重新接上，或重新建立。
+- **`agents.json` 壞掉**：對話和網頁問 agent 都會停用，舞台和資料照常能用。修好檔案後按「重新讀取」。也可以按「重新建立名單」，選 Space，再按「重新建立」。壞的檔案會改名成 `agents.json.bak` 留著。已經有這個檔案時，名字後面會加編號。別的地方做的 agent 要重新接上。
+- **`agents.json` 或 `agents/` 裡的 `.record.json` 有 git 合併衝突**：請 Coding Agent 問你要哪一個版本，再整份用那一個，不要兩份混在一起。
+
+舊專案的 `.env` 裡有 Space 和 agent，而且還沒有 `agents.json` 時，照常能用。你第一次建立 agent、接上 agent 或選 Space 時，VCStage 會把原來的 agent 放進 `agents.json`。以後就只看 `agents.json`。
 
 ## 讓網頁問 agent
 
-左邊選單的「問 agent 範例」是一間小點心店：算總價用一般程式，按「請店長推薦」才問 agent。想在自己的網頁問 agent 時，請 Coding Agent 照 `stage/agent-example.html` 做。
+左邊選單的「問 agent 範例」是一間小點心店：算總價用一般程式，按「請店長推薦」才問 agent。想在自己的網頁問 agent 時，請 Coding Agent 照 `stage/agent-example.html` 做。Coding Agent 會在網頁寫明要問哪一個 agent。
 
 - 使用者按了按鈕才問。一次只能問一個，最多等 3 分鐘。
 - 離開或重新整理網頁時，提問就停止。agent 可能已經做了一部分。
 - agent 不記得上一次的問題，也看不到網頁。需要的資料要寫在問題裡。
+- 問不到 agent 時，網頁只會說「請看右邊的說明」。右邊會寫原因和下一步。弄好以後，回到網頁再按一次。
+- 舊的網頁可能沒有寫要問誰。「連線設定」第 2 步會列出這些網頁。按「選一個」或「改問別人」，決定它們要問誰。
 
 ## vcstage skill（已內建，不用另外裝）
 
@@ -91,7 +120,7 @@ Remote Agent 在平台上執行。它透過 VansPod 讀寫這個資料夾，也�
 2. 把 Project Folder 設成 VCStage 資料夾。
 3. 打開 Local Tool Access。
 4. 建議打開 Auto Approval。沒有打開時，Remote Agent 每執行一次 `uv run --no-sync db`，你都要按一次核准。
-5. 在「Agent 設定」第 3 步授權 MCP 工具。授權時，用和 VansPod 一樣的方式登入：
+5. 在「連線設定」第 3 步授權 MCP 工具。授權時，用和 VansPod 一樣的方式登入：
    - VansPod 用暱稱連線：選暱稱，輸入一模一樣的暱稱，大小寫要相同。
    - VansPod 用 Google 連線：選 Google，用同一個 Google 帳號。
 
@@ -175,7 +204,7 @@ Migration 是 `stage/db/migrations/` 裡有編號的 SQL 檔，例如 `001_notes
 執行 `uv run app --host 0.0.0.0`，同一個網路的同學就能打開你的舞台。
 
 - 同學可以：看舞台、使用舞台上的功能，也可以新增、修改和刪除你的資料。
-- 同學不可以：和你的 Remote Agent 聊天、看你的對話、從舞台問 agent、改 Agent 設定，或看「我的工具」。
+- 同學不可以：和你的 Remote Agent 聊天、看你的對話、從舞台問 agent、改連線設定和 agent，或看「我的工具」。
 - 你自己要聊天時，請在這台電腦開 `http://127.0.0.1:8790/`。用平板或別台電腦打開時，也不能聊天。
 
 > 警告：同學改壞資料時，可以用 git 還原，但只救得回 commit 過的資料。做法見「用 git 還原 app.db」。
@@ -236,9 +265,11 @@ git 看不出 `app.db` 裡改了什麼，所以不能合併兩邊的資料。`ap
 ```
 README.md       你的專案說明（Agent 先讀這個檔）
 SETUP.md        這個檔案：範本的設定和使用說明
-agents.json     agent 名單：在「Agent 設定」第 2 步儲存後才有
+agents.json     agent 名單：在「連線設定」第 2 步選好 Space 後才有，只由 VCStage 寫
+agents/         這個專案做的 agent：一個 .md 檔案一個，寫法在 agents/README.md
 shell/          後端（殼層）：可以改，改完重新執行 uv run app
   agent_list.py             讀寫和檢查 agent 名單
+  agent.py                  Coding Agent 建立、更新和接上 agent 的指令
   page_question.py          網頁問 agent 的流程
   page_question_cleanup.py  登入後，清掉網頁問 agent 留下來的臨時 Session
   my_tools_page.py          「我的工具」畫面的連接埠
@@ -260,6 +291,13 @@ stage/          你的區域
 - 第 3 步會檢查每一項授權還能不能用，原因見老師 repo 裡的 `docs/adr/0003`。MCP 工具用健康檢查（Ch.17）。API 工具會真的呼叫一次「不用輸入的 GET 工具」（Ch.19）。沒有這種工具的 API，只會顯示「已授權過」。
 - 第 3 步的「撤銷授權」呼叫平台的 DELETE（MCP 工具用 Ch.9 `/api/v1/identity/mcp/oauth/connections/{mcp_id}`，API 工具用 Ch.8 `/api/v1/identity/oauth/connections/{server_id}`）。學生只能撤銷自己的授權。平台做軟刪除，會留下稽核記錄。
 - 對話清單和對話記錄都向平台讀取（API 文件 Ch.15），原因見老師 repo 裡的 `docs/adr/0002`。新對話以學生的第一句話命名。第 4 步測試用的對話，回覆完就會刪掉。
+- 每個新的 Space 要先加 provider，再設預設模型（API 文件 Ch.13、Ch.10）。沒有做時，學生不能建立 agent，會看到「這個 Space 還沒有設定模型，請告訴老師」。
+- 換了 Space 的預設模型，從專案做的 agent 會一起換。學生自己在平台選過模型的不會換。平台要求寫明模型時，VCStage 會寫入當時的預設，並在建立時告訴學生，這種也不會換。
+- 學生的帳號要能在 Space 裡列出和建立 agent。不能建立或更新時，學生會看到「你的帳號現在不能建立或更新 agent，請告訴老師」。
+- Space 裡要有 vans-mcp，agent 才接得上工具。沒有時，agent 只能聊天。
+- 發範例專案時，如果學生和你用同一個 Space，學生第一次修改裡面的 agent，會看到「已經有人建好了」的視窗。請學生選「建立自己的」。選「和組員用同一個」會改到你的 agent。
+- 有些 agent 還不能聊天，因為平台上沒有它的 App。學生要用時，VCStage 會先問學生，再建一個 App。它的說明是「VCStage 為 <agent 的平台名字> 準備的」。沒有人用時不會自動刪掉，你可以在平台刪。
+- 在專案裡做 agent 的設計見老師 repo 裡的 `docs/adr/0010`。
 - 內建資料庫的設計見老師 repo 裡的 `docs/adr/0004`。
 - 測試：`uv run pytest`。
 - 改連接埠：`--port 8800`。不要自動開瀏覽器：`--no-browser`。
@@ -267,10 +305,12 @@ stage/          你的區域
 
   > 警告：同一個網路的人都能改你的資料，但是不能聊天。先看「給同學看你的作品」。
 
-- 模擬模式：不連學校伺服器，用假資料試用介面。登入時什麼都可以填。對話會回固定的文字，並在 notes 資料表新增一筆，讓你看到舞台自動更新。畫面左邊會顯示「模擬模式」。
+- 模擬模式：不連學校伺服器，用假資料試用介面。登入時什麼都可以填。對話會回固定的文字，並在 notes 資料表新增一筆，讓你看到舞台自動更新。畫面左邊會顯示「模擬模式」。你也可以試「＋ 建立 agent」：agent 是假的，`.env`、`agents.json` 和 `agents/` 都不會變。重新啟動後，就回到原來的樣子。
 
   ```powershell
   $env:MITAC_MOCK="1"; uv run app
   ```
+
+  要看平時少見的畫面時，再加上 `$env:MITAC_MOCK_CASE="many"`。`many` 是 Space 裡有 60 個 agent。其他的寫在 `shell/mock.py` 的最上面。
 
   模擬模式的程式碼在 `shell/mock.py`，和 `shell/server.py` 裡標了「模擬模式」的幾行。不需要時，可以整段刪掉。

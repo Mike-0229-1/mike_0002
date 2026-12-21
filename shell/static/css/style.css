@@ -66,7 +66,7 @@ main{flex:1;min-width:0;height:100vh;display:flex;flex-direction:column;position
 /* background: the stage scrollbar track is transparent, so this color shows under it */
 .view iframe{width:100%;height:100%;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
 
-/* agent settings steps (shown in the dock) */
+/* connection settings steps (shown in the dock) */
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;
       padding:14px 16px;margin-bottom:12px;position:relative}
 .card.locked{opacity:.5;pointer-events:none}
@@ -84,6 +84,9 @@ main{flex:1;min-width:0;height:100vh;display:flex;flex-direction:column;position
 .save{background:var(--accent-fill);color:#fff;border:none;border-radius:7px;padding:8px 16px;font-weight:600;font-size:13px;cursor:pointer}
 .save:disabled{opacity:.4;cursor:default}
 .save.ghost{background:transparent;color:var(--ink2);border:1px solid var(--line2)}
+.save.ghost.del{color:var(--bad)}
+.note .save.ghost{background:var(--panel)}
+.card .note p{color:inherit}
 .save.small{padding:3px 10px;font-size:12px;font-weight:500}
 .card h2 .cardtool{margin-left:auto}
 .msgline{font-size:12.5px;margin-top:8px}
@@ -92,11 +95,80 @@ main{flex:1;min-width:0;height:100vh;display:flex;flex-direction:column;position
 .note{background:var(--warn-soft);color:var(--ink);border-radius:7px;padding:8px 11px;font-size:12.5px;margin:8px 0}
 .note a{color:var(--accent);font-weight:600;text-underline-offset:2px}
 /* step 2: one row for each App; a chosen App shows the fields of its agent */
-.card .agentlist{list-style:none;padding:0;margin:8px 0 12px;border:1px solid var(--line);border-radius:8px}
-.agentlist li{padding:8px 10px;border-top:1px solid var(--line)}
-.agentlist li:first-child{border-top:none}
 .pick{display:flex;align-items:center;gap:8px;cursor:pointer;overflow-wrap:anywhere}
-.agentfields{padding:10px 0 4px 22px}
+/* step 2: the agents of this project */
+.sethead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;
+         margin:14px 0 8px;padding-top:12px;border-top:1px solid var(--line)}
+.sethead h3{font-size:14px;font-weight:650;margin:0}
+.card .made{list-style:none;padding:0;margin:8px 0 0;border:1px solid var(--line);border-radius:8px}
+.made li{padding:9px 12px;border-top:1px solid var(--line)}
+.made li:first-child{border-top:none}
+.made .who{font-size:14px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.made p{margin:2px 0 0;overflow-wrap:anywhere}
+.made .does{color:var(--ink)}
+.made .small{font-size:12px}
+.made .row{margin-top:7px;gap:8px}
+.badge{font-size:12px;font-weight:600;border-radius:99px;padding:1px 9px;white-space:nowrap;
+       color:var(--ink);background:var(--warn-soft);box-shadow:inset 0 0 0 1px var(--warn)}
+/* step 2: Space 裡其他的 */
+.no{font-size:12.5px;font-weight:400;color:var(--ink2)}
+.find{width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:8px 12px;color:var(--ink);
+      font-size:13.5px;font-family:inherit}
+/* step 2: the two lists. Each title is a button that folds its list. agent-lists.js sets the height */
+.foldhead{display:flex;align-items:center;gap:8px;margin-top:10px}
+.foldhead .save{flex-shrink:0}
+.save[aria-disabled=true]{opacity:.4;cursor:default}
+.fold{flex:1;min-width:0;margin:0;font-size:inherit}
+.fold button{display:flex;align-items:flex-start;gap:8px;width:100%;text-align:left;font:inherit;color:var(--ink);cursor:pointer;
+             background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:8px 10px}
+.fold button:hover{border-color:var(--accent)}
+.fold svg{width:14px;height:14px;flex-shrink:0;margin-top:4px;fill:none;stroke:var(--ink2);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.fold [aria-expanded=true] svg{transform:rotate(90deg)}
+.fold .line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;flex:1}
+.fold .name{font-size:13.5px;font-weight:600}
+.fold .badge{white-space:normal;overflow-wrap:anywhere}
+.foldbody{padding-top:8px}
+#space-search .find{margin-bottom:8px}
+#space-rows .about{margin-bottom:8px}
+#space-rows .about .row{margin-top:8px}
+.find:focus{outline:2px solid var(--accent);border-color:var(--accent)}
+.box{border:1px solid var(--line);border-radius:8px}
+.card .box .made{border:0;margin:0}
+.box.scrolls{overflow-y:auto;border-color:var(--line2);scroll-padding:12px 0}
+.box.scrolls,.box.scrolls:hover{scrollbar-color:var(--ink2) var(--line)}   /* it always shows */
+.settingspane,.box{overflow-anchor:none}   /* keepPlace() does this */
+.box.scrolls:focus-visible,.fold button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.made li.needed{outline:2px solid var(--accent);outline-offset:-2px;border-radius:8px}
+.badge.bad{background:var(--bad-soft);box-shadow:inset 0 0 0 1px var(--bad)}
+.badge.quiet{background:var(--line);box-shadow:none}
+.badge.need{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.made li[hidden],.box[hidden],.foldbody[hidden]{display:none}
+.say-this{margin-top:6px;padding:8px 11px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);
+          color:var(--ink);overflow-wrap:anywhere;user-select:all}
+.card .nobody{padding:12px;border:1px dashed var(--line2);border-radius:8px}
+/* the pages of each agent, and the lines under the list */
+.made .sub{font-size:12px;font-weight:600;margin:0 0 4px}
+.morepages{border:0;background:none;padding:0;font:inherit;color:var(--accent);text-decoration:underline;cursor:pointer}
+.asks{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;padding:7px 12px;
+      border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.asks p{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.asks q{color:var(--ink);quotes:none}
+/* the window with a list of agents (chooseAgent) */
+.choose{width:min(480px,calc(100vw - 32px));max-height:calc(100vh - 32px);margin:auto;padding:22px;border:1px solid var(--line);
+        border-radius:12px;background:var(--panel);color:var(--ink);font-size:13px}
+.choose::backdrop{background:rgba(0,0,0,.45)}
+.choose h2{font-size:16px;margin:0 0 8px}
+.choose p{color:var(--ink2);overflow-wrap:anywhere}
+.choose .msgline.err{color:var(--bad)}
+.choose .msgline:empty{display:none}
+.choose .choices{max-height:50vh;overflow:auto;margin:12px 0;border:1px solid var(--line);border-radius:8px}
+.choose .pick{padding:8px 12px;align-items:flex-start}
+.choose .pick small{display:block;color:var(--ink2);font-size:12px}
+.choose .row{justify-content:flex-end;margin-top:14px}
+.card.locked :is(.nologin,.box){pointer-events:auto}   /* 先登入, 複製給 Coding Agent and the list: to look at it */
+.save.ghost.talk{color:var(--accent);border-color:var(--accent)}
+/* the 確認視窗 lies on all of VCStage. Its page draws the dark background */
+#agent-window{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;z-index:40}
 /* step 3: one row for each MCP Server or API tool */
 .authgrp{margin:10px 0}
 .authh{font-size:12px;font-weight:600;color:var(--ink2);margin-bottom:4px}
@@ -128,7 +200,7 @@ code{font-family:var(--mono);font-size:12px;background:var(--bg);border:1px soli
 .dot{display:inline-block;width:8px;height:8px;border-radius:99px;background:var(--ink3);flex-shrink:0}
 .dot.ok{background:var(--good)}
 .dot.relogin{background:var(--bad)}
-.dot.setup{background:var(--warn)}
+.dot.setup,.dot.no_agent{background:var(--warn)}
 .dot.offline{background:var(--bad)}
 .dot.checking{background:var(--ink3)}
 .dot.unreachable{background:var(--bad)}
@@ -156,7 +228,7 @@ body.elsewhere #elsewhere{display:block}
 body.elsewhere :is(.chatpane,.settingspane,#conn-chip .gear){display:none}
 body.elsewhere #conn-chip{cursor:default;border-color:var(--line2);color:var(--ink2)}
 
-/* the dock shows either the chat or the agent settings */
+/* the dock shows either the chat or the connection settings */
 .chatpane{flex:1;min-height:0;display:flex;flex-direction:column}
 .settingspane{display:none;flex:1;overflow-y:auto;padding:12px 2px 24px}
 .settingspane .card{padding:12px 13px}
@@ -178,6 +250,42 @@ body.needs-login #relogin{flex:1}
 body.needs-login .composer{opacity:.4;pointer-events:none}
 #dock-close{background:none;border:1px solid var(--line2);border-radius:6px;color:var(--ink2);
             width:24px;height:24px;cursor:pointer;font-size:14px;line-height:1}
+/* 和誰聊: the agent of the chat, and the menu to change it */
+.whobar{position:relative;padding:10px 2px 0}
+.whobar:empty{display:none}
+.whobar .line{display:flex;align-items:center;gap:8px}
+.whobar .lab{font-size:12.5px;color:var(--ink2);white-space:nowrap}
+.whobtn{flex:1;min-width:0;display:flex;justify-content:space-between;gap:8px;text-align:left;font:inherit;font-weight:600;
+        color:var(--ink);background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:6px 11px;
+        cursor:pointer;overflow-wrap:anywhere}
+.whobtn:hover{border-color:var(--accent)}
+.whobtn:disabled{cursor:default;color:var(--ink2);background:var(--bg);border-style:dashed}
+.whobar p{font-size:12.5px;color:var(--ink2);margin-top:6px}
+.whomenu{position:absolute;left:2px;right:2px;top:calc(100% + 5px);z-index:20;background:var(--panel);
+         border:1px solid var(--line2);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.22);padding:5px;
+         max-height:min(420px,60vh);overflow-y:auto}
+.whomenu[hidden]{display:none}
+.whomenu button{display:grid;grid-template-columns:18px minmax(0,1fr);width:100%;text-align:left;font:inherit;color:var(--ink);
+                background:none;border:0;border-radius:7px;padding:7px 8px;cursor:pointer;overflow-wrap:anywhere}
+.whomenu button:hover,.whomenu button:focus,.talkto button:hover{background:var(--accent-soft)}
+.whomenu button[aria-disabled=true]{cursor:default;color:var(--ink2);background:none}
+.whomenu i{font-style:normal;color:var(--accent);font-weight:700}
+.whomenu .more{border-top:1px solid var(--line);border-radius:0 0 7px 7px;margin-top:4px}
+.whomenu small{display:block;font-size:12px;color:var(--ink2)}
+.whobtn:focus-visible,.whomenu button:focus-visible,.talkto button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+body.needs-login .whobar{display:none}
+.talkto{margin-top:10px;border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:var(--panel)}
+.talkto button{display:block;width:100%;text-align:left;font:inherit;color:var(--ink);background:none;border:0;
+               border-top:1px solid var(--line);padding:9px 12px;cursor:pointer;overflow-wrap:anywhere}
+.talkto button:first-child{border-top:0}
+.composer input:disabled{opacity:.55}
+/* 這個網頁需要…: page-hint.js puts it above the messages, or above the settings */
+#page-hint{flex:none;max-height:60vh;overflow-y:auto}
+.card.need{border-color:var(--accent);margin:12px 2px 0;padding:12px 14px;overflow-wrap:anywhere}
+.need h2{display:block;margin-bottom:4px}
+.need .say-this{margin-top:8px;padding:9px 12px;border:1px solid var(--line2);border-radius:8px;color:var(--ink);user-select:all}
+.need .row{margin-top:10px;gap:8px}
+body:is(.needs-login,.elsewhere) #page-hint{display:none}
 .sesshead{display:flex;align-items:center;gap:8px;padding:8px 2px 0}
 .sessbtn{background:var(--panel);border:1px solid var(--line2);border-radius:7px;color:var(--ink2);
          padding:5px 11px;font-size:12.5px;cursor:pointer}
@@ -198,6 +306,11 @@ body.needs-login .composer{opacity:.4;pointer-events:none}
 .card.error{border-color:var(--bad);background:var(--bad-soft)}
 .card.error .r{color:var(--bad)}
 .card.error a{color:var(--accent)}
+/* 詳細內容 of a platform error */
+.platform-details{margin-top:8px;font-size:12px;color:var(--ink2)}
+.platform-details summary{cursor:pointer}
+.platform-details dt{color:var(--ink3);margin-top:6px}
+.platform-details dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .empty{color:var(--ink3);font-size:13px;padding:6px 2px}
 .caret{display:inline-block;width:7px;height:14px;margin-left:2px;vertical-align:text-bottom;
        background:var(--accent);border-radius:1px;animation:caret-flash 1.1s steps(1) infinite}
