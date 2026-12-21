@@ -18,7 +18,7 @@ from .mitac import AuthError, MitacError, NotFoundError
 from .platform_errors import DELETE_AGENT
 from .project_agents_list import read_rows, with_pages
 
-NOT_MADE_HERE = "聊天項目「{}」還留在 Agent Builder，因為不能確定它是 VCStage 做的。不要它時，請到 Agent Builder 刪。"
+NOT_MADE_HERE = "聊天項目「{}」還留在 Agent Builder，因為不能確定它是 VCStage 做的。它是你的，而且你不要它時，才到 Agent Builder 刪。"
 NO_RIGHT = "你的帳號現在不能刪除 agent，請告訴老師。"
 
 
