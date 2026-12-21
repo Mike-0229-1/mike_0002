@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from bisect import bisect_right
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -65,6 +66,7 @@ class MyTool:
     line: int = 1   # of the function
     broken: Broken | None = None
     text: str | None = None   # the whole file, or None when it is not readable as UTF-8
+    function: ast.FunctionDef | None = None   # None when the tool is broken
 
     @property
     def tool_name(self) -> str:
@@ -87,9 +89,9 @@ def list_my_tools(root: Path = ROOT) -> dict:
 
 
 def list_with_programs(root: Path = ROOT) -> dict:
-    """The list for the 我的工具 page: each tool also has its file and the text of it."""
-    return {"ok": True, "tools": [{**describe(tool), "file": f"tools/{tool.path.name}", "text": tool.text}
-                                  for tool in find_tools(root)]}
+    """The list for the 我的工具 page: each tool also has its file, the text of it, and the places in it."""
+    return {"ok": True, "tools": [{**describe(tool), "file": f"tools/{tool.path.name}", "text": tool.text,
+                                   "places": find_places(tool)} for tool in find_tools(root)]}
 
 
 def check_my_tool(tool_name, values=None, root: Path = ROOT) -> dict:
@@ -262,9 +264,11 @@ def read_tool(path: Path) -> MyTool:
         tool.text = read_text(path)
         function = find_function(parse(tool.text, path.name), path.stem)
         tool.line = function.lineno
-        tool.title = read_title(function) or tool.title
+        title = find_title(function)
+        tool.title = clean(title.value.strip()) if title else tool.title
         tool.purpose, labels = read_docstring(function)
         tool.values = read_values(function, labels)
+        tool.function = function
     except Broken as broken:
         tool.broken = broken
     except (ValueError, RecursionError, MemoryError) as error:   # one file must not stop the list
@@ -341,8 +345,8 @@ def find_yield(function: ast.FunctionDef) -> ast.expr | None:
     return min(found, key=lambda node: (node.lineno, node.col_offset), default=None)
 
 
-def read_title(function: ast.FunctionDef) -> str | None:
-    """The Chinese name from @tool("登記點心"), or None when the function has no @tool."""
+def find_title(function: ast.FunctionDef) -> ast.Constant | None:
+    """The text in @tool("登記點心"), or None when the function has no @tool."""
     for decorator in function.decorator_list:
         called = isinstance(decorator, ast.Call)
         name = decorator.func if called else decorator
@@ -351,7 +355,7 @@ def read_title(function: ast.FunctionDef) -> str | None:
         if called and len(decorator.args) == 1 and not decorator.keywords:
             text = decorator.args[0]
             if isinstance(text, ast.Constant) and isinstance(text.value, str) and text.value.strip():
-                return clean(text.value.strip())
+                return text
         raise Broken(decorator.lineno, "@tool 裡只能有一段用引號包起來的文字，例如 @tool(\"登記點心\")。"
                                        "不能用變數或 f-string，也不能空白。")
     return None
@@ -392,9 +396,113 @@ def read_docstring(function: ast.FunctionDef) -> tuple[str, dict[str, str]]:
     names = {arg.arg for arg, _ in parameters(function)}
     purpose, labels = [], {}
     for line in clean(ast.get_docstring(function) or "").splitlines():
-        label = re.match(r"\s*(\w+)\s*[:：]\s*(\S.*)", line)
-        if label and label[1] in names:
+        label = match_label(line, names)
+        if label:
             labels.setdefault(label[1], label[2].strip())
         elif not labels:
             purpose.append(line)
     return "\n".join(purpose).strip(), labels
+
+
+def match_label(line: str, names) -> re.Match | None:
+    """The match when this docstring line is `name: 名字` for one of the names: [1] is the name, [2] the label."""
+    label = re.match(r"\s*(\w+)\s*[:：]\s*(\S.*)", line)
+    return label if label and label[1] in names else None
+
+
+def find_places(tool: MyTool) -> dict | None:
+    """Where the text of the program has each thing that the agent sees, or None for a broken tool.
+
+    A place is {line, column, end_line, end_column}: a line counts from 1, and a column counts from 0 in the
+    UTF-16 units of a browser string. The end column is after the last character. Nothing runs.
+    """
+    if tool.function is None:
+        return None
+    program, function = Program(tool.text), tool.function
+    name = program.name_of(function)
+    title = find_title(function)
+    purpose, labels = find_docstring_places(program, tool)
+    return {
+        "title": [program.place(title) if title else name],
+        "tool_name": [name],
+        "purpose": purpose,
+        "values": {arg.arg: {"parameter": program.place(arg), "label": labels.get(arg.arg)}
+                   for arg, _ in parameters(function)},
+        "result": [program.place(node) for node in find_returns(function)],
+    }
+
+
+def find_docstring_places(program: Program, tool: MyTool) -> tuple[list[dict], dict[str, dict]]:
+    """(one place for each line of the purpose, the place of the label line of each value).
+
+    An escape such as \\n in the docstring can hide where a line is. Then the place is the whole docstring."""
+    if ast.get_docstring(tool.function) is None:
+        return [], {}
+    docstring = tool.function.body[0].value
+    whole = program.place(docstring)
+    names = {value.name for value in tool.values}
+    purpose, labels = [], {}
+    for number, line in enumerate(docstring.value.split("\n")):
+        label = match_label(line, names)
+        if label:
+            labels.setdefault(label[1], program.place_of_line(docstring, number, line) or whole)
+        elif not labels and line.strip():
+            purpose.append(program.place_of_line(docstring, number, line) or whole)
+    return [whole] if whole in purpose else purpose, labels
+
+
+def find_returns(function: ast.FunctionDef) -> list[ast.Return]:
+    """Each return of this function, in the order of the lines. A function inside it has its own."""
+    found, todo = [], list(function.body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.Return):
+            found.append(node)
+        elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.expr)):
+            todo += ast.iter_child_nodes(node)
+    return sorted(found, key=lambda node: (node.lineno, node.col_offset))
+
+
+class Program:
+    """The text of a program. It turns a position of the syntax tree (a UTF-8 byte in a line) into a place."""
+
+    def __init__(self, text: str):
+        self._text = text
+        self._starts = [0] + [end.end() for end in re.finditer(r"\r\n|\r|\n", text)]   # of the lines, as Python counts
+
+    def place(self, node: ast.expr | ast.stmt | ast.arg) -> dict:
+        return self._between(self._offset(node.lineno, node.col_offset),
+                             self._offset(node.end_lineno, node.end_col_offset))
+
+    def name_of(self, function: ast.FunctionDef) -> dict:
+        after_def = self._offset(function.lineno, function.col_offset) + len("def")
+        name = re.compile(r"[\s\\]*(\w+)").match(self._text, after_def)
+        return self._between(name.start(1), name.end(1))
+
+    def place_of_line(self, docstring: ast.Constant, number: int, line: str) -> dict | None:
+        """The place of one line of the docstring, or None when the program does not have it there as it is."""
+        start, end = (self._offset(docstring.lineno, docstring.col_offset),
+                      self._offset(docstring.end_lineno, docstring.end_col_offset))
+        if docstring.lineno + number > docstring.end_lineno:
+            return None
+        if number:
+            start = self._starts[docstring.lineno + number - 1]
+        else:
+            start = re.compile(r"\w*(\"{3}|'{3}|[\"'])").match(self._text, start).end()   # after the quotes
+        if docstring.lineno + number < docstring.end_lineno:
+            end = self._starts[docstring.lineno + number]
+        found = self._text.find(line.strip(), start, end)
+        return None if found < 0 else self._between(found, found + len(line.strip()))
+
+    def _offset(self, line: int, byte: int) -> int:
+        start = self._starts[line - 1]
+        end = self._starts[line] if line < len(self._starts) else len(self._text)
+        return start + len(self._text[start:end].encode()[:byte].decode())
+
+    def _between(self, start: int, end: int) -> dict:
+        (line, column), (end_line, end_column) = self._in_browser(start), self._in_browser(end)
+        return {"line": line, "column": column, "end_line": end_line, "end_column": end_column}
+
+    def _in_browser(self, offset: int) -> tuple[int, int]:
+        line = bisect_right(self._starts, offset)
+        return line, len(self._text[self._starts[line - 1]:offset].encode("utf-16-le")) // 2
