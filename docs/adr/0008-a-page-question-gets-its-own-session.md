@@ -1,6 +1,6 @@
 # A 網頁提問 goes through VCStage, in a Session of its own
 
-Status: draft (VC-368). ADR 0007 (VC-370) says who can use this entry. The details are in `docs/design/page-question.md`.
+Status: accepted on 2026-12-20 (VC-368). ADR 0007 (VC-370) says who can use this entry. The details are in `docs/design/page-question.md`.
 
 The student's page must be able to ask a Remote Agent. So the page calls `agent.ask("question", { agent: "name" })` in `stage/agent.js`, and the shell sends the question to Agent Builder with the login that it already holds in memory. The page never gets the password or the token.
 
@@ -11,8 +11,8 @@ The student's page must be able to ask a Remote Agent. So the page calls `agent.
 - **Three minutes at most.** After that, or when the page goes away, VCStage closes the connection and deletes the Session. The error says that the agent may have done part of the work.
 - **The agent 名單 is `agents.json` in the project folder, in git.** It holds the Space, the 預設 agent, and the name, the purpose and the App of each agent. A name is stable and the App behind it can change, so another student can put their own App behind 「海盜店長」 and the page code stays the same. VCStage writes the file. The Coding Agent only reads it.
 - **VCStage never uses another agent in silence.** A name that is not in the list, an App that the account cannot use, and a broken `agents.json` all give an error. A broken file does not bring back the App in `.env`.
-- **Only the browser of this computer can ask,** with the shared check of ADR 0007. Other people see the page, and a click that asks the agent gives them one clear sentence.
-- **The stage does not reload during a 網頁提問.** It waits until the answer arrived and the page had time to save it.
+- **Only requests from the computer that runs VCStage can ask,** with the shared check of ADR 0007. Other people see the page, and a click that asks the agent gives them one clear sentence.
+- **If VCStage finds a stage change while a 網頁提問 runs, the reload waits until the 網頁提問 ends.** Then the page gets a short time to save the answer before the stage reloads. This short time also follows when a running 網頁提問 ends with an error, at the time limit or because the page goes away.
 
 ## Considered options
 

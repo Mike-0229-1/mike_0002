@@ -1,6 +1,6 @@
 # 網頁提問：設計
 
-狀態：草稿（VC-368）。決定和理由在 `docs/adr/0008-a-page-question-gets-its-own-session.md`，這裡寫細節。誰可以使用這個入口，寫在 `docs/design/this-computer.md`（VC-370）。
+狀態：已同意（VC-368，2026-12-20）。決定和理由在 `docs/adr/0008-a-page-question-gets-its-own-session.md`，這裡寫細節。誰可以使用這個入口，寫在 `docs/design/this-computer.md`（VC-370）。
 
 寫到「現在」的地方，說的是 commit `29316a2` 的程式。「Ch.」是平台 API 文件 v1.2.2 的章。
 
@@ -29,7 +29,7 @@ const answer = await agent.ask("推薦一個配紅茶的點心", { agent: "海�
 ## 3. 後端入口 `POST /api/agent/ask`
 
 要求：`{"question": "...", "agent": "海盜店長"}`，`agent` 可以不寫。
-成功：HTTP 200，`{"answer": "...", "agent": "海盜店長"}`。
+成功：HTTP 200，`{"answer": "...", "agent": "海盜店長"}`。沒有名單時，`agent` 是 `null`。
 失敗：`{"error": "<中文說明>", "code": "<代碼>"}`。
 
 | code | HTTP | 說明文字 |
@@ -49,7 +49,12 @@ const answer = await agent.ask("推薦一個配紅茶的點心", { agent: "海�
 | `empty_answer` | 502 | agent 沒有回覆文字。 |
 | `network`、`agent_error` | 502 | 沿用 `shell/mitac.py` 的中文說明。已經送出問題時，加上「它可能已經做了一部分」。 |
 
-「目前可以用」只列出名單裡、而且這個帳號看得到的 App。看 App 清單失敗時，改寫「名單裡有：」。
+「目前可以用」只列出名單裡、而且這個帳號看得到的 App。看 App 清單失敗時，改寫「名單裡有：」。沒有 agent 可以列出時，說明是：找不到「出題老師」，目前沒有可以用的 agent，請打開「Agent 設定」。
+
+沒有名單時，App 沒有名字，所以這兩個說明不同：
+
+- `agent_not_found`：找不到現在的 App，請到「Agent 設定」重新選一個。
+- `agent_no_access`：你的帳號不能用現在的 App，請到「Agent 設定」換成自己的 App。
 
 ### 3.1 誰可以問
 
@@ -133,7 +138,7 @@ const answer = await agent.ask("推薦一個配紅茶的點心", { agent: "海�
 
 - 整份都不用，也不退回 `.env`。
 - 舞台、資料庫和登入照常。右邊聊天和網頁提問停用，並說明原因。JSON 寫錯時附行號。
-- 設定畫面有「重新建立名單」。學生選好並按儲存時，VCStage 才把壞的檔案改名成 `agents.json.bak`，再寫新的檔案。已經有 `.bak` 時加上編號，不蓋掉舊的。
+- 設定畫面有「重新建立名單」。學生選好並按儲存時，VCStage 才把壞的檔案留成 `agents.json.bak`，再換成新的檔案。已經有 `.bak` 時加上編號，不蓋掉舊的。
 - `.bak` 檔案不進 git，要加進 `.gitignore`。
 
 ## 5. 「Agent 設定」第 2 步
@@ -152,7 +157,7 @@ const answer = await agent.ask("推薦一個配紅茶的點心", { agent: "海�
 
 agent 的工具可能改了 `stage/` 的檔案。太早重新載入，提問會中斷，或網頁來不及把回答存進 `app.db`。所以後端先不公布新的版本號：
 
-1. 提問進行中：不公布。
+1. 提問進行中：不公布。提問開始前已經公布的版本，仍可能在提問開始後才送到網頁。
 2. 回答送出後：等 3 秒。這段時間網頁每做完一次資料庫修改，就從那時起再等 1 秒。
 3. 網頁又問下一個問題時：回到第 1 步。
 4. 回答送出 15 秒後，只要沒有下一個提問，就一定公布。
