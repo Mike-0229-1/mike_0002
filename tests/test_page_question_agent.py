@@ -137,11 +137,13 @@ def test_two_mock_agents_give_different_answers(project, monkeypatch):
 
 
 CANNOT_ASK = "現在問不到「海盜店長」。請看右邊的說明。"   # the reason is only on the right (test_page_hint.py)
-BY_NAME_OR_DEFAULT = pytest.mark.parametrize("body", [{"agent": "海盜店長"}, {}], ids=["by name", "default"])
+NO_NAME = "現在問不到 agent。請看右邊的說明。"   # the page wrote no name, so it does not learn the one of the 預設 agent
+BY_NAME_OR_DEFAULT = pytest.mark.parametrize("body, text", [({"agent": "海盜店長"}, CANNOT_ASK), ({}, NO_NAME)],
+                                             ids=["by name", "default"])
 
 
 @BY_NAME_OR_DEFAULT
-def test_a_broken_list_is_refused(project, body):
+def test_a_broken_list_is_refused(project, body, text):
     good = project.file.read_text(encoding="utf-8")
     project.file.write_text('{"space_id": 2,\n"default"}', encoding="utf-8")
     assert error(ask(**body)) == (400, "list_broken", "agent 名單（agents.json）壞了。請打開右邊的「連線設定」。")
@@ -152,28 +154,28 @@ def test_a_broken_list_is_refused(project, body):
 
 
 @BY_NAME_OR_DEFAULT
-def test_an_agent_with_no_app_is_refused(project, body):
+def test_an_agent_with_no_app_is_refused(project, body, text):
     project.write({**PIRATE, "app_id": None}, TEACHER)
-    assert error(ask(**body)) == (400, "agent_no_app", CANNOT_ASK)
+    assert error(ask(**body)) == (400, "agent_no_app", text)
     assert project.platform.calls == []
     assert ask(agent="出題老師").status_code == 200
 
 
 @pytest.mark.parametrize("step", ["create", "run"])
 @BY_NAME_OR_DEFAULT
-def test_an_app_without_access_is_refused(project, body, step):
+def test_an_app_without_access_is_refused(project, body, text, step):
     project.platform.failures[step, 76] = ForbiddenError("沒有權限（403）。")
-    assert error(ask(**body)) == (403, "agent_no_access", CANNOT_ASK)
+    assert error(ask(**body)) == (403, "agent_no_access", text)
     assert project.platform.asked == {76}
     assert ask(agent="出題老師").status_code == 200
 
 
 @pytest.mark.parametrize("step", ["create", "run"])
 @BY_NAME_OR_DEFAULT
-def test_a_deleted_app_is_not_found(project, body, step):
+def test_a_deleted_app_is_not_found(project, body, text, step):
     project.platform.failures[step, 76] = NotFoundError("找不到（404）。")
     project.platform.apps = [81]
-    assert error(ask(**body)) == (404, "agent_not_found", CANNOT_ASK)
+    assert error(ask(**body)) == (404, "agent_not_found", text)
     assert project.platform.asked == {76}
     assert ask(agent="出題老師").status_code == 200
 
@@ -194,7 +196,7 @@ def test_a_name_that_is_not_text_is_not_found(project, name):
 def test_without_the_apps_of_the_space_the_answer_is_the_same(project, failure):
     project.platform.failures["apps", 2] = failure
     project.platform.failures["create", 76] = NotFoundError("找不到（404）。")
-    assert error(ask()) == (404, "agent_not_found", CANNOT_ASK)
+    assert error(ask()) == (404, "agent_not_found", NO_NAME)
 
 
 @pytest.mark.parametrize("failure, expected", [

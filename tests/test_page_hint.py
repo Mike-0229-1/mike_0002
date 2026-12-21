@@ -223,7 +223,7 @@ def test_the_default_agent_that_is_gone_shows_its_name(project, platform):  # no
     write_list(project, connected(platform), connected(platform, "出題老師", 86), default=NAME)
     platform.failures["create"] = NOT_FOUND
     del platform.agents[88], platform.apps[1088]
-    assert refused(None) == (404, "agent_not_found", SAY_SO)
+    assert refused(None) == (404, "agent_not_found", "現在問不到 agent。請看右邊的說明。")
     assert hint()["title"] == f"這個網頁需要「{NAME}」"
     this_computer().post("/api/project-agents/unnamed", json={"name": "出題老師"})
     assert hint() is None   # these pages ask another agent now
