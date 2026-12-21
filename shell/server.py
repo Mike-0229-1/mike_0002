@@ -28,8 +28,8 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import (agent_files, agent_list, agent_window, chat_partner, db, my_tools, my_tools_page, page_hint, page_question,
-               my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
+from . import (agent_files, agent_list, agent_window, chat_partner, db, my_tools, my_tools_page, page_hint,
+               page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .my_tool_calls import MyToolCalls

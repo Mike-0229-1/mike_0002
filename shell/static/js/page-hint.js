@@ -47,7 +47,7 @@ function pressHint(one, button){
   if (one.do === "settings") return openSettings();
   if (one.do === "choose") return chooseForPage();
   // page: at the end the window says to go back to the page. VCStage does not ask the question again.
-  openAgentWindow(one.do, one.file, {name: one.name, want: one.want, page: one.is_last_step ? 1 : null});
+  openAgentWindow(one.do, one.file, {name: one.name, agent_id: one.agent_id, want: one.want, page: one.is_last_step ? 1 : null});
 }
 
 // 選一個: who answers the pages that name no agent.
