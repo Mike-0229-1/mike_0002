@@ -4,6 +4,7 @@ A fake client cannot show that a connection really closes, so here the real Mita
 """
 
 import json
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -44,6 +45,10 @@ class FakePlatform:
         client = mitac.MitacClient(f"http://127.0.0.1:{self._server.server_address[1]}")
         client.token, client.user_id = "token", "7"
         return client
+
+    def drop(self) -> None:
+        """Close the connection of the question that waits, from the side of the platform."""
+        self._waiting.shutdown(socket.SHUT_RDWR)
 
     def stop(self) -> None:
         self.may_create.set()
@@ -99,6 +104,7 @@ class FakePlatform:
                 platform.asked.set()
                 if reply == COMPLETE:
                     return
+                platform._waiting = self.connection
                 self.connection.settimeout(10)
                 try:
                     ended = self.rfile.read(1) == b""

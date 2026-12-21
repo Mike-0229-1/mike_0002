@@ -98,7 +98,8 @@ def example(name: str) -> dict:
 
 # --- the examples of VC-358
 def test_check_gives_the_example_answer_for_the_example_request(project):
-    assert project.check_raw(json=example("request")) == example("passed")
+    answer = project.check_raw(json=example("request"))
+    assert answer == {**example("passed"), "call_id": answer["call_id"]}   # a new one each time
     assert project.rows() == []   # the check runs nothing
 
 

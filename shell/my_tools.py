@@ -30,6 +30,7 @@ from .my_tool_process import clean, find_returns
 
 ROOT = Path(__file__).resolve().parent.parent
 RUN_SECONDS = 30
+DIRECT_PREFIX = "my_"   # of a direct tool, with MY_TOOLS_DIRECT in vans-mcp-server: my_order_snack
 MAX_TEXT_CHARS = 100_000   # of a program that the student saves on the page
 SAVE_LOCK = threading.Lock()   # one save at a time
 NO_PREVIOUS = "還沒有可以還原的上一版。"
@@ -526,8 +527,8 @@ def activity_text(tool: str, tool_name: str | None = None, root: Path = ROOT) ->
     if tool == "use_my_tool":
         if not tool_name:
             return "正在使用：我的工具"   # the args can come in a later event
-    elif tool.startswith("my_"):
-        tool_name = tool.removeprefix("my_")   # a direct tool, with MY_TOOLS_DIRECT in vans-mcp-server
+    elif tool.startswith(DIRECT_PREFIX):
+        tool_name = tool.removeprefix(DIRECT_PREFIX)
     else:
         return None
     try:

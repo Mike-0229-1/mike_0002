@@ -29,6 +29,7 @@ from pydantic import BaseModel, field_validator
 from . import agent_list, db, my_tools, my_tools_page, page_question, page_question_cleanup
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
+from .my_tool_calls import MyToolCalls
 from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError, WaitingPage
 from .stage_version import QuestionHold, StageVersion
 from .this_computer import ThisComputerOnly
@@ -62,6 +63,7 @@ class State:
     # 停止 (docs/adr/0005). The browser gives each reply in the Session a reply_id, and 停止 sends the same id.
     # Not the settings test: it has no reply_id.
     reply: tuple[str, object] | None = None   # (reply_id, reply stream) of the reply that runs now
+    ended_reply: tuple[str, object] | None = None   # the last reply that ended: its 停止 can come after its end
     messages: int = 0   # how many messages of the chat on the right have no complete answer yet (see MessageAnswered)
     stopped_reply: str | None = None   # a 停止 that came before its reply stream started
     tools_page: my_tools_page.PagePort | None = None   # the 我的工具 page (docs/adr/0009)
@@ -69,6 +71,7 @@ class State:
 
 
 STATE = State()
+MY_TOOL_CALLS = MyToolCalls()   # 停止 tells it which calls it ended, and the tool port refuses them
 REPLY_LOCK = threading.Lock()   # for STATE.reply, STATE.stopped_reply and STATE.messages
 
 
@@ -584,7 +587,9 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
         if stream is not None:
             with REPLY_LOCK:
                 if STATE.reply is not None and STATE.reply[1] is stream:
-                    STATE.reply = None
+                    STATE.ended_reply, STATE.reply = STATE.reply, None
+            if stream.closed:   # 停止: an event can still arrive between its close() and this line
+                MY_TOOL_CALLS.stop(stream.take_open_calls())
             stream.close()   # 瀏覽器斷線時，也關掉和平台的連線
         if throwaway:
             try:
@@ -698,14 +703,18 @@ def chat(body: ChatBody, request: Request):
 def chat_stop(body: StopBody):
     """停止 (docs/adr/0005): close the connection of the reply with this reply_id. The platform may still finish it.
     If that reply stream did not start yet (for example, the first message still makes the Session),
-    remember the id. Then the reply ends when it starts. Only the newest such id is kept."""
+    remember the id. Then the reply ends when it starts. Only the newest such id is kept.
+    The 我的工具 calls of the reply that wait for the student do not run any more (docs/adr/0006)."""
     with REPLY_LOCK:
         if STATE.reply is not None and STATE.reply[0] == body.reply_id:
             stream = STATE.reply[1]
         else:
-            stream, STATE.stopped_reply = None, body.reply_id
+            STATE.stopped_reply = body.reply_id
+            ended = STATE.ended_reply   # the browser closes its connection before it sends the stop
+            stream = ended[1] if ended is not None and ended[0] == body.reply_id else None
     if stream is not None:
         stream.close()
+        MY_TOOL_CALLS.stop(stream.take_open_calls())
     return {"ok": True}
 
 
@@ -859,7 +868,7 @@ def start_tool_port() -> tuple:
     (None, reason); the stage opens anyway."""
     try:
         from . import tool_port   # here, so that a missing package does not stop the stage
-        return tool_port.start(ROOT), ""
+        return tool_port.start(ROOT, MY_TOOL_CALLS), ""
     except Exception as error:
         print(f"\n  「我的工具」沒有啟動：{error}\n  舞台和對話照常能用。")
         return None, str(error)

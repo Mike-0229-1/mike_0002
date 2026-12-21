@@ -30,11 +30,14 @@ from __future__ import annotations
 import json
 import socket
 import threading
+import time
 import uuid
 from typing import Callable, Iterator
 
 import requests
 from requests.adapters import HTTPAdapter
+
+from .my_tool_calls import PlatformCall
 
 # 要授權的兩種工具：(connectable 回應裡的組名, 授權連結, 撤銷授權的路徑)。平台把 API 工具叫做 "w1"。
 # 撤銷是軟刪除，而且冪等：沒有授權也回 204。
@@ -100,10 +103,14 @@ class ReplyStream:
     close() 可以從別的 thread 呼叫，讀到一半也會馬上結束，而且不算錯誤。
     Python 不能從別的 thread 關掉正在跑的 generator，所以 close() 呼叫 on_close，
     例如關掉和平台的 HTTP 回應。
+
+    take_open_calls() 給還沒有結果的工具呼叫。每個呼叫只給一次，從別的 thread 呼叫也可以。
     """
 
-    def __init__(self, items: Iterator[dict], on_close: Callable[[], None] = lambda: None):
+    def __init__(self, items: Iterator[dict], on_close: Callable[[], None] = lambda: None,
+                 take_open_calls: Callable[[], list[PlatformCall]] = list):
         self._items, self._on_close, self.closed = items, on_close, False
+        self.take_open_calls = take_open_calls
 
     def __iter__(self) -> "ReplyStream":
         return self
@@ -450,11 +457,12 @@ class MitacClient:
                 self._check(resp)
                 resp.encoding = "utf-8"
                 try:
-                    yield from reply_items(resp.iter_lines(decode_unicode=True))
+                    yield from reply_items(resp.iter_lines(decode_unicode=True), calls)
                 except requests.RequestException as e:
                     raise NetworkError(f"串流中斷：{e.__class__.__name__}") from e
 
-        stream = ReplyStream(items(), close)
+        calls = OpenCalls()
+        stream = ReplyStream(items(), close, calls.take)
         return stream
 
 
@@ -504,7 +512,7 @@ def shutdown_socket(sock: socket.socket) -> None:
         pass
 
 
-def reply_items(lines: Iterator[str]) -> Iterator[dict]:
+def reply_items(lines: Iterator[str], calls: OpenCalls | None = None) -> Iterator[dict]:
     """把 run_sse 的 SSE 行變成回覆的項目：{"delta": "<文字>"}，或 agent 動態
     {"activity": "thinking"} / {"activity": "tool", "tool": "<functionCall.name>"}，
     參數裡有 tool_name 時，多一個 "tool_name"。其他參數不帶出來。
@@ -515,13 +523,13 @@ def reply_items(lines: Iterator[str]) -> Iterator[dict]:
     - event: hide 和不認得的 event：什麼都不給。
     - streaming 時 partial 事件一段一段送文字和 thought，最後的完整事件會重複它們。
       同一個 author 送過 partial 之後，跳過它完整事件的 text 和 thought，但照樣處理 functionCall 和 functionResponse。
-    - 同一次工具呼叫的事件可以來好幾次，後面的可能少了名字或參數。少的用前面的補（_Calls）。
+    - 同一次工具呼叫的事件可以來好幾次，後面的可能少了名字或參數。少的用前面的補（OpenCalls）。
     - 和上一個一樣的 agent 動態不再送。
     - 事件裡有 error 就丟 MitacError。
     """
     sent_partial: set[str] = set()   # 送過 partial 事件的 author
     last_activity: dict | None = None
-    calls = _Calls()
+    calls = calls or OpenCalls()
     display_mode = "display"
     for line in lines:
         if not line:
@@ -545,17 +553,19 @@ def reply_items(lines: Iterator[str]) -> Iterator[dict]:
         for part in (event.get("content") or {}).get("parts") or []:
             if part.get("functionResponse"):   # 藏起來的結果也讓呼叫結束
                 calls.end(part["functionResponse"].get("id"), part["functionResponse"].get("name"))
-            if hidden:
+            if hidden and not part.get("functionCall"):   # 藏起來的呼叫也要記住：停止時它也要停
                 continue
             item = _part_item(part, display_mode, skip_text=not is_partial and author in sent_partial)
             if item is None:
                 continue
+            if part.get("functionCall"):
+                item = calls.complete(part["functionCall"].get("id"), author, item, part["functionCall"].get("args"))
+            if hidden:
+                continue
             if is_partial:
                 sent_partial.add(author)
-            if part.get("functionCall"):
-                item = calls.complete(part["functionCall"].get("id"), author, item)
-                if item is None:
-                    continue
+            if item is None:
+                continue
             if "activity" in item:
                 if item == last_activity:
                     continue
@@ -565,36 +575,49 @@ def reply_items(lines: Iterator[str]) -> Iterator[dict]:
             yield item
 
 
-class _Calls:
+class OpenCalls:
     """一則回覆裡還沒有結果的工具呼叫。同一次呼叫的事件少了名字或 tool_name 時，從這裡補。
+    按「停止」時，另一個 thread 用 take() 拿走它們。
 
     平台文件沒有寫 functionCall 有沒有 id。兩邊都有 id 時，只看 id。
     不然就看已經知道的 author、名字和 tool_name 有沒有不同。同一個事件裡的是不同的呼叫。
     """
 
     def __init__(self):
-        self._open: list[dict] = []   # {"id", "author", "event", "tool", "tool_name"}，新的在後面
+        self._open: list[dict] = []   # {"id", "author", "event", "tool", "tool_name", "args", "seen"}，新的在後面
         self._event = 0
+        self._lock = threading.Lock()
 
     def next_event(self) -> None:
         self._event += 1
 
-    def complete(self, call_id, author: str, item: dict) -> dict | None:
+    def take(self) -> list[PlatformCall]:
+        """拿走現在還沒有結果的呼叫。"""
+        with self._lock:
+            taken, self._open = self._open, []
+        return [PlatformCall(call["tool"], call["tool_name"], call["args"], call["seen"]) for call in taken]
+
+    def complete(self, call_id, author: str, item: dict, args=None) -> dict | None:
         """補好的 tool_item()，或 None：還不知道工具的名字，所以什麼都不顯示。"""
         name, tool_name = item["tool"], item.get("tool_name")
         tool = name or ("use_my_tool" if tool_name else "")   # tool_name 是 use_my_tool 的參數
-        call = next((call for call in reversed(self._open) if call["event"] != self._event
-                     and self._fits(call, call_id, author=author, tool=tool, tool_name=tool_name)), None)
-        if call is None:
-            call = {"id": None, "author": author, "tool": tool, "tool_name": None}
-            self._open.append(call)
-        call.update(id=call_id or call["id"], tool=name or call["tool"] or tool,
-                    tool_name=tool_name or call["tool_name"], event=self._event)
+        with self._lock:
+            call = next((call for call in reversed(self._open) if call["event"] != self._event
+                         and self._fits(call, call_id, author=author, tool=tool, tool_name=tool_name)), None)
+            if call is None:
+                call = {"id": None, "author": author, "tool": tool, "tool_name": None, "args": None,
+                        "seen": time.monotonic()}
+                self._open.append(call)
+            call.update(id=call_id or call["id"], tool=name or call["tool"] or tool,
+                        tool_name=tool_name or call["tool_name"], event=self._event)
+            if isinstance(args, dict) and (args or call["args"] is None):
+                call["args"] = args
         return tool_item(call["tool"], call["tool_name"]) if call["tool"] else None
 
     def end(self, call_id, name: str | None) -> None:
         """工具有結果了，它的呼叫就結束。沒有 id 時看名字：同名的都結束。連名字也沒有時，全部結束。"""
-        self._open = [call for call in self._open if not self._fits(call, call_id, tool=name)]
+        with self._lock:
+            self._open = [call for call in self._open if not self._fits(call, call_id, tool=name)]
 
     @staticmethod
     def _fits(call: dict, call_id, **known) -> bool:
