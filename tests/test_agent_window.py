@@ -2,17 +2,19 @@
 
 The functions of project_agents are fakes here: they only write down what the window asked."""
 
+import json
 import re
 import socket
 import subprocess
 import sys
 import threading
+from functools import partial
 
 import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from shell import agent_window, local_port, my_tools_page, server
+from shell import agent_command, agent_window, local_port, my_tools_page, server
 
 STAGE_PORT = 8790
 STAGE = "http://127.0.0.1:8790"
@@ -203,11 +205,31 @@ def test_the_window_never_makes_html_from_a_text():
 WINDOW = "http://127.0.0.1:50123"   # the address of the window in these tests
 
 
+CODE = "the-code-of-this-start"
+
+
+class FakeCommands:
+    def __init__(self):
+        self.ran, self.requests = [], agent_command.WindowRequests()
+
+    def knows(self, name):
+        return name in ("status", "list", "use", "send", "delete")
+
+    def run(self, name, given):
+        self.ran.append((name, given))
+        return {"ok": True}
+
+
 @pytest.fixture
-def ask(agents):
+def commands():
+    return FakeCommands()
+
+
+@pytest.fixture
+def ask(agents, commands):
     """ask(method, path, ...) gives the HTTP status."""
-    app = agent_window.Guard(agent_window.make_app(as_work(agents)), STAGE_PORT,
-                             agent_window.is_allowed, agent_window.refusal)
+    app = agent_window.Guard(agent_window.make_app(as_work(agents), commands), STAGE_PORT,
+                             partial(agent_window.is_allowed, code=CODE), agent_window.refusal)
 
     def ask_window(method="GET", path="/window/work", host="127.0.0.1:50123", source="127.0.0.1", **headers):
         sent = {"host": host} | {name.replace("_", "-"): value for name, value in headers.items()}
@@ -243,9 +265,9 @@ def test_a_post_needs_the_origin_of_the_window(ask, agents, path):
 
 
 def test_a_code_does_not_replace_the_origin(ask, agents):
-    assert ask("POST", "/window/answer", x_vcstage_code="code") == 403
+    assert ask("POST", "/window/answer", x_vcstage_code=CODE) == 403
     assert agents.asked == []
-    assert ask("POST", "/window/answer", x_vcstage_code="code", origin=WINDOW) == 200
+    assert ask("POST", "/window/answer", x_vcstage_code=CODE, origin=WINDOW) == 200
 
 
 def test_the_frame_in_vcstage_can_open_the_outside_but_not_the_work(ask):
@@ -259,9 +281,84 @@ def test_a_forwarded_request_is_refused(ask):
     assert ask(x_forwarded_for="127.0.0.1") == 403
 
 
-@pytest.mark.parametrize("path", ["/command/send", "/command/status", "/window/other"])
-def test_an_entry_that_is_not_there_is_404(ask, path):
-    assert ask("POST", path, origin=WINDOW) == 404
+def test_an_entry_that_is_not_there_is_404(ask):
+    assert ask("POST", "/window/other", origin=WINDOW) == 404
+    assert ask("POST", "/command/other", x_vcstage_code=CODE) == 404
+
+
+COMMANDS = ["/command/status", "/command/list", "/command/use", "/command/send", "/command/delete"]
+
+
+@pytest.mark.parametrize("path", COMMANDS)
+def test_a_command_needs_the_code_of_this_start(ask, commands, path):
+    assert ask("POST", path) == 403
+    for wrong in ("", "code", CODE + "x", CODE[:-1], CODE.upper()):
+        assert ask("POST", path, x_vcstage_code=wrong) == 403
+    assert commands.ran == []
+    assert ask("POST", path, x_vcstage_code=CODE) == 200
+    assert len(commands.ran) == 1
+
+
+@pytest.mark.parametrize("path", COMMANDS)
+def test_a_web_page_cannot_use_a_command_also_with_the_code(ask, commands, path):
+    for origin in (WINDOW, STAGE, "http://localhost:50123", "https://example.com", "null", ""):
+        assert ask("POST", path, x_vcstage_code=CODE, origin=origin) == 403
+    assert ask("POST", path, x_vcstage_code=CODE, sec_fetch_site="cross-site") == 403
+    assert commands.ran == []
+    assert ask("POST", path, x_vcstage_code=CODE) == 200
+
+
+def test_a_command_comes_from_this_computer_to_this_port(ask, commands):
+    send = partial(ask, "POST", "/command/send", x_vcstage_code=CODE)
+    assert send(host="stage.example.com:50123") == 403
+    assert send(host="127.0.0.1:50124") == 403
+    assert send(source="192.168.1.35") == 403
+    assert send(x_forwarded_for="127.0.0.1") == 403
+    assert commands.ran == []
+    assert send(host="localhost:50123") == 200
+
+
+def test_without_a_code_no_command_comes_in(agents, commands):
+    app = agent_window.Guard(agent_window.make_app(as_work(agents), commands), STAGE_PORT, agent_window.is_allowed,
+                             agent_window.refusal)
+    client = TestClient(app, base_url=WINDOW, client=("127.0.0.1", 50000))
+    assert client.post("/command/send", headers={"X-VCStage-Code": ""}, json={}).status_code == 403
+    assert client.post("/window/plan", headers={"Origin": WINDOW}, json={"do": "create"}).status_code == 200
+
+
+def test_closing_the_window_needs_its_origin_too(ask, commands):
+    commands.requests.ask({"do": "delete", "file": "pirate"})
+    assert ask("POST", "/window/cancel") == 403
+    assert ask("POST", "/window/cancel", x_vcstage_code=CODE) == 403
+    assert ask("POST", "/window/cancel", origin=WINDOW) == 200
+
+
+# --- agent.key
+def key_of(root):
+    return json.loads((root / ".vcstage" / "agent.key").read_text(encoding="utf-8"))
+
+
+def test_each_start_has_a_new_code_and_a_normal_end_deletes_the_key(tmp_path, agents, commands):
+    codes = set()
+    for _ in range(2):
+        port = agent_window.start(tmp_path, STAGE_PORT, as_work(agents), commands)
+        key = key_of(tmp_path)
+        assert set(key) == {"port", "code"} and key["port"] == port.number and len(key["code"]) >= 32
+        codes.add(key["code"])
+        refused = requests.post(port.url + "command/status", headers={"X-VCStage-Code": "x"}, json={}, timeout=10)
+        answered = requests.post(port.url + "command/status", headers={"X-VCStage-Code": key["code"]}, json={}, timeout=10)
+        assert (refused.status_code, answered.status_code) == (403, 200)
+        assert not any(key["code"] in part for one in (refused, answered) for part in (one.text, str(one.headers)))
+        port.stop()
+        assert not (tmp_path / ".vcstage" / "agent.key").exists()
+    assert len(codes) == 2
+
+
+def test_the_second_vcstage_does_not_change_the_key_of_the_first(window, tmp_path, agents):
+    before = key_of(tmp_path)
+    with pytest.raises(agent_window.AlreadyOpen):
+        agent_window.start(tmp_path, STAGE_PORT, as_work(agents))
+    assert key_of(tmp_path) == before
 
 
 def test_a_refusal_has_the_form_of_the_other_failures(window):

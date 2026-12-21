@@ -28,8 +28,9 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import (agent_files, agent_list, agent_names, agent_window, chat_partner, db, my_tools, my_tools_page, page_hint,
+from . import (agent_command, agent_files, agent_list, agent_names, agent_window, chat_partner, db, my_tools, my_tools_page, page_hint,
                page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
+from .agent_work import Stop
 from .answering import Answering
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
@@ -75,6 +76,7 @@ class State:
     tools_page: my_tools_page.PagePort | None = None   # the 我的工具 page (docs/adr/0009)
     tools_page_problem: str = "「我的工具」的畫面沒有啟動。"   # what the menu shows when there is no tools_page
     agents: ProjectAgents | None = None   # 建立, 修改 and so on (docs/adr/0010)
+    commands: agent_command.Commands | None = None   # what the Coding Agent asks with shell/agent.py
     agent_window: agent_window.WindowPort | None = None   # the 確認視窗
     agent_window_problem: str = "「建立 agent」的視窗沒有啟動。"   # what step 2 shows when there is no agent_window
 
@@ -333,7 +335,12 @@ def agents_snapshot() -> tuple:
             stamps[str(path)] = (st.st_mtime_ns, st.st_size)
         except OSError:
             pass
-    return stamps, pages_now(), PAGE_HINT.number
+    return stamps, pages_now(), PAGE_HINT.number, window_request()
+
+
+def window_request() -> dict | None:
+    """The window that the Coding Agent asked for (agent_command.Commands.request)."""
+    return STATE.commands.request() if STATE.commands else None
 
 
 def check_project_files() -> int:
@@ -631,7 +638,8 @@ def project_agents():
     window: the address of the 確認視窗, or the problem that stopped it. made: the last agent that it made, for 和它聊.
     pages: the pages that name no agent (project_agents_list.other_pages), or None with an error.
     needed: the hint of the newest page that nobody could answer, or None.
-    space: 「Space 裡其他的」 as the last check of the platform said, or None when there was none."""
+    space: 「Space 裡其他的」 as the last check of the platform said, or None when there was none.
+    request: the window that the Coding Agent asked for, or None. Each tab opens it while its state is waiting."""
     def from_files(place: agent_files.Place, found: dict | None, pages: Found) -> dict:
         listed = {"agents": project_agents_list.from_files(place, found, pages), "note": None}
         space = found["space_id"] if found else project_space()
@@ -728,11 +736,12 @@ def list_of_agents(read) -> dict:
         found = read_agents()
     except HTTPException as e:
         return {"agents": [], "note": None, "details": None, "space": None, "error": e.detail, "window": window,
-                "pages": None, "needed": None}
+                "pages": None, "needed": None, "request": window_request()}
     pages = pages_now()
     try:
         answer = {"details": None, "space": None, **read(this_place(), found, pages), "error": None, "window": window,
-                  "pages": project_agents_list.other_pages(found, pages), "needed": needed_by_page(found)}
+                  "pages": project_agents_list.other_pages(found, pages), "needed": needed_by_page(found),
+                  "request": window_request()}
     except OSError as e:
         raise HTTPException(500, f"讀不到 .vcstage/made-agents.json（{e.strerror}）。請關掉正在使用它的程式，再試一次。")
     for agent in answer["agents"]:   # why the last work with this agent stopped, also after the window is closed
@@ -741,6 +750,29 @@ def list_of_agents(read) -> dict:
             if agent["state"] in ("half", "half_updated", "half_deleted") and not last["ok"]:
                 agent["notes"].append(last.get("reason") or last["message"])
     return answer
+
+
+def agents_for_command() -> dict:
+    """The list for the command status, as the platform says now. Without a login (logged_in) only from the files.
+    A Stop when the files cannot be read."""
+    client = STATE.client
+
+    def from_files(place: agent_files.Place, found: dict | None, pages: Found) -> dict:
+        return {"agents": project_agents_list.from_files(place, found, pages), "note": None}
+
+    def checked(place: agent_files.Place, found: dict | None, pages: Found) -> dict:
+        return from_files(place, found, pages) if found is None else call(
+            project_agents_list.with_platform, client, place, found, missing_app_state, my_tool_titles(), pages)
+    try:
+        if client and client.token:
+            try:
+                return {**list_of_agents(checked), "logged_in": True}
+            except HTTPException as e:
+                if e.status_code != 401:
+                    raise
+        return {**list_of_agents(from_files), "logged_in": False}
+    except HTTPException as e:
+        raise Stop("not_read", e.detail)
 
 
 class UnnamedBody(BaseModel):
@@ -780,10 +812,14 @@ def start_agent_window(stage_port: int):
         AGENTS_FILE.parent, client=lambda: STATE.client,
         old_project=lambda: bool(env("MITAC_SPACE_ID") and env("MITAC_APP_ID")), login_ended=forget_login,
         pages=pages_now, is_answering=ANSWERING.is_busy)
-    STATE.agent_window = None
+    commands = agent_command.Commands(agents, agents_for_command, project_space, f"http://127.0.0.1:{stage_port}/",
+                                      mock=MOCK, before=files_for_command)
+    STATE.agent_window = STATE.commands = None
     try:
-        STATE.agent_window = agent_window.start(AGENTS_FILE.parent, stage_port, agent_window.AgentWork(
-            plan=agents.plan, answer=agents.answer, work=agents.work))
+        # ROOT, not the copy of 模擬模式: the commands look for agent.key in the project
+        STATE.agent_window = agent_window.start(ROOT, stage_port, agent_window.AgentWork(
+            plan=agents.plan, answer=agents.answer, work=agents.work), commands)
+        STATE.commands = commands
     except agent_window.AlreadyOpen as error:
         STATE.agent_window_problem = str(error)
     except Exception as error:
@@ -791,6 +827,12 @@ def start_agent_window(stage_port: int):
     if STATE.agent_window is None:
         print(f"\n  {STATE.agent_window_problem}\n  舞台和對話照常能用。")
     return STATE.agent_window
+
+
+def files_for_command() -> None:
+    if MOCK:   # 模擬模式: the Coding Agent writes in the project, and VCStage works with the copy
+        from . import mock
+        mock.copy_new_settings(ROOT, AGENTS_FILE.parent)
 
 
 @app.get("/api/chat/partner")

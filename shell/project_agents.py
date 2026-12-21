@@ -18,6 +18,7 @@
     agent_tools.py    the rules for the tools of an agent. agent_tools_send.py sends them
     agent_link.py     接上: a name of a page gets an agent of the Space. Also 是同一個, and the rules of the command use
     agent_ready.py    準備好: an agent of the Space that cannot chat yet gets its App
+    agent_command.py  the commands of the Coding Agent. It stands on top of this module
 
 A new action is a new file with a function that gives a Plan, and one line in PLANS (or in agent_send.WINDOWS).
 The plan has the choices of the student, so nothing else changes here. This module knows nothing about HTTP entries
@@ -130,6 +131,21 @@ class ProjectAgents:
                     stop.plan = plan_of(desk, plan.do, plan.file)   # the student sees what is there now
                 raise
         return self.do(plan.do, press, plan.kind, plan.file, plan.name)
+
+    def look(self, read: Callable[[Desk], dict]) -> dict:
+        """What read(desk) gives, with the login of now. It must change nothing. A Stop goes out."""
+        return self._run(read)
+
+    def press_for_command(self, decide: Callable[[Desk], tuple[Plan, str, dict]]) -> dict:
+        """A command of the Coding Agent: decide(desk) looks, and gives the plan, the choice and what answer() needs.
+        When it raises a Stop, nothing changes. The press compares everything again, as after a press of the student."""
+        if self._running:   # the files of a half-done work say nothing
+            return Stop("busy").result(None)
+        try:
+            plan, choice, given = self._run(decide)
+        except Stop as stop:
+            return stop.result(None)
+        return self.answer(self._remember(plan), choice, given)
 
     def do(self, do: str, action: Callable[[Desk], dict], kind: str, file: str | None = None, name: str = "") -> dict:
         """One work, from its start to its end. answer() uses it. A command has no plan, so it comes here."""

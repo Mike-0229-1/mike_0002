@@ -6,16 +6,27 @@ the window opens also when the tool port cannot start.
 
 The address is url + "#do=create", or with a file: url + "#do=edit&file=agent_k3f9". "send" goes on with half done work.
 "connect" has a name, the number of an agent, or both: url + "#do=connect&name=出題老師&agent_id=88" (agent_work.Asked).
-&agent=1: the Coding Agent asked for this window. It is only a text for the student: it does not agree to anything.
+&agent=3: the Coding Agent asked for this window, with the request of this number (agent_command.WindowRequests). It is
+only a text for the student: it does not agree to anything.
 &page=1: the student came from the hint of a page, and at the end the window sends the student back to the page.
 The window asks for a plan, and the button of the student answers it with the plan_id. The window tells VCStage only
-"agent-window:done", "agent-window:close" and "agent-window:chat" (shell/static/agent-window/window.js).
+"agent-window:pressed", "agent-window:done", "agent-window:close" and "agent-window:chat"
+(shell/static/agent-window/window.js).
+
+The same port has the entries for the commands of the Coding Agent, /command/... (agent_command.py). They need the code
+of .vcstage/agent.key and refuse each Origin, so no web page can use them. The code opens nothing under /window/, and it
+must not get into a log, an error or an answer.
 """
 
 from __future__ import annotations
 
+import hmac
+import json
 import os
+import secrets
+from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import IO, Callable
 
@@ -25,6 +36,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 
+from .agent_command import Commands
 from .agent_files import file_name_problem
 from .local_port import LocalPort
 from .my_tools_page import Guard, read_object
@@ -48,25 +60,31 @@ class AlreadyOpen(Exception):
 class WindowPort(LocalPort):
     """The running window. It holds the lock of the project folder until stop()."""
 
-    def __init__(self, stage_port: int, agents: AgentWork, lock: IO):
-        self._lock = lock
-        super().__init__(Guard(make_app(agents), stage_port, is_allowed, refusal))
+    def __init__(self, stage_port: int, agents: AgentWork, lock: IO, key: Path, commands: Commands | None):
+        self._lock, self._key, self._code = lock, key, secrets.token_urlsafe(32)
+        super().__init__(Guard(make_app(agents, commands), stage_port, partial(is_allowed, code=self._code), refusal))
         self.url = f"http://127.0.0.1:{self.number}/"
+
+    def run(self) -> None:
+        super().run()
+        self._key.write_text(json.dumps({"port": self.number, "code": self._code}), encoding="utf-8")
 
     def stop(self) -> None:
         super().stop()
+        with suppress(OSError):   # an old one opens nothing
+            self._key.unlink(missing_ok=True)
         self._lock.close()
 
 
-def start(root: Path, stage_port: int, agents: AgentWork) -> WindowPort:
-    """Open the window of this project. Only the VCStage on stage_port can show it.
+def start(root: Path, stage_port: int, agents: AgentWork, commands: Commands | None = None) -> WindowPort:
+    """Open the window of this project, and write agent.key for its commands. Only the VCStage on stage_port can show it.
     Raises AlreadyOpen when another VCStage has the same folder open."""
     folder = root / ".vcstage"
     folder.mkdir(exist_ok=True)
     lock = take_lock(folder / "agent.lock")
     port = None
     try:
-        port = WindowPort(stage_port, agents, lock)
+        port = WindowPort(stage_port, agents, lock, folder / "agent.key", commands)
         port.run()
         return port
     except BaseException:
@@ -97,7 +115,7 @@ def take_lock(path: Path) -> IO:
     return lock
 
 
-def make_app(agents: AgentWork) -> FastAPI:
+def make_app(agents: AgentWork, commands: Commands | None = None) -> FastAPI:
     answers: dict[str, dict | None] = {}   # the request of the window: its answer, or None while the work runs
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=STATIC))
@@ -124,10 +142,18 @@ def make_app(agents: AgentWork) -> FastAPI:
     @app.post("/window/answer")
     async def answer(request: Request):
         """The button that the student pressed: {"plan_id", "choice"}, and for some choices "fields", "space_id",
-        "agent_id" or "app_id". The plan knows the agent and what each choice does.
+        "agent_id" or "app_id". The plan knows the agent and what each choice does. agent: the number in the address.
         request: a name that the window chose, to find the answer again when it did not arrive.
         The work goes on when the student closes the window."""
         given = await read_object(request)
+        if commands and type(given.get("agent")) is int:
+            commands.requests.pressed(given["agent"])
+            result = await find_answer(given)
+            commands.requests.answered(given["agent"], result)
+            return result
+        return await find_answer(given)
+
+    async def find_answer(given: dict) -> dict:
         name = text(given.get("request"))
         if not name:
             return await do_what_it_asks(given)
@@ -158,7 +184,26 @@ def make_app(agents: AgentWork) -> FastAPI:
         mine = {"answer": answers[request]} if request in answers else None
         return {**agents.work(), "request": mine}
 
+    if commands:
+        add_commands(app, commands)
     return app
+
+
+def add_commands(app: FastAPI, commands: Commands) -> None:
+    @app.post("/window/cancel")
+    async def cancel(request: Request):
+        """The student closed the window that the Coding Agent asked for: {"agent": the number in the address}."""
+        given = await read_object(request)
+        if type(given.get("agent")) is int:
+            commands.requests.cancelled(given["agent"])
+        return {"ok": True}
+
+    @app.post("/command/{name}")
+    async def command(name: str, request: Request):
+        """shell/agent.py asks here. The work goes on when the command does not wait any more."""
+        if not commands.knows(name):
+            return JSONResponse(failure("no_such_command", "沒有這個指令。"), status_code=404)
+        return await anyio.to_thread.run_sync(commands.run, name, await read_object(request))
 
 
 def text(value) -> str:
@@ -182,12 +227,15 @@ def failure(code: str, message: str) -> dict:
     return {"ok": False, "code": code, "message": message, "details": None, "retry": False, "file": None}
 
 
-def is_allowed(scope) -> bool:
-    """docs/design/make-agent.md, section 4.2. The Host must also have the number of this port."""
+def is_allowed(scope, code: str = "") -> bool:
+    """docs/design/make-agent.md, section 4.2. The Host must also have the number of this port.
+    code: of the commands. Without one, no command can come in."""
     headers = Headers(scope=scope)
     number = scope["server"][1]
     if headers.get("host", "").lower() not in (f"127.0.0.1:{number}", f"localhost:{number}"):
         return False
+    if is_command(scope):
+        return "origin" not in headers and from_this_computer(scope) and has_code(headers, code)
     reads = scope["method"] in ("GET", "HEAD")
     if reads and scope["path"] == "/":   # the frame in VCStage opens it from another origin
         return True
@@ -195,5 +243,15 @@ def is_allowed(scope) -> bool:
     return from_this_computer(scope) and (reads or "origin" in headers)
 
 
-def refusal() -> JSONResponse:
+def is_command(scope) -> bool:
+    return scope["path"].startswith("/command/")
+
+
+def has_code(headers: Headers, code: str) -> bool:
+    return bool(code) and hmac.compare_digest(headers.get("x-vcstage-code", "").encode(), code.encode())
+
+
+def refusal(scope) -> JSONResponse:
+    if is_command(scope):   # it does not say if the code was wrong or something else
+        return JSONResponse(failure("forbidden", "只有這個專案的指令可以這樣做。"), status_code=403)
     return JSONResponse(failure("forbidden", "只有這台電腦上 VCStage 的「建立 agent」視窗可以這樣做。"), status_code=403)

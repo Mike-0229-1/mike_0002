@@ -161,14 +161,14 @@ function watchStage(){
   es.addEventListener("hello", e => {
     const v = Number(e.data);
     if (STAGE_SEEN !== null) loadToolsPage().then(showPage);   // VCStage may have started again, with a new port
-    if (STAGE_SEEN !== null) loadPageHint();
+    if (STAGE_SEEN !== null){ loadPageHint(); readAgentRequest(); }
     if (STAGE_SEEN !== null) projectFilesChanged();   // and nobody knows what changed without a connection
     // a reconnect: the version may have changed while there was no connection
     if (STAGE_SEEN !== null && v > STAGE_SEEN) applyStageVersion(v);
     else STAGE_SEEN = v;   // the first connect, or a restarted server that counts from 0 again
   });
   es.addEventListener("change", e => applyStageVersion(Number(e.data)));
-  es.addEventListener("agents-change", () => { projectFilesChanged(); loadPageHint(); });   // the stage does not reload
+  es.addEventListener("agents-change", () => { projectFilesChanged(); loadPageHint(); readAgentRequest(); });   // the stage does not reload
   // EventSource reconnects by itself after a server restart ("retry: 2000").
 }
 
@@ -222,7 +222,9 @@ function wireChrome(){
 async function boot(){
   wireChrome(); wireDock(); watchStage();
   document.getElementById("stage").addEventListener("load", styleStageScrollbars);
+  document.getElementById("stage").addEventListener("load", noteKeysOfStage);
   styleStageScrollbars();   // the first page may be loaded already
+  noteKeysOfStage();
   document.getElementById("tools-link").innerHTML = icon("tool") + "<span>我的工具</span>";
   await Promise.all([loadPages(), loadToolsPage()]);
   showPage();

@@ -134,7 +134,7 @@ class Guard:
             await send(message)
 
         allowed = scope["type"] == "lifespan" or self._rule(scope)
-        await (self._app if allowed else self._refuse())(scope, receive, send_with_policy)
+        await (self._app if allowed else self._refuse(scope))(scope, receive, send_with_policy)
 
 
 def is_allowed(scope) -> bool:
@@ -146,6 +146,6 @@ def is_allowed(scope) -> bool:
     return from_this_computer(scope) and (reads or "origin" in headers)
 
 
-def refusal() -> JSONResponse:
+def refusal(_scope) -> JSONResponse:
     return JSONResponse({"ok": False, "error": "forbidden",
                          "message": "只有這台電腦上 VCStage 的「我的工具」畫面可以這樣做。"}, status_code=403)
