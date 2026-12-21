@@ -11,14 +11,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urlsplit
 
 from . import agent_files
 from .agent_files import AgentFile, BrokenRecord, Place, Settings
 from .chat_partner import same_agent
 from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError
-
-MCP_HOST = "mcp.vanscoding.com"
+from .project_agents import (MY_TOOL_NAMES, NO_VANS_MCP, NOT_AUTHORIZED, NOT_OPEN, TOOLS_UNCLEAR, TOOLS_UNREACHABLE,
+                             VANS_MCP_HOST, host_of)
 
 
 def later(what: str) -> str:
@@ -58,7 +57,6 @@ NO_ANSWER = "現在連不到平台，所以先照專案裡的檔案顯示。"
 SPACE_CLOSED = "你的帳號不能用這個專案的 Space，或這個 Space 不在了。請在上面選自己的 Space。"
 CANNOT_CHANGE = "你的帳號不能改它。"
 NO_TOOLS = "它可以聊天，但是還沒接上工具。"
-UNKNOWN_TOOLS = "它在平台上接了 vans-mcp，但是沒有寫是哪些工具，所以 VCStage 沒有改。請到 Agent Builder 看一下。"
 
 
 @dataclass
@@ -140,7 +138,7 @@ def made_row(file: str, agent: AgentFile | None, record, work: dict | None, entr
             row.states.add("tools_waiting")
             row.notes.append(NO_TOOLS)
         elif not good["tool_names"]:
-            row.notes.append(UNKNOWN_TOOLS)
+            row.notes.append(TOOLS_UNCLEAR)
     if agent and agent.problem:
         row.text = f"{file}.md：{agent.problem}"
     if isinstance(record, BrokenRecord):
@@ -248,19 +246,14 @@ def was_changed(agent: dict, row: Row) -> bool:
 
 
 def why_no_tools(client, space: int) -> str:
-    """Why an agent of this Space has no 我的工具 yet (section 6.4)."""
+    """Why an agent of this Space has no 我的工具 yet (section 6.4). The 建立記錄 says only that it has none."""
     try:
-        servers = [server["id"] for server in client.list_mcp_servers(space)
-                   if urlsplit(str(server.get("url") or "")).hostname == MCP_HOST]
+        servers = [server["id"] for server in client.list_mcp_servers(space) if host_of(server.get("url")) == VANS_MCP_HOST]
         if not servers:
-            return "這個 Space 沒有 vans-mcp，所以它只能聊天。請問老師。"
+            return NO_VANS_MCP
         tools = client.list_mcp_tools(space, min(servers))
     except AuthError:
         raise
     except MitacError as error:
-        if error.status == 428:
-            return NO_TOOLS + "請先做第 3 步授權。" + later("建立以後才接上工具")
-        return "它可以聊天，但是現在接不上工具。"
-    if not {"list_my_tools", "use_my_tool"} <= set(tools):
-        return "你的帳號還沒有開放「我的工具」，所以它只能聊天。請問老師。"
-    return NO_TOOLS + later("建立以後才接上工具")
+        return NOT_AUTHORIZED if error.status == 428 else TOOLS_UNREACHABLE
+    return NO_TOOLS + later("建立以後才接上工具") if set(MY_TOOL_NAMES) <= set(tools) else NOT_OPEN
