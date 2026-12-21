@@ -180,6 +180,11 @@ def connect_links(base: str, connectable: dict) -> dict:
     return out
 
 
+def is_other_user(item: dict, user_id: str | None) -> bool:
+    """這個 Session 是別人的嗎？平台沒有寫 userId 時，算自己的：路徑已經是自己的。"""
+    return user_id is not None and item.get("userId") is not None and str(item["userId"]) != user_id
+
+
 def session_list(sessions: list[dict]) -> list[dict]:
     """對話清單：[{"id", "name", "updated"}]，最新的在最前面。沒有名稱的 Session 顯示 id。"""
     out = [{"id": s["id"], "name": s.get("sessionName") or s["id"], "updated": s.get("lastUpdateTime") or 0}
@@ -291,6 +296,7 @@ class MitacClient:
         self.base = base_url.rstrip("/")
         self.token: str | None = None
         self.user_id: str | None = None
+        self.other_sessions: set[str] = set()   # 清單裡別人的 Session：不顯示、不打開，也不刪除
         self.email: str | None = None   # 登入的 Email：從平台的錯誤文字裡拿掉它
 
     # --- helpers
@@ -493,10 +499,21 @@ class MitacClient:
         return f"/api/v1/spaces/{space_id}/apps/{app_id}/users/{self.user_id}/sessions"
 
     def list_sessions(self, space_id: int, app_id: int) -> list[dict]:
-        return session_list(self._request("GET", self._sessions_path(space_id, app_id), CHAT).json().get("sessions", []))
+        found = self._request("GET", self._sessions_path(space_id, app_id), CHAT).json().get("sessions", [])
+        others = {s["id"] for s in found if isinstance(s, dict) and s.get("id") and is_other_user(s, self.user_id)}
+        self.other_sessions |= others
+        return [s for s in session_list(found) if s["id"] not in others]
+
+    def _check_mine(self, session_id: str) -> None:
+        if session_id in self.other_sessions:
+            raise NotFoundError("找不到這個對話。")
 
     def session_history(self, space_id: int, app_id: int, session_id: str) -> list[dict]:
+        self._check_mine(session_id)
         data = self._request("GET", f"{self._sessions_path(space_id, app_id)}/{session_id}/events", CHAT).json()
+        if is_other_user(data, self.user_id):
+            self.other_sessions.add(session_id)
+            self._check_mine(session_id)
         return chat_history(data.get("events") or [])
 
     def create_session(self, space_id: int, app_id: int, name: str, session_id: str | None = None) -> str:
@@ -518,6 +535,7 @@ class MitacClient:
         return made
 
     def delete_session(self, space_id: int, app_id: int, session_id: str) -> None:
+        self._check_mine(session_id)
         self._request("DELETE", f"{self._sessions_path(space_id, app_id)}/{session_id}", CHAT)
 
     # --- Ch.17 / Ch.19：授權還能不能用。只回檢查結果，不丟例外（401 和連不到除外）。

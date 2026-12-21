@@ -215,8 +215,8 @@ def test_another_name_of_the_app_does_not_stop_the_agent(other):
     assert other.chat()[-1] == {"done": True}
 
 
-@pytest.mark.parametrize("agent, reason", [(PIRATE, "你的帳號不能用「海盜店長」"), (TEACHER, "找不到「出題老師」的 App")])
-def test_the_chat_says_why_the_default_agent_does_not_work_and_uses_no_other_agent(other, agent, reason):
+@pytest.mark.parametrize("agent, reason", [(PIRATE, "你的帳號看不到「海盜店長」"), (TEACHER, "「出題老師」不在了")])
+def test_the_chat_says_why_its_agent_does_not_work_and_uses_no_other_agent(other, agent, reason):
     other.write(a_list(agent, {**PIRATE, "name": "我的", "app_id": 90}, default=agent["name"]))
 
     [answer] = other.chat()
@@ -234,7 +234,7 @@ def test_an_open_session_also_says_that_the_account_lost_the_agent(other):
         raise ForbiddenError("沒有權限（403）。")
     other.platform.run_sse = closed
     [answer] = other.chat()
-    assert answer["code"] == "config" and "你的帳號不能用「海盜店長」" in answer["error"]
+    assert answer["code"] == "config" and "你的帳號看不到「海盜店長」" in answer["error"]
 
 
 def test_an_open_session_that_is_not_found_gives_both_reasons(other):
@@ -247,10 +247,10 @@ def test_an_open_session_that_is_not_found_gives_both_reasons(other):
     other.platform.run_sse = gone
     [answer] = other.chat()
     assert answer["code"] == "config"
-    for part in ("找不到這個對話", "App", "新對話", "Agent 設定"):
+    for part in ("找不到這個對話", "agent 已經不在了", "新對話", "Agent 設定"):
         assert part in answer["error"]
     [answer] = other.chat(test=True)   # the Session of the settings test is new, so only the App can be gone
-    assert "找不到「海盜店長」的 App" in answer["error"] and "新對話" not in answer["error"]
+    assert "「海盜店長」不在了" in answer["error"] and "新對話" not in answer["error"]
 
 
 def test_the_authorization_step_names_step_2_as_it_is_now(other):

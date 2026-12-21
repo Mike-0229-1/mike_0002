@@ -20,6 +20,12 @@ let SESSIONS_FOR = "";    // agentKey() when the 對話清單 was read
 let LIST_ERROR = "";      // why agents.json cannot be used: the chat stops and shows it
 let NO_AGENT = false;     // the project has no agent to chat with: the chat stops and says what to do
 let SETTINGS_OPEN = false;
+let PARTNER = {partner: null, agents: []};   // the 聊天對象 and who can take its place (/api/chat/partner)
+let PARTNER_GONE = false;   // the 聊天對象 does not work any more: the student must choose another one
+let PARTNER_NOTE = "";      // why the last 換人 did not work, or that another tab did it
+let MENU_OPEN = false;      // the menu of 和誰聊
+let WHO_HTML = "";          // what renderWhoBar() wrote last
+const WAIT_TO_SWITCH = "等它說完，或先按「停止」，才能換人。";
 
 // ---------- 連線狀態
 // "ok": the platform and the chosen App answered (/api/connection). "checking": no answer yet.
@@ -35,7 +41,9 @@ function connState(){
   if (!STATUS) return "offline";
   if (isConfigured()) return PLATFORM_CONN[PLATFORM] || "checking";
   if (STATUS.logged_in && STATUS.no_agent) return "no_agent";
-  if (!STATUS.logged_in && STATUS.email && STATUS.space_id && (STATUS.app_id || STATUS.no_agent)) return "relogin";
+  if (STATUS.logged_in && STATUS.partner === "gone") return "agent";
+  if (!STATUS.logged_in && STATUS.email && STATUS.space_id
+      && (STATUS.app_id || STATUS.no_agent || STATUS.partner === "gone")) return "relogin";
   return "setup";
 }
 const CONN_TEXT = {ok: "已連線", checking: "檢查連線中…", unreachable: "連不到 Agent Builder",
@@ -61,16 +69,106 @@ function syncConn(){
   }
 }
 
-// Read /api/status again. When the 預設 agent has another App now (a save, or a git pull), show the Sessions of that App.
+// ---------- 聊天對象 (docs/design/make-agent.md, section 11.5)
+async function loadPartner(){
+  const r = await getJSON("/api/chat/partner");
+  if (!r.ok) return;
+  const before = JSON.stringify(PARTNER);
+  PARTNER = r.data;
+  if (JSON.stringify(PARTNER) === before) return;
+  renderWhoBar();
+  if (!SENDING) syncChatLog();   // an error in the chat lists who can take its place
+}
+
+// Why this agent cannot chat, or "". The last check of the list in the settings also knows what the platform says.
+function cannotChat(agent){
+  const row = (SET.project || []).find(a => a.app_id === agent.app_id && a.name === agent.name);
+  return agent.app_id === null || (row && !row.can_chat) ? (row && row.label) || "現在不能聊天" : "";
+}
+const isPartner = agent => !!PARTNER.partner && PARTNER.partner.app_id === agent.app_id && PARTNER.partner.name === agent.name;
+
+function renderWhoBar(){
+  const el = document.getElementById("whobar"), now = PARTNER.partner, usable = now && now.state !== "gone" && !PARTNER_GONE;
+  const shown = STATUS && STATUS.logged_in && (PARTNER.agents.length || now);   // an old project has no names
+  if (!shown || busy()) MENU_OPEN = false;
+  const item = (agent, i) => {
+    const why = cannotChat(agent), on = usable && isPartner(agent);
+    return `<button type="button" role="menuitemradio" aria-checked="${!!on}" tabindex="-1"
+      ${why ? `aria-disabled="true"` : `onclick="talkTo(PARTNER.agents[${i}])"`}><i>${on ? "✓" : ""}</i><span>${esc(agent.name)}${
+      why ? `<small>${esc(why)}</small>` : ""}</span></button>`;
+  };
+  const html = !shown ? "" :
+    `<div class="line"><span class="lab" id="who-lab">和誰聊</span><button type="button" class="whobtn" id="whobtn"
+      aria-haspopup="menu" aria-expanded="${MENU_OPEN}" aria-controls="whomenu" aria-labelledby="who-lab who-now"
+      onclick="toggleWhoMenu(!MENU_OPEN)" ${busy() ? "disabled" : ""}><span id="who-now">${usable ? esc(now.name) : "請選一個"}</span
+      ><span aria-hidden="true">▾</span></button></div>
+    ${SENDING ? `<p>${WAIT_TO_SWITCH}</p>` : ""}${PARTNER_NOTE ? `<p role="status">${esc(PARTNER_NOTE)}</p>` : ""}
+    ${now && now.state === "replaced" ? `<p>專案的「${esc(now.name)}」換成新的了。
+      <button class="sessbtn" onclick="talkTo(PARTNER.partner.new)" ${busy() ? "disabled" : ""}>和新的聊</button></p>` : ""}
+    <div class="whomenu" id="whomenu" role="menu" aria-labelledby="who-lab" ${MENU_OPEN ? "" : "hidden"}>${PARTNER.agents.map(item).join("")
+      || `<p>還沒有別的 agent。</p>`}</div>`;
+  if (WHO_HTML === html) return;   // no change: keep the focus
+  el.innerHTML = WHO_HTML = html;
+}
+
+function toggleWhoMenu(open, focus = true){
+  if (open === MENU_OPEN) return;
+  MENU_OPEN = open; renderWhoBar();
+  if (open) loadPartner();   // the project can have a new agent
+  if (!focus) return;
+  const menu = document.getElementById("whomenu");
+  const to = open ? menu.querySelector("[aria-checked=true]") || menu.querySelector("button") : document.getElementById("whobtn");
+  if (to) to.focus();
+}
+
+// Escape, the arrows, Home and End in the menu.
+function whoMenuKey(ev){
+  if (!MENU_OPEN) return;
+  if (ev.key === "Escape"){ ev.preventDefault(); ev.stopPropagation(); return toggleWhoMenu(false); }
+  if (ev.key === "Tab") return toggleWhoMenu(false, false);
+  const items = [...document.querySelectorAll("#whomenu button")], at = items.indexOf(document.activeElement);
+  const to = {ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1}[ev.key];
+  if (to === undefined || !items.length) return;
+  ev.preventDefault();
+  items[(to + items.length) % items.length].focus();
+}
+
+// Change the 聊天對象 and show its newest Session. agent: {app_id, name}. The text in the message box stays.
+// It changes no page and nothing in agents.json. Gives true when the chat talks to this agent now.
+async function talkTo(agent){
+  if (busy()) return false;
+  MENU_OPEN = false;
+  const r = await postJSON("/api/chat/partner", {app_id: agent.app_id, name: agent.name});
+  PARTNER_NOTE = r.ok ? "" : r.data.error || "換不了人。請再試一次。";
+  await loadPartner();
+  renderWhoBar();
+  if (r.status === 401) await loadStatus();
+  if (!r.ok){ if (SETTINGS_OPEN){ SET.projectNote = PARTNER_NOTE; renderProjectAgents(); } return false; }
+  if (PARTNER_GONE) SESSIONS_FOR = "";   // the same agent again: ask the platform again
+  if (SETTINGS_OPEN) closeSettings();
+  await syncAgent();
+  return true;
+}
+
+// Who the student can choose in place of the agent that does not work.
+function otherAgents(){
+  const picks = PARTNER.agents.map((agent, i) => isPartner(agent) || cannotChat(agent) ? "" :
+    `<button type="button" onclick="talkTo(PARTNER.agents[${i}])"><b>${esc(agent.name)}</b></button>`).join("");
+  return picks && `<div class="talkto">${picks}</div>`;
+}
+
+// Read /api/status again. When the chat has another agent or App now (和它聊, another tab, a save, or a git pull),
+// show the Sessions of that App.
 // During a reply it does nothing: sendChat() calls it at the end.
 async function syncAgent(){
   if (SENDING) return;
   await loadStatus();
+  loadPartner();
   if (SENDING || !(isConfigured() || noApp() || NO_AGENT || LIST_ERROR) || agentKey() === SESSIONS_FOR) return;
   if (SET.testState !== "running") SET.testState = "idle";   // the last test was for another App
   onLoginChanged();
 }
-// The 預設 agent has no App yet: after another Space in step 2, the student chooses the Apps one by one.
+// The 聊天對象 is gone, or it has no App yet: after another Space in step 2, the student chooses the Apps one by one.
 // Not the same as NO_AGENT: then there is no 對話清單 to read.
 const noApp = () => !!(STATUS && STATUS.logged_in && STATUS.space_id && !STATUS.app_id && !STATUS.no_agent);
 // With no App the key has the name: the chat must say which agent has no App, also after a repair or another default.
@@ -135,7 +233,7 @@ async function doRelogin(){
 // ---------- chat
 function errorHint(code){
   if (code === "auth" || code === "config")
-    return `<br><a href="#" onclick="openSettings();return false">打開 Agent 設定</a>`;
+    return `${code === "config" ? otherAgents() : ""}<br><a href="#" onclick="openSettings();return false">打開 Agent 設定</a>`;
   if (code === "network") return `<br>請確認這台電腦連得到學校的伺服器。`;
   return "";
 }
@@ -148,10 +246,10 @@ function activityText(m){
 }
 
 function renderChatLog(){
-  if (LIST_ERROR) return `<div class="card error"><div class="r">${esc(LIST_ERROR)}</div>${errorHint("config")}</div>`;
-  if (NO_AGENT && !SENDING) return `<div class="empty">還沒有 agent。請打開「Agent 設定」，完成第 2 步。${errorHint("config")}</div>`;
+  if (LIST_ERROR) return `<div class="card error"><div class="r">${esc(LIST_ERROR)}</div>${errorHint("auth")}</div>`;
+  if (NO_AGENT && !SENDING) return `<div class="empty">還沒有 agent。請打開「Agent 設定」，完成第 2 步。${errorHint("auth")}</div>`;
   if (!CHAT.length)
-    return `<div class="empty">在這裡和你在 Agent Builder 做的 agent 對話。它改了 <code>stage/</code> 裡的檔案，中間的舞台會自動更新。</div>`;
+    return `<div class="empty">在這裡和${STATUS && STATUS.agent ? `「${esc(STATUS.agent)}」聊` : "你在 Agent Builder 做的 agent 對話"}。它改了 <code>stage/</code> 裡的檔案，中間的舞台會自動更新。</div>`;
   return CHAT.map((m, i) => {
     if (m.role === "user") return `<div class="bubble">${esc(m.text)}</div>`;
     if (m.error) return `<div class="card error">${m.text ? `<div class="r">${esc(m.text)}</div><hr style="border:none;border-top:1px solid var(--line2);margin:8px 0">` : ""}
@@ -188,7 +286,7 @@ async function sendChat(){
   const input = document.getElementById("dmsg"), btn = document.getElementById("dsend");
   const text = input.value.trim();
   if (!text || busy()) return;
-  input.value = "";
+  input.value = ""; PARTNER_NOTE = "";
   const reply = {role: "agent", text: "", pending: true, started: Date.now()};
   const current = {id: newReplyId(), abort: new AbortController(), request: null, reply};
   const afterStop = lastTurnStopped();
@@ -197,7 +295,8 @@ async function sendChat(){
   CHAT.push(reply);
   syncChatLog();
   const ticker = setInterval(() => { if (reply.pending && !reply.text) syncChatLog(); }, 1000);
-  await streamChat({message: text, reply_id: current.id, after_stop: afterStop}, ev => {
+  const app = STATUS && STATUS.app_id ? Number(STATUS.app_id) : null;   // who the student sees at the top
+  await streamChat({message: text, reply_id: current.id, after_stop: afterStop, app_id: app}, ev => {
     if (reply.stopped) return;
     if (ev.delta){ reply.text += ev.delta; reply.activity = null; }   // the line hides while text comes
     if (ev.activity) reply.activity = {activity: ev.activity, tool: ev.tool, text: ev.text};
@@ -207,6 +306,10 @@ async function sendChat(){
   clearInterval(ticker);
   reply.pending = false; reply.activity = null;
   if (!reply.text && !reply.error && !reply.stopped) reply.error = "agent 沒有回覆文字。";
+  if (reply.code === "partner_changed"){   // another tab changed the agent: nothing was sent, so the text comes back
+    CHAT.splice(-2); PARTNER_NOTE = reply.error;
+    input.value = input.value || text;
+  }
   syncChatLog();
   // After 停止, wait until the backend has the stop. Then the next message starts after it.
   if (current.request) await current.request;
@@ -252,14 +355,16 @@ function syncSessions(){
   pick.value = CURRENT || "";
   pick.disabled = busy() || !isConfigured();
   const send = document.getElementById("dsend");   // while the agent replies, it is the 停止 button
-  send.disabled = LOADING || ((!!LIST_ERROR || NO_AGENT) && !SENDING) || (SENDING && !!CURRENT_REPLY && !!CURRENT_REPLY.request);
-  document.getElementById("dmsg").disabled = !!LIST_ERROR || NO_AGENT;
+  const stopped = !!LIST_ERROR || NO_AGENT || PARTNER_GONE;
+  send.disabled = LOADING || (stopped && !SENDING) || (SENDING && !!CURRENT_REPLY && !!CURRENT_REPLY.request);
+  document.getElementById("dmsg").disabled = stopped;
   send.textContent = SENDING ? "■ 停止" : "送出";
   send.classList.toggle("stop", SENDING);
   document.getElementById("newchat").disabled = busy() || !CURRENT;
   const del = document.getElementById("delchat");
   del.disabled = busy() || !CURRENT;
   if (del.disabled) disarmDelete();
+  renderWhoBar(); syncTalkButtons();
 }
 
 function chatError(text, code = "agent", details = null){
@@ -278,13 +383,14 @@ async function dropSession(){
 // openNewest false (after the first message of a new chat): only learn the new Session's id and name.
 async function loadSessions(openNewest){
   if (SENDING){ PENDING_LOAD = PENDING_LOAD || openNewest; return; }
-  SESSIONS_FOR = agentKey();
+  SESSIONS_FOR = agentKey(); PARTNER_GONE = false;
+  loadPartner();
   if (!isConfigured() && !noApp()){ SESSIONS = []; CURRENT = null; syncSessions(); return; }
   LOADING = true; syncSessions();
   const r = await getJSON("/api/sessions");
   LOADING = false;
-  if ([400, 403, 404].includes(r.status) && !LIST_ERROR){   // the 預設 agent does not work: say why, use no other agent
-    SESSIONS = []; CURRENT = null;
+  if ([400, 403, 404].includes(r.status) && !LIST_ERROR){   // the 聊天對象 does not work: say why, use no other agent
+    SESSIONS = []; CURRENT = null; PARTNER_GONE = r.data.code === "partner_gone";
     if (openNewest){ CHAT.length = 0; chatError(r.data.error, "config", r.data.details); }   // else the failed reply already says it
     syncSessions(); return;
   }
@@ -368,6 +474,8 @@ function wireDock(){
   document.getElementById("newchat").onclick = newChat;
   document.getElementById("delchat").onclick = deleteChat;
   document.getElementById("sesspick").onchange = e => { if (e.target.value) openSession(e.target.value); };
+  document.getElementById("whobar").onkeydown = whoMenuKey;
+  document.addEventListener("pointerdown", ev => { if (!ev.target.closest("#whobar")) toggleWhoMenu(false, false); });
   document.getElementById("conn-chip").onclick = () => SETTINGS_OPEN ? closeSettings() : openSettings();
   document.getElementById("settings-back").onclick = closeSettings;
   document.addEventListener("keydown", e => {

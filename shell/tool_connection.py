@@ -1,7 +1,7 @@
 """工具連線: what VCStage last saw of the path from VansPod to 我的工具, and 測試連線 (docs/adr/0009).
 
 The rules are in docs/design/my-tools-page.md, section 6. The entries are in my_tools_page.py. server.py has the
-login, so it gives the function that asks the 預設 agent. This file must not import mcp: the page opens also when
+login, so it gives the function that asks the 聊天對象. This file must not import mcp: the page opens also when
 the tool port cannot start.
 """
 
@@ -28,7 +28,7 @@ class Port(Protocol):
     reached: bool
 
 
-# (question, the page that waits, on_start, on_item): ask the 預設 agent once. Raises PageQuestionError.
+# (question, the page that waits, on_start, on_item): ask the 聊天對象 once. Raises PageQuestionError.
 AskAgent = Callable[[str, WaitingPage, Callable[[], None], Callable[[dict], None]], Awaitable[None]]
 
 

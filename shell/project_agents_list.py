@@ -1,0 +1,259 @@
+"""The list of the agents of this project, for step 2 on the right (docs/design/make-agent.md, sections 3 and 15.1).
+
+from_files() reads only the files, so the list is there at once and also without the platform. with_platform() adds
+what the platform says. No answer from the platform never means that an agent is gone.
+Both only read. The states of the second batch say 這個還沒做好, and the list has no button for them.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from . import agent_files
+from .agent_files import AgentFile, BrokenRecord, Place, Settings
+from .chat_partner import same_agent
+from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError
+from .project_agents import (MY_TOOL_NAMES, NO_VANS_MCP, NOT_AUTHORIZED, NOT_OPEN, TOOLS_UNCLEAR, TOOLS_UNREACHABLE,
+                             VANS_MCP_HOST, host_of)
+
+
+def later(what: str) -> str:
+    return f"這個還沒做好：{what}。"
+
+
+# code: (the short name, what the student reads). The first state that fits counts.
+MADE_STATES = {
+    "record_broken": ("建立記錄壞了", ""),   # the text comes from the file
+    "half_deleted": ("刪到一半", "上次沒有刪完。" + later("繼續刪除")),
+    "half": ("做到一半", "上次沒有做完。按「繼續」，會接著做。"),
+    "file_gone": ("Agent 設定不見了", "檔案被刪掉或改名了。請 Coding Agent 找回來。"),
+    "broken": ("檔案寫錯", ""),
+    "other_space": ("還沒送出", "它在別的 Space。" + later("在這個 Space 再建立一個")),
+    "not_sent": ("還沒送出", "Agent 設定寫好了，還沒有建立。" + later("用寫好的檔案建立")),
+    "no_access": ("你的帳號看不到它", "請問組員，或換一個人聊。"),
+    "gone": ("平台上找不到", "它可能被刪掉了。" + later("重新建立")),
+    "other_agent": ("不是同一個", "平台上這個編號是另一個 agent。VCStage 不會動它。" + later("建立新的")),
+    "app_gone": ("現在不能聊天", "要先修好才能聊天。" + later("修好它")),
+    "platform_changed": ("平台上改過了", "平台上的和你上次送出的不一樣。" + later("看差別")),
+    "half_updated": ("上次沒有更新成功", "已經存進專案，還沒更新到 Agent Builder。" + later("更新")),
+    "tools_waiting": ("還沒接上工具", ""),   # the reason is in the notes
+    "changed": ("有修改，還沒送出", "檔案改過，還沒更新到 Agent Builder。" + later("更新")),
+    "not_listed": ("還沒接上", "平台上有它，但是網頁還找不到它。" + later("接上")),
+    "latest": ("", ""),
+}
+CONNECTED_STATES = {
+    "not_chosen": ("還沒接上", "這個 Space 裡還沒有選它是誰。請在上面選。"),
+    "no_access": ("你的帳號看不到它", "請問組員，或在上面換成別的。"),
+    "gone": ("平台上找不到", "它可能被刪掉了。請在上面換成別的。"),
+    "not_ready": ("現在不能聊天", "要先準備好才能聊天。" + later("準備好")),
+    "other_agent": ("名字不一樣", "平台上這個編號是另一個名字。請在上面看是不是同一個。"),
+    "ready": ("", "別的地方做的，只能用。要改請到 Agent Builder。"),
+}
+CANNOT_CHAT = {"no_access", "gone", "app_gone", "not_ready", "not_chosen"}
+NO_ANSWER = "現在連不到平台，所以先照專案裡的檔案顯示。"
+SPACE_CLOSED = "你的帳號不能用這個專案的 Space，或這個 Space 不在了。請在上面選自己的 Space。"
+CANNOT_CHANGE = "你的帳號不能改它。"
+NO_TOOLS = "它可以聊天，但是還沒接上工具。"
+
+
+@dataclass
+class Row:
+    name: str
+    purpose: str
+    file: str | None = None    # agents/<file>.md; None: it was made somewhere else
+    agent_id: int | None = None
+    app_id: int | None = None
+    platform_name: str | None = None
+    record: dict | None = None
+    settings: Settings | None = None
+    reachable: bool = False    # its App is in the Space of the 名單
+    states: set[str] = field(default_factory=set)
+    text: str = ""             # the reason of a broken file or a broken 建立記錄
+    notes: list[str] = field(default_factory=list)
+
+    def shown(self) -> dict:
+        table = CONNECTED_STATES if self.file is None else MADE_STATES
+        code = next(code for code in table if code in self.states)
+        label, text = table[code]
+        return {"file": self.file, "name": self.name, "purpose": self.purpose, "agent_id": self.agent_id,
+                "app_id": self.app_id, "state": code, "label": label, "text": text or self.text, "notes": self.notes,
+                "can_chat": self.reachable and self.app_id is not None and not self.states & CANNOT_CHAT,
+                "can_continue": code == "half"}
+
+
+def from_files(place: Place, agents: dict | None) -> list[dict]:
+    """The list without the platform. agents: the loaded agent 名單, or None. OSError: made-agents.json is closed."""
+    return [row.shown() for row in read_rows(place, agents)]
+
+
+# --- the files
+
+
+def read_rows(place: Place, agents: dict | None) -> list[Row]:
+    """The agents that this project made, sorted by file, and then the connected ones in the order of the 名單."""
+    settings, records = agent_files.read_all(place.root), agent_files.read_records(place.root)
+    work = {item["file"]: item for item in agent_files.all_work(place) if isinstance(item.get("file"), str)}
+    entries = agent_files.made_here(place.root, agents) if agents else {}
+    rows = []
+    for file in sorted({*settings, *records, *work}):
+        record = record_to_use(place, agents, file, records.get(file))
+        if agents and file not in entries and isinstance(record, dict) and record["space_id"] == agents["space_id"]:
+            copied = next((entry for entry in agents["agents"] if same_agent(record, entry)), None)
+            if copied:
+                entries[file] = copied
+        rows.append(made_row(file, settings.get(file), record, work.get(file), entries.get(file), agents))
+    mine = list(entries.values())
+    return rows + [connected_row(entry) for entry in (agents or {"agents": []})["agents"] if entry not in mine]
+
+
+def record_to_use(place: Place, agents: dict | None, file: str, record):
+    """The 建立記錄 of the project. When it has none for this Space, the copy of this computer counts (section 2.6)."""
+    if agents and (record is None or isinstance(record, dict) and record["space_id"] != agents["space_id"]):
+        copy = (agent_files.find_made(place, agents["space_id"], file) or {}).get("record")
+        try:
+            agent_files.check_record(file, copy)
+            return copy
+        except BrokenRecord:   # no copy, or a broken one
+            pass
+    return record
+
+
+def made_row(file: str, agent: AgentFile | None, record, work: dict | None, entry: dict | None,
+             agents: dict | None) -> Row:
+    good = record if isinstance(record, dict) else None
+    settings = agent.settings if agent else None
+    sent = good["sent"] if good else {}
+    known = entry or sent or (vars(settings) if settings else None) or (work or {}).get("sent") or {}
+    row = Row(str(known.get("name") or file), str(known.get("purpose") or ""), file, record=good, settings=settings)
+    if entry or good:
+        numbers = entry or agent_files.list_entry(good)
+        row.agent_id, row.app_id = numbers.get("agent_id"), numbers["app_id"]
+        row.reachable = bool(entry or agents and good["space_id"] == agents["space_id"])
+    if good:
+        row.platform_name = good["platform_name"]
+        if good["tools_waiting"]:
+            row.states.add("tools_waiting")
+            row.notes.append(NO_TOOLS)
+        elif not good["tool_names"]:
+            row.notes.append(TOOLS_UNCLEAR)
+    if agent and agent.problem:
+        row.text = f"{file}.md：{agent.problem}"
+    if isinstance(record, BrokenRecord):
+        row.text = str(record)
+    row.states |= {code for code, fits in {
+        "record_broken": isinstance(record, BrokenRecord),
+        "half": bool(work) and work.get("kind") == "make",
+        "half_deleted": bool(work) and work.get("kind") == "delete",
+        "half_updated": bool(work) and work.get("kind") == "update",
+        "file_gone": agent is None,
+        "broken": bool(agent and agent.problem),
+        "other_space": bool(good and agents) and good["space_id"] != agents["space_id"],
+        "not_sent": record is None,
+        "changed": bool(good and settings) and not same_settings(vars(settings), good["sent"]),
+        "not_listed": entry is None,
+        "latest": True,
+    }.items() if fits}
+    return row
+
+
+def connected_row(entry: dict) -> Row:
+    return Row(entry["name"], entry["purpose"], None, entry.get("agent_id"), entry["app_id"], entry.get("agent_name"),
+               reachable=True, states={"ready"} if entry["app_id"] is not None else {"ready", "not_chosen"})
+
+
+def same_settings(one: dict, other: dict) -> bool:
+    return all(agent_files.same_text(one[key], other[key]) for key in agent_files.FIELD_NAMES)
+
+
+# --- the platform
+
+
+def with_platform(client, place: Place, agents: dict, why_missing: Callable[[object, int, int], str]) -> dict:
+    """The same list with what the platform says: {"agents": [...], "note": text or None}. AuthError goes out.
+
+    why_missing(client, space, app): no_access | not_found | unknown, for an App that is not in the App list."""
+    rows, space = read_rows(place, agents), agents["space_id"]
+    here = [row for row in rows if row.reachable and row.app_id is not None]
+    note = None
+    if here:
+        try:
+            apps = {app["id"]: app for app in client.list_apps(space)}
+        except AuthError:
+            raise
+        except (ForbiddenError, NotFoundError):
+            note = SPACE_CLOSED
+            for row in here:
+                row.states.add("no_access")
+        except MitacError:
+            note = NO_ANSWER
+        else:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                list(pool.map(lambda row: look(client, space, row, apps, why_missing), here))
+            waiting = [row for row in here if NO_TOOLS in row.notes]
+            if waiting:
+                reason = why_no_tools(client, space)
+                for row in waiting:
+                    row.notes[row.notes.index(NO_TOOLS)] = reason
+    return {"agents": [row.shown() for row in rows], "note": note}
+
+
+def look(client, space: int, row: Row, apps: dict[int, dict], why_missing) -> None:
+    """Add the states of one agent that only the platform knows."""
+    app = apps.get(row.app_id)
+    app_state = "ok" if app else why_missing(client, space, row.app_id)
+    not_ready = "not_ready" if row.file is None else "app_gone"
+    if app_state == "no_access":
+        row.states.add("no_access")
+        return
+    if app_state == "unknown":
+        row.notes.append(NO_ANSWER)
+        return
+    if row.agent_id is None:   # an old 名單 knows only the App
+        if not app:
+            row.states.add("gone")
+        return
+    if not app or app.get("parent_agent_id", row.agent_id) != row.agent_id:
+        row.states.add(not_ready)
+    try:
+        agent = client.get_agent(space, row.agent_id)
+    except AuthError:
+        raise
+    except NotFoundError:
+        row.states.add("gone")
+    except ForbiddenError:   # it can chat, but this account cannot read it
+        if row.file is not None:
+            row.notes.append(CANNOT_CHANGE)
+    except MitacError:
+        row.notes.append(NO_ANSWER)
+    else:
+        if row.platform_name and agent.get("name") != row.platform_name:
+            row.states.add("other_agent")
+        elif row.record and was_changed(agent, row):
+            row.states.add("platform_changed")
+
+
+def was_changed(agent: dict, row: Row) -> bool:
+    """Is the text on the platform neither what VCStage sent last, nor what the file says now?"""
+    now = {"description": agent.get("description") or "", "instruction": agent.get("instruction") or ""}
+    known = [row.record["platform"]]
+    if row.settings:
+        known.append({"description": f"{row.settings.name}：{row.settings.purpose}",
+                      "instruction": row.settings.personality})
+    return not any(all(agent_files.same_text(now[key], one[key]) for key in now) for one in known)
+
+
+def why_no_tools(client, space: int) -> str:
+    """Why an agent of this Space has no 我的工具 yet (section 6.4). The 建立記錄 says only that it has none."""
+    try:
+        servers = [server["id"] for server in client.list_mcp_servers(space) if host_of(server.get("url")) == VANS_MCP_HOST]
+        if not servers:
+            return NO_VANS_MCP
+        tools = client.list_mcp_tools(space, min(servers))
+    except AuthError:
+        raise
+    except MitacError as error:
+        return NOT_AUTHORIZED if error.status == 428 else TOOLS_UNREACHABLE
+    return NO_TOOLS + later("建立以後才接上工具") if set(MY_TOOL_NAMES) <= set(tools) else NOT_OPEN
