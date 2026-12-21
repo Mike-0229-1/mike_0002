@@ -154,8 +154,8 @@ def test_an_account_that_sees_only_the_apps_can_choose_too(space, platform):
     (lambda space: None, {"name": "一" * 31}, "refused"),
     (lambda space: None, {"name": NAME, "agent_id": 9}, "no_such_agent"),
     (lambda space: None, {}, "no_such_agent"),
-    (lambda space: (space.root / "agents.json").unlink(), {"name": NAME}, "not_ready_yet"),
-], ids=["made here", "too long", "gone", "nothing", "no list"])
+    (lambda space: (space.root / "agents.json").unlink(), {"name": NAME}, "no_space"),
+], ids=["made here", "too long", "gone", "nothing", "no Space"])
 def test_a_name_that_cannot_change_here_opens_no_window(space, platform, prepare, asked, code):
     prepare(space)
     files, sent = space.files(), list(platform.sent)

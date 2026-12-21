@@ -71,12 +71,9 @@ def test_after_a_new_name_the_pages_with_the_old_one_ask_the_same_agent(made):
     assert result["rename"] == {"text": "還有 3 頁寫著舊名字。請複製這句話，貼給 Coding Agent：", "say": SAY}
 
 
-def test_a_new_name_in_the_list_of_step_2_keeps_the_old_one_too(made):
+def test_the_row_of_a_connected_agent_names_the_pages_with_the_old_name(made):
     pages(made.project, {"shop.html": TEACHER})
-    write_list(made.project, entry(88))
-    saved = this_computer().post("/api/agents", json={"space_id": 2, "default": "小考", "agents": [
-        {"name": "小考", "old_name": TEACHER, "purpose": "", "app_id": 1088, "app_name": "quiz"}]})
-    assert saved.status_code == 200, saved.text
+    write_list(made.project, entry(88, "小考", other_names=[TEACHER]))
     assert ask_page(TEACHER) == ask_page("小考") == 1088
     assert row("小考", False)["rename"]["text"] == f"有 1 頁寫的是另一個名字「{TEACHER}」"
 
@@ -386,6 +383,15 @@ def test_a_new_project_hears_it_at_the_press(project, platform):  # noqa: F811
     assert project.files() == files and platform.sent == []
     done = project.answer(result["plan"], "yes")
     assert done["ok"] and done["agent_id"] != 88
+
+
+def test_a_new_project_can_use_that_one_and_makes_nothing(project, platform):  # noqa: F811
+    platform.agents[88] = {"id": 88, "name": OLD, "type": "llm", "description": "x"}
+    platform.apps[1088] = {"id": 1088, "name": "x", "parent_agent_id": 88}
+    result = project.make()
+    done = project.answer(result["plan"], "use", agent_id=88, app_id=None)
+    assert done["ok"] and platform.sent == []
+    assert (project.names()["space_id"], [one["agent_id"] for one in project.names()["agents"]]) == (2, [88])
 
 
 def test_a_space_that_nobody_can_read_stops_nothing(made, platform):  # noqa: F811

@@ -22,7 +22,7 @@ class Project:
     def __init__(self, root, platform):
         self.root, self.platform, self.client = root, platform, platform.client()
         self.client.email = "student@example.com"
-        self.old_project, self.ended, self.waits = False, [], []
+        self.old_project, self.ended, self.waits = None, [], []
         self.agents = ProjectAgents(root, lambda: self.client, lambda: self.old_project, self.ended.append,
                                     self.waits.append)
 
@@ -585,14 +585,12 @@ def test_a_name_of_another_file_is_taken(project):
     assert nothing_changed(project, project.make)["code"] == "name_taken"
 
 
-def test_an_old_project_saves_its_agent_first(project):
-    project.old_project = True
-    result = nothing_changed(project, project.make)
-    assert (result["code"], result["message"]) == (
-        "old_project", "請先在第 2 步選好現在的 agent，按一次「儲存」，再建立新的。")
-    assert project.agents.plan("create")["code"] == "old_project"
-    project.write_list(OLD_LIST)
-    assert project.make()["ok"] and project.list()["default"] == "出題老師"
+def test_an_old_project_keeps_its_agent_in_the_first_list(project):
+    project.old_project = (2, 81)
+    result = project.make()
+    assert result["ok"]
+    assert (project.list()["default"], [one["app_id"] for one in project.list()["agents"]]) == \
+        ("quiz_teacher", [81, result["app_id"]])
 
 
 def test_a_broken_list(project):
@@ -609,11 +607,14 @@ def test_what_is_not_ready_changes_nothing(project):
     project.write_list(OLD_LIST)
     (project.root / "agents").mkdir()
     project.edit("pirate")   # a member of the group wrote it, or began it on another computer
-    for action in (lambda: project.make(name="新的", space_id=9),
-                   lambda: project.resume("pirate")):
-        result = nothing_changed(project, action)
-        assert (result["code"], result["file"]) == ("not_ready_yet", None)
-        assert result["message"].startswith("這個還沒做好：") and result["message"].endswith("什麼都沒有改。")
+    result = nothing_changed(project, lambda: project.resume("pirate"))
+    assert (result["code"], result["file"]) == ("not_ready_yet", None)
+    assert result["message"].startswith("這個還沒做好：") and result["message"].endswith("什麼都沒有改。")
+
+
+def test_a_window_from_before_another_space_makes_nothing(project):
+    project.write_list(OLD_LIST)
+    assert nothing_changed(project, lambda: project.make(name="新的", space_id=9))["code"] == "space_changed"
 
 
 def test_another_account_and_another_space_do_not_go_on_with_the_work(project, platform):

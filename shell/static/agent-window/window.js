@@ -30,6 +30,7 @@ const KEEP = "agent-window";   // what the student sent, for F5. It goes away wh
 const LOST = "lost";           // the code when VCStage itself did not answer
 
 let PLAN = null;      // the plan that the next press answers
+let withoutOld = false;   // the student goes on without the agent of an old project (askWithoutOld)
 let current = null;   // the window of WINDOWS that shows
 let form = null;      // from makeForm(); null for a window with no fields
 let file = FILE;      // the Agent 設定 of this work, when it is written
@@ -93,7 +94,7 @@ async function send(body){
   pressed = body;
   sender = current;
   request = Date.now().toString(36) + Math.random().toString(36).slice(2);
-  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED, request, name, fields: body.fields || kept().fields,
+  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED, without_old: withoutOld, request, name, fields: body.fields || kept().fields,
     space_id: body.space_id ?? kept().space_id, from: (isTyping() && EDITED || PLAN).fields || kept().from, window: windowName(current)}));
   showWorking();
   finish(await ask("POST", "/window/answer", {...body, plan_id: PLAN.plan_id, request}));
@@ -124,7 +125,13 @@ function showWorking(){
   show(current.heading(), form && !current.wide && !current.noForm && (!saved || current.showsForm) ? [form.element] : [], buttons, {hint: current.working});
 }
 
-const askPlan = (what, agent) => ask("POST", "/window/plan", {do: what, file: agent, ...ASKED});
+// The agent of an old project does not work any more (docs/design/make-agent.md, section 11.1). 繼續 goes on without it.
+function askWithoutOld(question){
+  const cancel = button("取消", askClose);
+  show(question.message, [], [cancel, button("繼續", () => { withoutOld = true; openNext(); }, "main")], {focus: cancel});
+}
+
+const askPlan = (what, agent) => ask("POST", "/window/plan", {do: what, file: agent, ...ASKED, without_old: withoutOld});
 
 // The words are saved, or the work was half done: 再試一次 starts with a new plan of the same file.
 async function goOn(){
@@ -142,7 +149,7 @@ async function goOn(){
 // The student chose, and the window of the same button comes next.
 function openNext(){
   saved = false;   // the words of 修改 are not saved yet
-  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED}));
+  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED, without_old: withoutOld}));
   begin();
 }
 
@@ -197,6 +204,7 @@ function finish(result){
     tell("done");   // the list in VCStage can be different now, also after a failure
   }
   if (result.ok) return (sender || current).done(result);
+  if (result.code === "old_agent_gone") return askWithoutOld(result);
   if (result.plan) return openPlan(result.plan, result.message);
   if (isTyping() || PLAN && current.stays && !result.retry) return current.open(result);
   showFailure(result, saved || DO === "send" ? goOn : startAgain);
@@ -250,6 +258,7 @@ function openWindow(before, why){
 async function begin(){
   const before = kept();
   name = before.name || "";
+  withoutOld = !!before.without_old;
   working = false;
   current = WINDOWS[before.window] || WINDOWS[DO] || WINDOWS.continue;
   show("請等一下…", [], [button("取消", askClose)]);
@@ -267,6 +276,7 @@ async function begin(){
     if (plan.ok && current.prepare) current.prepare(plan, before);
     return before.result ? finish(before.result) : follow(now);
   }
+  if (plan.code === "old_agent_gone") return askWithoutOld(plan);
   if (!plan.ok) return showFailure(plan, startAgain);
   openWindow(before);
 }

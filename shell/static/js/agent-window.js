@@ -51,10 +51,9 @@ async function reopenAgentWindow(){
   else sessionStorage.removeItem(WINDOW_OPEN);
 }
 
-// An answer came: the list, the 名單 in step 2 and the first 聊天對象 can be new.
+// An answer came: the list, and the first 聊天對象 can be new.
 async function agentsChanged(){
   loadPageHint(true);
-  if (!SET.dirty) SET.apps = null;   // the Space has a new App
   readGoneAgain();
   await syncAgent();
   if (SETTINGS_OPEN) await refreshSettings();

@@ -63,7 +63,7 @@ def known_apps(agents: dict) -> set[int]:
 
 def prepare(desk: Desk, plan: Plan, connect: Callable[..., dict]) -> dict:
     """The student agreed. in_space in the result: the agent is not in the 名單, and only the chat uses it."""
-    seen, client, agents = plan.seen, desk.client, desk.agents()
+    seen, client, agents = plan.seen, desk.client, desk.list_in_space()
     space, agent_id = seen["space_id"], seen["agent_id"]
     if agents is None or agents["space_id"] != space:
         raise Stop("plan_old")
@@ -75,6 +75,7 @@ def prepare(desk: Desk, plan: Plan, connect: Callable[..., dict]) -> dict:
             "app_name": seen["app_name"], "app_id": None}
         preparing = Preparing(desk, work, known_apps(agents))
         app_id = preparing.run(may_make=not seen["is_ready"])
+    desk.keep_list(agents)   # the chat goes only to an agent of a project with a 名單
     if seen["name"]:
         result = connect(desk, seen["name"], agent_id)
     else:

@@ -102,8 +102,8 @@ def new_work(desk: Desk, mine: Mine) -> dict:
 def half_deleted(desk: Desk, file: str) -> dict | None:
     """The work of an interrupted 刪除. It needs no 建立記錄: that can be gone already."""
     check_file_name(file)
-    desk.agents()   # a broken 名單 stops here, before the platform changes
-    work = agent_files.find_work(desk.place, file)
+    agents = desk.agents()   # a broken 名單 stops here, before the platform changes
+    work = agent_files.find_work(desk.place, file, agents and agents["space_id"])
     return work if work and work.get("kind") == "delete" else None
 
 
@@ -261,7 +261,7 @@ def parent_of_app(desk: Desk, work: dict) -> int | None:
 
 def forget_work(desk: Desk, work: dict) -> None:
     """The agent is as it was before. An older half-done work comes back."""
-    agent_files.remove_work(desk.place, work["file"])
+    agent_files.remove_work(desk.place, work["file"], work["space_id"])
     if work.get("before"):
         agent_files.put_work(desk.place, work["before"])
 
@@ -310,7 +310,7 @@ def clean_files(desk: Desk, work: dict) -> None:
         agent_files.delete_record(root, file)
     if is_of_work(agent_files.find_made(place, work["space_id"], file), work):
         agent_files.forget_made(place, work["space_id"], file)
-    agent_files.remove_work(place, file)
+    agent_files.remove_work(place, file, work["space_id"])
 
 
 def is_of_work(numbers_of: dict | None, work: dict) -> bool:

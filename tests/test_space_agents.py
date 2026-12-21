@@ -190,14 +190,12 @@ def test_a_project_without_a_space_has_no_block(project):  # noqa: F811
     assert check()["space"] is None
 
 
-def test_an_old_project_sees_the_agents_and_first_needs_a_list(space, monkeypatch):
+def test_an_old_project_can_chat_with_the_agents_of_its_space(space, monkeypatch):
     server.AGENTS_FILE.unlink()
     monkeypatch.setenv("MITAC_SPACE_ID", "2")
     monkeypatch.setenv("MITAC_APP_ID", "81")
     add(space, 88)
-    assert only()["can_chat"] is False and "儲存" in block()["notes"][0]
-    answer = talk(agent_id=88, app_id=1088)
-    assert (answer.status_code, answer.json()["code"]) == (409, "not_ready_yet")
+    assert only()["can_chat"] is True and block()["notes"] == []
 
 
 # --- how often VCStage asks the platform

@@ -128,7 +128,7 @@ def test_a_state_of_the_second_batch_says_that_it_is_not_ready(project, state, c
     change(project)
     agent = only()
     buttons = {"not_sent": [SEE_AND_MAKE], "changed": [SEE_AND_UPDATE, EDIT, DELETE], "file_gone": [DELETE],
-               "not_listed": [{"text": "接上", "do": "send"}, DELETE],
+               "other_space": [SEE_AND_MAKE], "not_listed": [{"text": "接上", "do": "send"}, DELETE],
                "half_deleted": [{"text": "繼續刪除", "do": "delete"}, {"text": "接回去", "do": "send"}]}.get(state, [])
     assert (agent["state"], agent["buttons"]) == (state, buttons)
     assert buttons or "這個還沒做好" in agent["text"]

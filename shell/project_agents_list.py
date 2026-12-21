@@ -32,7 +32,7 @@ MADE_STATES = {
     "half": ("做到一半", "上次沒有做完。按「繼續」，會接著做。"),
     "file_gone": ("Agent 設定不見了", "檔案被刪掉或改名了。請 Coding Agent 找回來。"),
     "broken": ("檔案寫錯", ""),
-    "other_space": ("還沒送出", "它在別的 Space。" + later("在這個 Space 再建立一個")),
+    "other_space": ("還沒送出", "它在別的 Space。建立後，這個 Space 會多一個新的。"),
     "not_sent": ("還沒送出", "Agent 設定寫好了，還沒有建立。"),
     "no_access": ("你的帳號看不到它", "請問組員，或換一個人聊。"),
     "gone": ("平台上找不到", "它可能被刪掉了。"),
@@ -60,6 +60,7 @@ CONNECTED_STATES = {
 EDIT, DELETE = ("修改", "edit"), ("刪除", "delete")
 BUTTONS = {
     "not_sent": [("看內容並建立", "send")],
+    "other_space": [("看內容並建立", "send")],
     "half": [("繼續", "send")],
     "half_deleted": [("繼續刪除", "delete"), ("接回去", "send")],
     "file_gone": [DELETE],
@@ -164,7 +165,8 @@ def from_files(place: Place, agents: dict | None, found: Found = Found()) -> lis
 def read_rows(place: Place, agents: dict | None) -> list[Row]:
     """The agents that this project made, sorted by file, and then the connected ones in the order of the 名單."""
     settings, records = agent_files.read_all(place.root), agent_files.read_records(place.root)
-    work = {item["file"]: item for item in agent_files.all_work(place) if isinstance(item.get("file"), str)}
+    work = {item["file"]: item for item in agent_files.all_work(place) if isinstance(item.get("file"), str)
+            and (agents is None or item.get("space_id") == agents["space_id"])}
     entries = agent_files.made_here(place.root, agents) if agents else {}
     rows = []
     for file in sorted({*settings, *records, *work}):
