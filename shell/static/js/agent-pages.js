@@ -37,14 +37,8 @@ function otherPages(ready){
       unnamed.default ? `現在問的是「${esc(unnamed.default)}」。` : "還沒有選要問誰。"}</p>
       ${ready ? `<button class="save ghost small" id="choose-unnamed" onclick="chooseForUnnamed()">${unnamed.default ? "改問別人" : "選一個"}</button>` : ""}</div>` : "")
     + (unclear ? `<div class="asks"><p>有 ${unclear.pages.length} 頁看不出問誰：${pageTitles(unclear.pages, "not clear")}。請把這句話貼給 Coding Agent：
-      <q>${esc(unclear.say)}</q></p><button class="save ghost small" onclick="copyPageText(this, SET.pages.unclear.say)">複製這句話</button></div>` : "")
+      <q>${esc(unclear.say)}</q></p><button class="save ghost small" onclick="copyForAgent(this, SET.pages.unclear.say)">複製這句話</button></div>` : "")
     + (unreadable.length ? `<p class="small">這些檔案超過 1 MB 或讀不到，所以沒有看：${unreadable.map(esc).join("、")}。</p>` : "");
-}
-
-async function copyPageText(button, text){
-  const label = button.textContent;
-  button.textContent = await copyText(text) ? "已複製" : "複製不了，請自己選取文字";
-  setTimeout(() => { button.textContent = label; }, 2000);
 }
 
 // 改問別人: only the default of agents.json changes.
