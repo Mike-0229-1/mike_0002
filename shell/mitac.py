@@ -538,12 +538,15 @@ def reply_items(lines: Iterator[str]) -> Iterator[dict]:
             continue
         if "error" in event:
             raise MitacError(f"Agent 回報錯誤：{event['error']}（{event.get('error_type')}）")
-        if display_mode not in ("display", "thinking"):
-            continue   # hide，或平台以後加的模式
+        hidden = display_mode not in ("display", "thinking")   # hide，或平台以後加的模式
         is_partial = bool(event.get("partial"))
         author = event.get("author") or ""
         calls.next_event()
         for part in (event.get("content") or {}).get("parts") or []:
+            if part.get("functionResponse"):   # 藏起來的結果也讓呼叫結束
+                calls.end(part["functionResponse"].get("id"), part["functionResponse"].get("name"))
+            if hidden:
+                continue
             item = _part_item(part, display_mode, skip_text=not is_partial and author in sent_partial)
             if item is None:
                 continue
@@ -553,8 +556,6 @@ def reply_items(lines: Iterator[str]) -> Iterator[dict]:
                 item = calls.complete(part["functionCall"].get("id"), author, item)
                 if item is None:
                     continue
-            elif part.get("functionResponse"):
-                calls.end(part["functionResponse"].get("id"))
             if "activity" in item:
                 if item == last_activity:
                     continue
@@ -568,7 +569,7 @@ class _Calls:
     """一則回覆裡還沒有結果的工具呼叫。同一次呼叫的事件少了名字或 tool_name 時，從這裡補。
 
     平台文件沒有寫 functionCall 有沒有 id。兩邊都有 id 時，只看 id。
-    不然就看：同一個 author、不在同一個事件裡，而且名字和 tool_name 沒有不同。
+    不然就看已經知道的 author、名字和 tool_name 有沒有不同。同一個事件裡的是不同的呼叫。
     """
 
     def __init__(self):
@@ -580,23 +581,26 @@ class _Calls:
 
     def complete(self, call_id, author: str, item: dict) -> dict | None:
         """補好的 tool_item()，或 None：還不知道工具的名字，所以什麼都不顯示。"""
-        new = {"id": call_id, "author": author, "tool": item["tool"], "tool_name": item.get("tool_name")}
-        call = next((old for old in reversed(self._open) if self._same(old, new)), None)
+        name, tool_name = item["tool"], item.get("tool_name")
+        tool = name or ("use_my_tool" if tool_name else "")   # tool_name 是 use_my_tool 的參數
+        call = next((call for call in reversed(self._open) if call["event"] != self._event
+                     and self._fits(call, call_id, author=author, tool=tool, tool_name=tool_name)), None)
         if call is None:
-            call = {}
+            call = {"id": None, "author": author, "tool": tool, "tool_name": None}
             self._open.append(call)
-        call.update({key: value or call.get(key) for key, value in new.items()}, event=self._event)
+        call.update(id=call_id or call["id"], tool=name or call["tool"] or tool,
+                    tool_name=tool_name or call["tool_name"], event=self._event)
         return tool_item(call["tool"], call["tool_name"]) if call["tool"] else None
 
-    def end(self, call_id) -> None:
-        """工具有結果了。沒有 id 時，不知道是哪一次，所以全部當作結束。"""
-        self._open = [call for call in self._open if call_id and call["id"] and call["id"] != call_id]
+    def end(self, call_id, name: str | None) -> None:
+        """工具有結果了，它的呼叫就結束。沒有 id 時看名字：同名的都結束。連名字也沒有時，全部結束。"""
+        self._open = [call for call in self._open if not self._fits(call, call_id, tool=name)]
 
-    def _same(self, old: dict, new: dict) -> bool:
-        if old["id"] and new["id"]:
-            return old["id"] == new["id"]
-        return (old["author"] == new["author"] and old["event"] != self._event
-                and all(not old[key] or not new[key] or old[key] == new[key] for key in ("tool", "tool_name")))
+    @staticmethod
+    def _fits(call: dict, call_id, **known) -> bool:
+        if call["id"] and call_id:
+            return call["id"] == call_id
+        return all(not value or not call[key] or call[key] == value for key, value in known.items())
 
 
 def _part_item(part: dict, display_mode: str, skip_text: bool) -> dict | None:

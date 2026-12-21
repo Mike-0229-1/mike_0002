@@ -119,11 +119,31 @@ def test_the_ids_tell_which_of_two_calls_a_late_event_completes(platform):  # no
                       activity("use_my_tool", "正在使用：登記點心"), {"done": True}]
 
 
+@pytest.mark.parametrize("ids", [({}, {}), ({"id": "c1"}, {"id": "c2"})])
+def test_a_tool_name_with_no_function_name_and_no_id_belongs_to_use_my_tool(platform, ids):  # noqa: F811
+    platform.lines = (call("use_my_tool", **ids[0]) + call("web_search", **ids[1])
+                      + event([{"functionCall": {"args": SNACK_ARGS}}]))
+
+    assert chat() == [activity("use_my_tool", "正在使用：我的工具"), {"activity": "tool", "tool": "web_search"},
+                      activity("use_my_tool", "正在使用：登記點心"), {"done": True}]
+
+
 ANSWER = {"functionResponse": {"name": "use_my_tool", "response": {"result": "好"}}}
+
+
+def test_the_result_of_another_tool_does_not_end_the_call(platform):  # noqa: F811
+    platform.lines = (call("use_my_tool", args=SNACK_ARGS) + call("web_search")
+                      + event([{"functionResponse": {"name": "web_search", "response": {}}}]) + call("use_my_tool"))
+
+    assert chat() == [activity("use_my_tool", "正在使用：登記點心"), {"activity": "tool", "tool": "web_search"},
+                      {"activity": "thinking"}, activity("use_my_tool", "正在使用：登記點心"), {"done": True}]
 
 
 @pytest.mark.parametrize("lines, between", [
     (call("use_my_tool", args=SNACK_ARGS) + event([ANSWER]) + call("use_my_tool"), [{"activity": "thinking"}]),
+    (call("use_my_tool", args=SNACK_ARGS) + event([ANSWER], mode="hide") + call("use_my_tool"), []),
+    (call("use_my_tool", args=SNACK_ARGS) + event([{"functionResponse": {"response": {}}}]) + call("use_my_tool"),
+     [{"activity": "thinking"}]),
     (call("use_my_tool", args=SNACK_ARGS, id="c1") + call("use_my_tool", id="c2"), []),
     (event([{"functionCall": {"name": "use_my_tool", "args": SNACK_ARGS}},
             {"functionCall": {"name": "use_my_tool"}}]), [])])
