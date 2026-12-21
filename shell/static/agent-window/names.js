@@ -35,9 +35,12 @@ const whichOne = one => one.agent_id === null ? {app_id: one.app_id} : {agent_id
 // After the work: the pages that still have the old name, and what the student gives to the Coding Agent.
 function renameParts(result){
   if (!result.rename) return {parts: [], buttons: []};
+  let backAgain;
   const copy = button("複製這句話", async () => {
-    copy.textContent = await copyText(result.rename.say) ? "已複製" : "複製不了，請自己選取文字";
-    setTimeout(() => { copy.textContent = "複製這句話"; }, 2000);
+    const copied = await copyText(result.rename.say);
+    clearTimeout(backAgain);   // of the click before
+    copy.textContent = copied ? "已複製" : "複製不了，請自己選取文字";
+    backAgain = setTimeout(() => { copy.textContent = "複製這句話"; }, 2000);
   }, "main");
   return {parts: [el("p", {}, result.rename.text), el("p", {class: "say"}, result.rename.say)], buttons: [copy]};
 }

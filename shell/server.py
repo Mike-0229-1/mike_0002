@@ -339,7 +339,8 @@ def pages_now() -> Found:
 
 def agents_snapshot() -> tuple:
     root, stamps = AGENTS_FILE.parent, {}
-    for path in (AGENTS_FILE, agent_files.chat_path(root), *(root / "agents").glob("*")):
+    # made-agents.json: a work that stopped half-way changes only this one, and its row has 繼續 then
+    for path in (AGENTS_FILE, agent_files.chat_path(root), agent_files.made_path(root), *(root / "agents").glob("*")):
         try:
             st = path.stat()
             stamps[str(path)] = (st.st_mtime_ns, st.st_size)
@@ -367,14 +368,25 @@ def check_project_files() -> int:
 
 async def watch_stage() -> None:
     global STAGE_LAST, DB_LAST, AGENTS_LAST
-    STAGE_LAST = await asyncio.to_thread(stage_snapshot)   # the start is version 0, no change
-    DB_LAST = await asyncio.to_thread(db_snapshot)
-    AGENTS_LAST = await asyncio.to_thread(agents_snapshot)
+    said: set[str] = set()
+
+    async def look(read, before=None):
+        """One failed look must not end the watcher, for example when a file goes away in this moment."""
+        try:
+            return await asyncio.to_thread(read)
+        except Exception as error:
+            text = f"{read.__name__}: {type(error).__name__}"
+            if text not in said:   # each second would fill the terminal
+                said.add(text)
+                print(f"\n  現在看不到檔案的改變，等一下再試（{text}）。")
+            return before
+    STAGE_LAST = await look(stage_snapshot, STAGE_LAST)   # the start is version 0, no change
+    DB_LAST = await look(db_snapshot)
+    AGENTS_LAST = await look(agents_snapshot)
     while True:
         await asyncio.sleep(POLL_SECONDS)
-        await asyncio.to_thread(check_stage)
-        await asyncio.to_thread(check_db)
-        await asyncio.to_thread(check_project_files)
+        for check in (check_stage, check_db, check_project_files):
+            await look(check)
 
 
 @asynccontextmanager
@@ -597,8 +609,17 @@ def check_project_agents(opened: bool = False, again: bool = False):
 
 
 def space_reads(client, space: int, opened: bool = False, again: bool = False) -> space_agents.KeptReads:
-    last = STATE.agents.work()["last"] if STATE.agents else None   # after a new work the platform can be different
-    return SPACE_MEMORY.reads(client, space, last, opened, again)
+    return SPACE_MEMORY.reads(client, space, last_work(), opened, again)
+
+
+def last_work() -> dict | None:
+    """After a new work of VCStage the platform can be different, so the kept answers do not count."""
+    return STATE.agents.work()["last"] if STATE.agents else None
+
+
+def read_space_again(client, space: int) -> space_agents.Space:
+    """The command list always asks the platform. 連線設定 then shows the same."""
+    return SPACE_MEMORY.refresh(client, space, last_work())
 
 
 def my_tool_titles() -> list[str] | None:
@@ -806,7 +827,7 @@ def start_agent_window(stage_port: int):
         old_project=old_project, login_ended=forget_login,
         pages=pages_now, is_answering=ANSWERING.is_busy, forget_old=forget_old_project)
     commands = agent_command.Commands(agents, agents_for_command, project_space, f"http://127.0.0.1:{stage_port}/",
-                                      mock=MOCK, before=copy_for_mock)
+                                      mock=MOCK, before=copy_for_mock, read_space=read_space_again)
     STATE.agent_window = STATE.commands = None
     try:
         # ROOT, not the copy of 模擬模式: the commands look for agent.key in the project
@@ -887,6 +908,8 @@ def set_partner(body: PartnerBody):
     with REPLY_LOCK:   # a message counts from its start, so its agent cannot change
         refuse_during_reply()
         agents = read_agents()
+        if not wanted and body.app_id is None:
+            refuse_without_app(agents, body.name)
         try:
             if wanted:
                 chosen = agents and agents["space_id"] == space and \
@@ -898,6 +921,14 @@ def set_partner(body: PartnerBody):
     if not chosen:
         raise ApiError(404, "這個專案沒有這個 agent 了。請再選一次。", "no_such_agent")
     return {"ok": True, "partner": {**chosen, "state": chat_partner.OK}}
+
+
+def refuse_without_app(agents: dict | None, name: str | None) -> None:
+    """No App: nobody can chat with this agent now, and the menu of the chat does not offer it."""
+    people = chat_partner.everyone(AGENTS_FILE.parent, agents) if agents else []
+    if any(one["name"] == name and one["app_id"] is None for one in people):
+        raise ApiError(409, f"「{name}」現在不能聊天。請到「連線設定」的第 2 步，看它要先做什麼。", "not_prepared")
+    raise ApiError(404, "這個專案沒有這個 agent 了。請再選一次。", "no_such_agent")
 
 
 def refuse_during_reply() -> None:

@@ -512,12 +512,18 @@ def test_the_tools_that_are_gone_have_a_name():
 @pytest.mark.parametrize("change", [{"default_llm_provider_id": None}, {"default_llm_model_name": ""}])
 def test_a_space_with_no_model_gets_no_post(project, platform, change):
     platform.space.update(change)
-    assert project.make()["code"] == "no_model"
+    help_now = {"space": "Space（2）", "unchanged": True, "button": "＋ 建立 agent"}
+    stopped = project.make()
+    assert (stopped["code"], stopped["retry"], stopped["no_model"]) == ("no_model", True, help_now)
     project.write_list(OLD_LIST)
-    assert project.agents.plan("create")["code"] == "no_model"
+    stopped = project.agents.plan("create")
+    assert (stopped["code"], stopped["retry"], stopped["no_model"]) == ("no_model", True, help_now)
     first = project.make()
+    assert first["no_model"] == {"space": "Space（2）", "unchanged": False, "button": "繼續"}
     assert (first["code"], platform.sent) == ("no_model", [])
     assert first["message"] == "這個 Space 還沒有設定模型，請告訴老師。Space 是「Space」，編號 2。"
+    again = go_on(project, first)
+    assert again["no_model"] == {"space": "Space（2）", "unchanged": True, "button": "繼續"}
     platform.space.update(default_llm_provider_id=5, default_llm_model_name="model")
     assert is_done(project, go_on(project, first))
 

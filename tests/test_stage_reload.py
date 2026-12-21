@@ -408,7 +408,8 @@ def test_a_change_of_the_agents_sends_only_a_number_and_no_reload(stage, browser
     events = Events(browser)
     events.next()
     changes = [server.AGENTS_FILE, server.AGENTS_FILE.parent / "agents" / "pirate.md",
-               server.AGENTS_FILE.parent / ".vcstage" / "chat.json"]
+               server.AGENTS_FILE.parent / ".vcstage" / "chat.json",
+               server.AGENTS_FILE.parent / ".vcstage" / "made-agents.json"]   # a half-done work changes only this one
     for path in changes:
         path.parent.mkdir(exist_ok=True)
         path.write_text("海盜店長", encoding="utf-8")
@@ -443,6 +444,24 @@ def test_vcstage_looks_for_changes_by_itself(stage, monkeypatch):
     with this_computer():   # it starts the watcher
         wait_for(lambda: server.AGENTS_LAST is not None)
         time.sleep(0.1)
+        number = server.AGENTS_VERSION
+        server.AGENTS_FILE.write_text("{}", encoding="utf-8")
+        wait_for(lambda: server.AGENTS_VERSION == number + 1)
+
+
+def test_one_failed_look_does_not_end_the_watcher(stage, monkeypatch):
+    monkeypatch.setattr(server, "POLL_SECONDS", 0.02)
+    monkeypatch.setattr(server, "AGENTS_LAST", None)
+    failed = []
+
+    def fail_two_times():
+        if len(failed) < 2:
+            failed.append(1)
+            raise PermissionError(13, "in use")
+    with this_computer():
+        wait_for(lambda: server.AGENTS_LAST is not None)
+        monkeypatch.setattr(server, "copy_for_mock", fail_two_times)
+        wait_for(lambda: len(failed) == 2)
         number = server.AGENTS_VERSION
         server.AGENTS_FILE.write_text("{}", encoding="utf-8")
         wait_for(lambda: server.AGENTS_VERSION == number + 1)

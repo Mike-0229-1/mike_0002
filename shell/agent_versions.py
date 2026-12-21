@@ -158,6 +158,6 @@ def write_as_it_is(desk: Desk, mine: Mine, settings: agent_files.Settings, agent
     record = {**old, "sent": {**old["sent"], **asdict(settings), "tools": old["sent"]["tools"]},
               "platform": texts_now(agent), "tool_names": left, "made_mcp_entry": old["made_mcp_entry"] and (bool(left) or not lost)}
     name = agent_names.listed_name(desk, record)
-    record, notes = agent_app.with_app(desk, record)
-    write_agent(desk.client, desk.place, mine.file, record)
+    record, notes, app_name = agent_app.with_app(desk, record)
+    write_agent(desk.client, desk.place, mine.file, record, app_name=app_name)
     return agent_names.with_reminder(desk, name, success(mine.file, record, notes))

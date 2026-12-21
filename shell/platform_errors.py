@@ -23,20 +23,28 @@ CHECK_USE, DELETE_AGENT = "檢查誰在用它", "刪除 agent"
 
 _URL = re.compile(r"(https?://)(?:[^\s/@\"'<>]*@)?([^\s?#\"'<>]*)(?:[?#][^\s\"'<>]*)?", re.I)
 _QUOTED = r"""\\+"[^"]*"|\\*"(?:\\.|[^"\\])*"?|\\*'(?:\\.|[^'\\])*'?"""
-_NAME = r"[\w-]{0,40}(?:key|token|secret|passwd|authorization|credential|金鑰|權杖)"
-_PASSWORD = r"[\w-]{0,40}(?:password|密碼)"
+_NAME = r"[\w-]{0,40}(?:key|token|secret|passwd|authorization|credential|sessionid|\bsid|金鑰|權杖)"
+_PASSWORD = r"[\w-]{0,40}(?:password|pwd|密碼)"
 _IS = r"""\\*["']?(?:\s+\w{1,20}){0,2}\s*(?:[:=：]|\bis\b|為|是)\s*"""
 _SECRETS = [
     re.compile(r"\b(?:Bearer|Basic)\s+[^\s\"',;]+", re.I),
     re.compile(r"\beyJ[\w-]{5,}(?:\.[\w-]*){0,4}"),                       # a JWT
-    re.compile(r"\b(?:sk-|AIza|gh[pousr]_|xox[a-z]-)[\w-]{6,}"),          # keys of the usual services
+    # keys of the usual services: models, clouds, git, chat. A short front is also a part of normal words
+    re.compile(r"\b(?:sk-|[spr]k_(?:live|test)_|AIza|gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-|ya29\.)[\w-]{6,}"),
+    re.compile(r"\b(?:(?:hf|gsk|npm|r8|ntn|dop_v1|lin_api)_|(?:xai|pplx|nvapi|tvly|pypi)-)(?=[a-z_-]*[0-9A-Z])[\w-]{16,}"),
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{12,}"),
     re.compile(r"[^\s\"'<>@:,;=()]{1,64}(?:@|%40)[\w-]+(?:\.[\w-]+)+"),   # an Email
 ]
 _NAMED = [
+    re.compile(rf"""(\b(?:set-)?cookies?\\*["']?\s*[:=：]\s*)(?:{_QUOTED}|[^\n]+)""", re.I),   # the names in it are also private
     re.compile(rf"({_PASSWORD}{_IS})(?:{_QUOTED}|[^\n]+)", re.I),         # a password can have spaces
     re.compile(rf"({_NAME}{_IS})(?:{_QUOTED}|[^\s,;&}}\]]+)", re.I),
     re.compile(rf"((?:{_NAME}|{_PASSWORD})\s+)(?:{_QUOTED}|(?=\S*\d)\S{{6,}})", re.I),   # token abc123
 ]
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+_LONG = re.compile(r"[A-Za-z0-9+_=-]{20,}")
+_WITH_SLASH = re.compile(r"(?<![\w/.:+=-])[A-Za-z0-9+/]{38,}={0,2}(?![\w/.+=-])")   # base64. An address has other signs too
+_PIECE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")   # a word, a short name in capitals or a number
 
 
 def details(step: str, status: int | None, body: bytes | None = None, error_type: str | None = None,
@@ -93,6 +101,23 @@ def item_text(item) -> str:
     return f"{place}：{item.get('msg') or ''}{kind}"
 
 
+def is_random(text: str, longest_piece: float) -> bool:
+    """Long, and made of very short pieces: aB3xQz9K. The words and the numbers in a name for people are longer."""
+    letters = re.sub(r"[^A-Za-z0-9]", "", text)
+    pieces = _PIECE.findall(text)
+    return len(letters) >= 20 and any(map(str.isdigit, letters)) and any(map(str.isalpha, letters)) \
+        and len(letters) / len(pieces) < longest_piece
+
+
+def hide_random(found: re.Match) -> str:
+    """A key with no known front. - and _ can be in it, but they also join the parts of a normal name."""
+    token = _UUID.sub("", found[0])
+    is_mixed = re.search("[a-z]", token) and re.search("[A-Z]", token)
+    is_key = any(is_random(part, 3.2 if len(part) < 28 else 4.2) for part in re.split(r"[^A-Za-z0-9]+", token)) \
+        or is_mixed and is_random(token, 2.5)
+    return HIDDEN if is_key else found[0]
+
+
 def hide(text: str, secrets: tuple[str | None, ...] = ()) -> str:
     """The text without Emails, passwords, tokens and keys, at most LONGEST characters."""
     if len(text) > READ_AT_MOST:   # and not the last word: it can be half a secret, which no rule finds
@@ -105,4 +130,6 @@ def hide(text: str, secrets: tuple[str | None, ...] = ()) -> str:
         text = pattern.sub(HIDDEN, text)
     for pattern in _NAMED:
         text = pattern.sub(rf"\1{HIDDEN}", text)
+    for pattern in (_WITH_SLASH, _LONG):
+        text = pattern.sub(hide_random, text)
     return text if len(text) <= LONGEST else text[:LONGEST - 1] + "…"

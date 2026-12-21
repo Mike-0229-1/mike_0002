@@ -58,7 +58,8 @@ class CannotAsk(PageQuestionError):
         written = None if need.unnamed else need.name
         bad = written is not None and agent_files.name_problem(written) is not None   # the page wrote it, so check it
         self.need = None if bad else need
-        named = need.name is not None and code != "no_list"
+        # The page wrote no name: it does not learn the one of the 預設 agent. The right side shows it.
+        named = written is not None and code != "no_list"
         super().__init__(code, BAD_NAME if bad else f"現在問不到「{need.name}」。請看右邊的說明。" if named else None)
 
 

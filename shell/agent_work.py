@@ -58,7 +58,7 @@ MESSAGES = {
     "half_deleted": "沒有刪掉，但是它現在不能聊天。請按「繼續刪除」，或按「接回去」。",
 }
 # The student can press again with no other step first.
-RETRY = {"busy", "model_unknown", "agent_unhealthy", "too_many", "network", "not_sure", "platform_error",
+RETRY = {"busy", "no_model", "model_unknown", "agent_unhealthy", "too_many", "network", "not_sure", "platform_error",
          "not_written", "not_applied", "tools_stuck", "tools_unreachable", "old_project", "chat_running", "cannot_tell"}
 # The student must choose something else first, so another window comes (project_agents.plan_of).
 CHOOSE_FIRST = {"first_change", "gone", "other_agent"}
@@ -69,17 +69,18 @@ class Stop(Exception):
 
     def __init__(self, code: str, message: str | None = None, details: dict | None = None,
                  fields: dict[str, str] | None = None, saved: bool = False, reason: str | None = None,
-                 plan: Plan | None = None):
+                 plan: Plan | None = None, more: dict | None = None):
         """saved: the words of the student are in the project already, so only 再試一次 is left to do.
         reason: the message without what the row of the agent says anyway.
-        plan: what the student sees next, to choose between two versions."""
+        plan: what the student sees next, to choose between two versions.
+        more: other fields of the result."""
         super().__init__(message or MESSAGES[code])
         self.code, self.details, self.fields, self.saved, self.reason = code, details, fields, saved, reason
-        self.plan = plan
+        self.plan, self.more = plan, more or {}
 
     def result(self, file: str | None) -> dict:
         return {"ok": False, "code": self.code, "message": str(self), "details": self.details,
-                "retry": self.saved or self.code in RETRY, "file": file,
+                "retry": self.saved or self.code in RETRY, "file": file, **self.more,
                 **({"fields": self.fields} if self.fields else {}),
                 **({"saved": True, "reason": self.reason} if self.saved else {})}
 
@@ -302,7 +303,9 @@ def default_model(client: MitacClient, space_id: int) -> tuple[int, str]:
     provider, model = space.get("default_llm_provider_id"), space.get("default_llm_model_name")
     if not provider or not model:
         name = f"是「{space['name']}」，編號 {space_id}" if space.get("name") else f"的編號是 {space_id}"
-        raise Stop("no_model", f"{MESSAGES['no_model']}Space {name}。")   # the student tells it to the teacher
+        title = f"{space['name']}（{space_id}）" if space.get("name") else f"編號 {space_id}"
+        raise Stop("no_model", f"{MESSAGES['no_model']}Space {name}。",   # the student tells it to the teacher
+                   more={"no_model": {"space": title}})
     return provider, model
 
 
@@ -310,22 +313,22 @@ def default_model(client: MitacClient, space_id: int) -> tuple[int, str]:
 
 
 def write_agent(client: MitacClient, place: Place, file: str, record: dict, replaces: dict | None = None,
-                agreed: str = "") -> None:
+                agreed: str = "", app_name: str | None = None) -> None:
     """The files, and then the work is done. The work goes last: until then the next press writes the rest."""
-    write_files(client, place, file, record, replaces, agreed)
+    write_files(client, place, file, record, replaces, agreed, app_name)
     agent_files.remove_work(place, file, record["space_id"])
 
 
 def write_files(client: MitacClient, place: Place, file: str, record: dict, replaces: dict | None = None,
-                agreed: str = "") -> None:
+                agreed: str = "", app_name: str | None = None) -> None:
     """The 建立記錄, the agent 名單 and made-agents.json. replaces: the numbers of the agent that a new one takes the
-    place of. Its entry in the 名單 becomes the one of the new agent. agreed: see with_agent()."""
+    place of. Its entry in the 名單 becomes the one of the new agent. agreed and app_name: see with_agent()."""
     root = place.root
     parents = parents_of(client, record["space_id"], agent_list.load(root / "agents.json"))
     # git can bring another 建立記錄 during the work. The entry of that agent is also the one of this file.
     before = [one for one in (replaces, agent_files.read_record(root, file)) if one]
     agent_files.write_record(root, file, record)
-    agent_list.update(root / "agents.json", lambda agents: with_agent(agents, record, parents, before, agreed))
+    agent_list.update(root / "agents.json", lambda agents: with_agent(agents, record, parents, before, agreed, app_name))
     agent_files.put_made(place, file, record)
 
 
@@ -349,14 +352,17 @@ def parents_of(client: MitacClient, space_id: int, agents: dict | None) -> dict[
 
 
 def with_agent(agents: dict | None, record: dict, parents: dict[int, dict], before: Iterable[dict] = (),
-               agreed: str = "") -> dict:
+               agreed: str = "", app_name: str | None = None) -> dict:
     """The agent 名單 with the agent of the record. Only the first agent of a new 名單 is also the default.
 
     After 改名 the old name becomes one of its other names, and the default follows. The name is no other name of
     another agent any more: agent_names.check() asked the student before the work.
     before: the numbers of the agents whose entry the new one takes over. agreed: agent_list.key_of() of the connected
-    agent that a new one takes the place of. Without it, a name that another agent has is a Stop."""
+    agent that a new one takes the place of. Without it, a name that another agent has is a Stop.
+    app_name: of the App on the platform. The 建立記錄 has only the name of the App that VCStage made (agent_app.py)."""
     new = agent_files.list_entry(record)
+    if app_name:
+        new["app_name"] = app_name
     name = new["name"]
     if agents is None:
         return {"space_id": record["space_id"], "default": name, "agents": [new]}
@@ -376,6 +382,8 @@ def with_agent(agents: dict | None, record: dict, parents: dict[int, dict], befo
     entries = [entry if number == mine else agent_list.without_name(entry, name) for number, entry in enumerate(entries)]
     if mine is not None:
         old = entries[mine]
+        if not app_name and old["app_id"] == new["app_id"]:
+            new["app_name"] = old["app_name"]
         others = [old["name"], *old.get("other_names", []), *(there or {}).get("other_names", [])]
         entries[mine] = agent_list.with_other_names({**old, **new}, others)
         if default == old["name"]:

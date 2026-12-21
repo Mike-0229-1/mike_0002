@@ -119,9 +119,32 @@ def test_without_a_login_it_does_not_open(made, monkeypatch):
 
 def test_a_space_without_a_model_stops_before_the_student_types(made, platform):
     platform.space["default_llm_model_name"] = None
-    assert made.nothing_changed(made.plan)["code"] == "no_model"
+    stopped = made.nothing_changed(made.plan)
+    assert (stopped["code"], stopped["no_model"]) == (
+        "no_model", {"space": "Space（2）", "unchanged": True, "button": "修改"})
     made.agent.update(provider_id=9, model_name="mine")   # the agent has its own
     assert made.plan()["ok"]
+
+
+def test_a_space_that_loses_its_model_says_what_to_do_later(made, platform):
+    plan = made.plan()
+    platform.space["default_llm_model_name"] = None
+    result = made.save(plan, **NEW)
+    assert made.is_saved_but_not_updated(result, "no_model")
+    assert result["no_model"] == {"space": "Space（2）", "unchanged": False, "button": "再試一次"}
+
+
+@pytest.mark.parametrize("waiting, button", [(False, "看差別並更新"), (True, "接上工具")])
+def test_an_update_without_a_model_leaves_the_file_as_it_is(made, platform, waiting, button):
+    path = agent_files.record_path(made.project.root, made.file)
+    path.write_text(json.dumps({**made.record, "tools_waiting": waiting}), encoding="utf-8")
+    made.write(**NEW)
+    assert row(check=False)["buttons"][0]["text"] == button
+    plan = made.project.plan("send", made.file)
+    platform.space["default_llm_model_name"] = None
+    result = made.nothing_changed(lambda: made.project.answer(plan, "send"))
+    assert (result["code"], result["retry"], result["kind"]) == ("no_model", True, "update")
+    assert result["no_model"] == {"space": "Space（2）", "unchanged": True, "button": button}
 
 
 # --- 儲存

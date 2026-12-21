@@ -91,9 +91,11 @@ function goToLogin(){
 }
 
 async function copyForAgent(button, text){
-  const label = button.textContent;
-  button.textContent = await copyText(text) ? "已複製" : "複製不了，請自己選取文字";
-  setTimeout(() => { button.textContent = label; }, 2000);
+  const label = button.dataset.label ??= button.textContent;   // a second click comes while the button says 已複製
+  const copied = await copyText(text);
+  clearTimeout(button.backAgain);
+  button.textContent = copied ? "已複製" : "複製不了，請自己選取文字";
+  button.backAgain = setTimeout(() => { button.textContent = label; }, 2000);
 }
 
 function renderProjectAgents(){

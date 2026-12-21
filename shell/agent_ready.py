@@ -10,14 +10,13 @@ from __future__ import annotations
 from typing import Callable
 
 from . import agent_files, space_agents
-from .agent_steps import LOOK_AGAIN_SECONDS, NO_ANSWER, Steps, platform_name
+from .agent_steps import LOOK_AGAIN_SECONDS, NAME_FRONT, NO_ANSWER, Steps, platform_name, prepared_text
 from .agent_work import Desk, Plan, Stop, stops
 from .chat_partner import same_agent
 from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError, TooManyError
 from .platform_errors import ATTACH, MAKE_APP
 
 CANNOT = "平台不讓 VCStage 準備它。請到 Agent Builder 幫它準備好，再回來選它。"
-NAME_FRONT = 40   # characters of the name of the agent in the name of its App
 
 
 def plan(desk: Desk, agents: dict, agent_id: int, name: str | None, connect: Callable[..., dict]) -> Plan:
@@ -92,9 +91,15 @@ def attach(desk: Desk, record: dict, app: dict) -> None:
                      "app_id": app["id"], "app_name": app["name"]}, set())._attach()
 
 
+def made_app(desk: Desk, work: dict) -> int | None:
+    """The App that this half-done 準備好 or 修好它 made, or None. It only reads. Stop: nobody can tell."""
+    number = work.get("app_id")
+    return Preparing(desk, work, set())._find_app() if number is None and work.get("app_asked") else number
+
+
 class Preparing(Steps):
     def __init__(self, desk: Desk, work: dict, known: set[int]):
-        super().__init__(desk.place, desk.client, work, desk.sleep, f"VCStage 為 {work['platform_name']} 準備的")
+        super().__init__(desk.place, desk.client, work, desk.sleep, prepared_text(work["platform_name"]))
         self._known = known   # the Apps of the 名單 come first
         self.notes: list[str] = []
 
@@ -134,7 +139,20 @@ class Preparing(Steps):
     def _parent_of(self, app_id: int) -> int | None:
         return self._client.get_app(self._space, app_id, MAKE_APP).get("parent_agent_id")
 
+    def _make_app(self) -> None:
+        """Somebody can use the App of an interrupted work for another agent. Then it stays, and this work makes a new one."""
+        number = self._work.get("app_id")
+        try:
+            is_taken = number is not None and self._parent_of(number) not in (None, self._work["agent_id"])
+        except NotFoundError:
+            is_taken = False
+        if is_taken:
+            self._save(app_id=None, app_name=self._new_name(), app_asked=False)
+        super()._make_app()
+
     def _attach(self) -> None:
+        if self._is_attached():   # it stops when another agent has the App
+            return
         try:
             self._client.attach_agent(self._space, self._work["app_id"], self._work["agent_id"])
         except NO_ANSWER as error:

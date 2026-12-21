@@ -116,8 +116,8 @@ def update(desk: Desk, file: str, record: dict, settings: Settings, agent: dict)
     record = {**record, "sent": {**record["sent"], **asdict(settings)}, "platform": texts_now(after)}
     tools = send_tools(desk, file, record, agent, found) if found else Sent({})
     name = agent_names.listed_name(desk, record)
-    record, app_notes = agent_app.with_app(desk, {**record, **tools.fields})
-    write_agent(client, desk.place, file, record)
+    record, app_notes, app_name = agent_app.with_app(desk, {**record, **tools.fields})
+    write_agent(client, desk.place, file, record, app_name=app_name)
     return agent_names.with_reminder(desk, name, success(file, record, notes + tools.notes + app_notes, tools.details))
 
 
@@ -180,7 +180,7 @@ def not_updated(stop: Stop) -> Stop:
     reason = "登入過期了，請再登入。" if stop.code in ("login_ended", "not_logged_in") else str(stop)
     code = "login_ended" if stop.code == "not_logged_in" else stop.code
     message = reason if code == "not_written" else f"已經存進專案，但是還沒更新到 Agent Builder：{reason}"
-    return Stop(code, message, stop.details, saved=True, reason=reason)
+    return Stop(code, message, stop.details, saved=True, reason=reason, more=stop.more)
 
 
 def plan_retry(desk: Desk, mine: Mine) -> Plan:

@@ -1,8 +1,9 @@
 """The 聊天對象: the one agent that the chat on the right talks to (docs/design/make-agent.md, section 11.5).
 
 The choice is in .vcstage/chat.json, for one account and one Space. It never changes agents.json, so the pages keep
-their agents. VCStage never changes the choice by itself: when the agent is gone, the student chooses another one.
-Only 重新建立 moves it: the student made the new agent in the place of the old one (follow).
+their agents. When the agent is gone, the student chooses another one. VCStage moves the choice only after 重新建立 and
+建立新的 (agent_again.py): there the student made the new agent in the place of the old one (follow). After 建立自己的
+the chat stays with the old one.
 This module knows nothing about HTTP and never asks the platform.
 """
 
@@ -85,7 +86,7 @@ def first_partner(agents: dict, people: list[dict], rows: Callable[[], list[dict
 
 
 def follow(place: agent_files.Place, old: dict, record: dict) -> None:
-    """重新建立 made a new agent in the place of old, which is gone. The chat with old goes on with the new one."""
+    """重新建立 or 建立新的 made a new agent in the place of old, which is gone. The chat with old goes on with the new one."""
     with LOCK:
         chosen = agent_files.read_chat(place, record["space_id"]) if is_known(place) else None
         if chosen and same_agent(chosen, old):

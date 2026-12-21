@@ -6,6 +6,7 @@ on the platform, so a step after an interruption first looks for what an earlier
 
 from __future__ import annotations
 
+import re
 import secrets
 import string
 from typing import Callable
@@ -21,8 +22,36 @@ NAME_TRIES = 4             # the first name on the platform, and at most 3 other
 NO_ANSWER = (NetworkError, BadAnswerError)   # nobody knows if the platform did it
 
 
+RANDOM_END = re.compile(r"_(?=[a-z]*[0-9])[a-z0-9]{8}\Z")   # of platform_name()
+NAME_FRONT = 40   # characters of the name of the agent in the name of its App
+
+
 def platform_name(front: str) -> str:
-    return f"{front}_" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(8))
+    """The end always has a digit, so it never looks like a word that a person wrote."""
+    while True:
+        name = f"{front}_" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(8))
+        if RANDOM_END.search(name):
+            return name
+
+
+def made_names(record: dict) -> set[str]:
+    """The names of the Apps that VCStage made for the agent of a 建立記錄 or of half-done work. Another App is not
+    certain, and nobody deletes it or gives it another agent. An older VCStage could write the name of an App of the
+    student into app_name, so that name must also look like one of VCStage."""
+    first, name = record["platform_name"], record.get("app_name") or ""
+    front = RANDOM_END.sub("", first) + "_"   # the name of the file. 重新建立 can keep the App of the agent before
+    return {first, name} if name.startswith(front[:NAME_FRONT]) and RANDOM_END.search(name) else {first}
+
+
+def prepared_text(name: str) -> str:
+    """The description of an App that VCStage made for an agent that was there already."""
+    return f"VCStage 為 {name} 準備的"
+
+
+def is_prepared_for(record: dict, app: dict) -> bool:
+    """Did 準備好 or 修好它 make this App for the agent of the 建立記錄? Also the one of a member."""
+    return app["name"].startswith(record["platform_name"][:NAME_FRONT] + "_") and bool(RANDOM_END.search(app["name"])) \
+        and same_text(app.get("description") or "", prepared_text(record["platform_name"]))
 
 
 def is_refusal(error: MitacError) -> bool:

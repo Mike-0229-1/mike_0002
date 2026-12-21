@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 import requests
-from clients import another_computer
+from clients import another_computer, this_computer
 from window_project import FIELDS, folder, listed, platform, project  # noqa: F401 (fixtures)
 
 from shell import agent, agent_command, agent_files, mock, server
@@ -468,6 +468,21 @@ def test_list_has_the_agents_without_personality_and_tools(student, teacher):
     mine = next(one for one in answer["agents"] if one["agent_id"] == made["id"])
     assert (mine["name"], mine["made_here"], mine["used_as"]) == ("海盜店長", True, "海盜店長")
     assert PERSONALITY not in text and FIELDS["personality"] not in text and "mcp" not in text
+
+
+def test_list_also_makes_the_list_of_the_student_new(student, platform, teacher):
+    student.made()
+
+    def names(check=""):
+        answer = this_computer().get("/api/project-agents" + check).json()
+        return [one["name"] for one in answer["space"]["agents"]]
+    assert names("/check") == ["quiz_teacher"]
+    platform.agents[89] = {**teacher, "id": 89, "name": "new_one"}
+    assert "new_one" not in names("/check")   # VCStage keeps the answers for 60 seconds
+    assert student("list", "quiz")[0] == 0
+    assert "new_one" in names() and "new_one" in names("/check")
+    platform.failures["GET", "/agents"] = (500, {})
+    assert student("list")[0] == 1 and "new_one" in names()   # a failure does not take the last answer away
 
 
 def test_list_finds_words_and_gives_at_most_100(student, platform, teacher):
