@@ -5,9 +5,10 @@ It sends only the tools of the settings that were sent last. A file that changed
 
 from __future__ import annotations
 
+from .agent_compare import was_changed
 from .agent_tools import find_tools
-from .agent_update import find_mine, read_platform, send_tools, was_changed
-from .agent_work import Desk, Plan, not_ready_yet, stops, success, write_agent
+from .agent_update import find_mine, read_mine, send_tools
+from .agent_work import Desk, Plan, Stop, stops, success, write_agent
 
 
 def plan(desk: Desk, file: str) -> Plan:
@@ -21,11 +22,12 @@ def plan(desk: Desk, file: str) -> Plan:
 def connect(desk: Desk, file: str) -> dict:
     """tools_waiting in the result: the tools are still not there, and the notes say why."""
     mine = find_mine(desk, file)
-    client, record = desk.client, mine.record
-    with stops(client, record["space_id"]):
-        agent = read_platform(client, record)
-        if was_changed(agent, record, mine.settings):
-            raise not_ready_yet("平台上的內容改過了，看差別再選")
+    client = desk.client
+    with stops(client, mine.record["space_id"]):
+        mine, agent = read_mine(desk, mine)
+        record = mine.record
+        if was_changed(agent, record, mine.settings, mine.work):
+            raise Stop("platform_moved")
         found = find_tools(client, record["space_id"], record["sent"]["tools"], record["mcp_id"])
         tools = send_tools(desk, file, record, agent, found)
         record = {**record, **tools.fields}

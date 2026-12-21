@@ -5,12 +5,14 @@
 // The backend gives a plan: which window to show, and a plan_id. send() answers it with the choice of the student.
 // Each window has its own file. It puts itself in WINDOWS under the name that plan.window has:
 //   prepare(plan, before)   optional: make the form. before: what kept() had. A text is why the window cannot open
-//   open(failure)           show it. failure: the result that did not work, when the words can still change
+//   open(failure, why)      show it. failure: the result that did not work, when the words can still change.
+//                           why: something changed since the last window, so the student looks again
 //   done(result)            show that it worked
 //   heading()               the title before and during the work
 //   go, working             the text of the main button, and what the window says during the work
 //   cannot                  the title when there is no plan
 //   showsForm               optional: the form stays under a failure after the words are saved
+//   wide, stays             optional: a wide window, and one that stays open after a failure with no 再試一次
 //   sameAs(plan)            optional: the plan was too old. Can the same press answer this new plan?
 //   failed()                optional: the title when the work did not end
 
@@ -33,6 +35,7 @@ let file = FILE;      // the Agent 設定 of this work, when it is written
 let saved = false;    // the words are in the project, so only 再試一次 is left
 let name = "";
 let working = false;
+let sender = null;    // the window of the last press: it shows that it worked, also after F5
 let shown = null;     // the arguments of the last show(), to come back from the question
 let asking = false;
 let lost = false;     // VCStage did not answer, so the work can still run
@@ -55,7 +58,7 @@ function button(label, onclick, kind = "ghost"){   // kind: ghost, main or dange
 function show(title, parts, buttons, {hint = "", focus = null, role = "dialog"} = {}){
   if (role === "dialog") shown = [title, parts, buttons, {hint, focus}];
   WIN.setAttribute("role", role);
-  WIN.classList.toggle("wide", !!form && parts.includes(form.element));
+  WIN.classList.toggle("wide", role === "dialog" && (!!current && !!current.wide || !!form && parts.includes(form.element)));
   const tiny = el("p", {id: "hint", role: "status"}, hint);
   const mock = MOCK ? [el("p", {class: "mock"}, "模擬模式：不會真的建立，也不會改檔案。")] : [];
   WIN.replaceChildren(el("h1", {id: "title"}, title), ...mock, ...parts, el("div", {class: "foot"}, tiny, ...buttons));
@@ -68,6 +71,7 @@ const main = text => el("p", {class: "main"}, text);
 function askClose(){
   if (working) return;   // the work goes on, and the student sees how it ends
   if (asking) return goBack();
+  if (EDITED && isTyping() && current !== WINDOWS.edit) return backToEdit();
   if (!form || saved || !form.changed()) return leave();
   asking = true;
   const back = button("回去繼續改", goBack);
@@ -85,9 +89,10 @@ function goBack(){
 async function send(body){
   if (lost && await foundLost()) return;
   pressed = body;
+  sender = current;
   request = Date.now().toString(36) + Math.random().toString(36).slice(2);
   sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED, which, request, name, fields: body.fields || kept().fields,
-    space_id: body.space_id ?? kept().space_id, from: PLAN.fields || kept().from, window: windowName()}));
+    space_id: body.space_id ?? kept().space_id, from: (isTyping() && EDITED || PLAN).fields || kept().from, window: windowName(current)}));
   showWorking();
   finish(await ask("POST", "/window/answer", {...body, plan_id: PLAN.plan_id, request}));
 }
@@ -101,7 +106,7 @@ async function foundLost(){
   return lost || !!now.request;
 }
 
-const windowName = () => Object.keys(WINDOWS).find(key => WINDOWS[key] === current);
+const windowName = one => Object.keys(WINDOWS).find(key => WINDOWS[key] === one);
 
 function kept(){
   const found = JSON.parse(sessionStorage.getItem(KEEP) || "{}");
@@ -114,7 +119,7 @@ function showWorking(){
   if (form) form.lock(true);
   const buttons = [button("取消", askClose), button(current.go, () => {}, "main")];
   for (const one of buttons) one.disabled = true;
-  show(current.heading(), form && (!saved || current.showsForm) ? [form.element] : [], buttons, {hint: current.working});
+  show(current.heading(), form && !current.wide && (!saved || current.showsForm) ? [form.element] : [], buttons, {hint: current.working});
 }
 
 const askPlan = (what, agent) => ask("POST", "/window/plan", {do: what, file: agent, ...which});
@@ -144,11 +149,13 @@ async function renew(){
   const plan = await askPlan(DO, FILE);
   if (!plan.ok) return finish(plan);
   if (DO === "connect" && !(current === WINDOWS[plan.window] && current.sameAs(plan))) return startAgain();   // ask again
-  if (!current.sameAs || !current.sameAs(plan))
-    return finish({ok: false, code: "not_ready_yet", retry: false, details: null, file: null,
-                   message: "檔案剛剛也改過。這個還沒做好：看差別再選。什麼都沒有改。"});
-  PLAN = plan;
-  send(pressed);
+  if (current.sameAs && current.sameAs(plan)){
+    PLAN = plan;
+    return send(pressed);
+  }
+  working = false;
+  if (form) form.lock(false);
+  openPlan(plan, "這個視窗開太久了，內容已經改過。請再看一次。");
 }
 
 const lookFor = name => ask("GET", "/window/work" + (name ? "?request=" + encodeURIComponent(name) : ""));
@@ -184,11 +191,12 @@ function finish(result){
   if (result.file) file = result.file;
   if (result.saved || DO === "create" && result.file) saved = true;
   if (!lost){
-    sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, asked: ASKED, which, name, window: windowName(), result}));
+    sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, asked: ASKED, which, name, window: windowName(sender || current), result}));
     tell("done");   // the list in VCStage can be different now, also after a failure
   }
-  if (result.ok) return current.done(result);
-  if (form && !saved) return current.open(result);
+  if (result.ok) return (sender || current).done(result);
+  if (result.plan) return openPlan(result.plan, result.message);
+  if (isTyping() || PLAN && current.stays && !result.retry) return current.open(result);
   showFailure(result, saved || DO === "send" ? goOn : startAgain);
 }
 
@@ -232,9 +240,9 @@ function startAgain(){
   begin();
 }
 
-function openWindow(before){
+function openWindow(before, why){
   const problem = current.prepare && current.prepare(PLAN, before);
-  return problem ? showFailure({message: problem, retry: true}, startAgain) : current.open(null);
+  return problem ? showFailure({message: problem, retry: true}, startAgain) : current.open(null, why);
 }
 
 async function begin(){
@@ -246,6 +254,7 @@ async function begin(){
   show("請等一下…", [], [button("取消", askClose)]);
   const plan = await askPlan(DO, FILE);
   request = before.request || null;
+  sender = WINDOWS[before.window] || null;
   const now = before.result ? null : await lookFor(request);
   if (now && now.code === LOST) return showFailure(now, startAgain);
   if (plan.ok){
@@ -269,7 +278,7 @@ document.addEventListener("keydown", event => {
     askClose();
   }
   if (event.key !== "Tab") return;
-  const stops = [...WIN.querySelectorAll("input, textarea, select, button, summary")].filter(one => !one.disabled);
+  const stops = [...WIN.querySelectorAll("input, textarea, select, button, summary, [tabindex='0']")].filter(one => !one.disabled);
   const at = document.activeElement, end = event.shiftKey ? stops[0] : stops.at(-1);
   if (stops.length && at !== end && WIN.contains(at) && at !== WIN) return;
   event.preventDefault();

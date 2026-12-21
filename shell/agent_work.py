@@ -7,7 +7,7 @@ project_agents.py calls it. This module knows nothing about HTTP entries or .env
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -32,6 +32,8 @@ MESSAGES = {
     "network": "連不到 Agent Builder。請檢查網路，再按一次。",
     "not_sure": "連線斷了，不知道平台有沒有做完。請等一下再按一次，VCStage 會先檢查。",
     "not_applied": "平台說收到了，但是內容沒有變。請等一下再按一次。",
+    "file_changed": "Agent 設定剛剛改過了，所以沒有送出。請再看一次。",
+    "platform_moved": "平台上的內容剛剛改過了，所以沒有送出。請再看一次。",
     "plan_old": "這個視窗開太久了。請再看一次。",
     "not_yours": "它是別的地方做的，所以這裡不能改，也不能刪。要改請到 Agent Builder。",
     "need_auth": "「vans-mcp 全部」要先授權，所以什麼都沒有送。請先做第 3 步授權，或改選「我的工具」。",
@@ -47,11 +49,14 @@ class Stop(Exception):
     """The work stops here. The student sees the message, and can open the details."""
 
     def __init__(self, code: str, message: str | None = None, details: dict | None = None,
-                 fields: dict[str, str] | None = None, saved: bool = False, reason: str | None = None):
+                 fields: dict[str, str] | None = None, saved: bool = False, reason: str | None = None,
+                 plan: Plan | None = None):
         """saved: the words of the student are in the project already, so only 再試一次 is left to do.
-        reason: the message without what the row of the agent says anyway."""
+        reason: the message without what the row of the agent says anyway.
+        plan: what the student sees next, to choose between two versions."""
         super().__init__(message or MESSAGES[code])
         self.code, self.details, self.fields, self.saved, self.reason = code, details, fields, saved, reason
+        self.plan = plan
 
     def result(self, file: str | None) -> dict:
         return {"ok": False, "code": self.code, "message": str(self), "details": self.details,
@@ -220,6 +225,24 @@ def settings_from(fields: dict) -> Settings:
     if wrong:
         raise Stop("fields_wrong", fields=wrong)
     return settings
+
+
+def with_chosen_tools(settings: Settings, given: dict) -> Settings:
+    """The settings of a file, with the 工具 that the student chose in the window that showed it."""
+    chosen = replace(settings, tools=(given.get("fields") or {}).get("tools") or settings.tools)
+    wrong = agent_files.problems(chosen)
+    if wrong:
+        raise Stop("fields_wrong", fields=wrong)
+    return chosen
+
+
+def write_tools(desk: Desk, file: str, seen, settings: Settings) -> None:
+    """Put the chosen 工具 into the file. seen: its version and its settings from before."""
+    if settings.tools != seen.settings.tools:
+        try:
+            agent_files.change_tools(desk.root, file, settings.tools, seen.version)
+        except agent_files.FileChanged:
+            raise Stop("file_changed")
 
 
 def success(file: str, record: dict, notes: list[str], details: dict | None = None) -> dict:

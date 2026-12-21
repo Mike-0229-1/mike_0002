@@ -29,8 +29,8 @@ WINDOWS.edit = {
          {hint: hint(), focus: wrong || (failure && !go.disabled ? go : form.first)});
   },
 
-  // The file is as the student saw it, or as the student typed it.
-  sameAs: plan => sameFields(plan.fields, PLAN.fields) || sameFields(plan.fields, form.fields()),
+  // The file is as the student saw it, or as the student typed it, and nobody changed the platform.
+  sameAs: plan => plan.window === "edit" && (sameFields(plan.fields, PLAN.fields) || sameFields(plan.fields, form.fields())),
 
   done(result){
     const close = button("關閉", () => leave());
