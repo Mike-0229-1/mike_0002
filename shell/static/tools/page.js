@@ -35,7 +35,7 @@ function show(){
   document.getElementById("tool").hidden = !tool;
   if (now === SHOWN) return;   // the change was in another tool: keep the scroll and the selection
   SHOWN = now;
-  if (tool){ showAgentSide(tool); showCodeSide(tool); }
+  if (tool){ showAgentSide(tool); showCodeSide(tool); updateTry(); }
 }
 
 function showList(){
