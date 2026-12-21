@@ -1,4 +1,5 @@
 """The agent 名單: the Remote Agents that this project can use, in agents.json (docs/adr/0008, docs/design/page-question.md).
+The list can be empty, and it can have no 預設 agent: "" (docs/design/make-agent.md, section 2.5).
 
 This module reads, checks and writes the file, and it knows nothing about HTTP or .env.
 Read the file again for each use: a git pull can change it while VCStage runs.
@@ -7,15 +8,17 @@ The file is in git. It never holds an Email, a password, a token or the address 
 
 from __future__ import annotations
 
+import copy
 import itertools
 import json
 import os
 import threading
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, NamedTuple
 
 FIELDS = ("name", "purpose", "app_id", "app_name")   # of one agent; VCStage keeps all other fields
+AGENT_FIELDS = ("agent_id", "agent_name")   # the agent of the App. An old list does not have them
 SAVE_LOCK = threading.Lock()   # one save at a time
 FILE_LOCK = threading.Lock()   # only for the moment of one read or one replace: on Windows they refuse each other
 RETRY_SECONDS = (0.02, 0.05, 0.1, 0.2)   # the waits while another program, such as git or an editor, has the file
@@ -29,6 +32,15 @@ class BrokenFile(BadList):
     """agents.json is there, but it cannot be used."""
 
 
+class SpaceStays(BadList):
+    """This project made an agent of the list, so 儲存 cannot take another Space yet."""
+
+
+class Saved(NamedTuple):
+    backup: Path | None   # where the broken file is now
+    kept: list[str]       # the agents that this project made, and that the student wanted to change or take out
+
+
 def with_file(action: Callable):
     """Read or replace a file, such as agents.json. It tries again for a short time when another program has the file."""
     for seconds in (*RETRY_SECONDS, None):
@@ -39,6 +51,17 @@ def with_file(action: Callable):
             if seconds is None:
                 raise
         time.sleep(seconds)
+
+
+def replace_file(path: Path, data: bytes) -> None:
+    """Write the whole file. It writes a second file first: a crash in the middle must not leave half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".tmp")
+    try:
+        part.write_bytes(data)
+        with_file(lambda: os.replace(part, path))
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def load(path: Path) -> dict | None:
@@ -64,12 +87,32 @@ def load(path: Path) -> dict | None:
         raise BrokenFile(str(error))
 
 
-def save(path: Path, space_id: int, default: str, agents: list[dict], rebuild: bool = False) -> Path | None:
+def update(path: Path, change: Callable[[dict | None], dict]) -> dict:
+    """Read, change and write the agent 名單 with no other save between. It gives the new list.
+
+    change gets a copy of the list, or None when there is no file, and gives back the whole new list. Change only
+    your own entry. BrokenFile when the file is broken, BadList when the new list is wrong: then nothing changes."""
+    with SAVE_LOCK:
+        old = load(path)
+        new = check(change(copy.deepcopy(old)))
+        if new != old:
+            write(path, new)
+        return new
+
+
+def write(path: Path, agents: dict) -> None:
+    replace_file(path, (json.dumps(agents, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+
+def save(path: Path, space_id: int, default: str, agents: list[dict], rebuild: bool = False,
+         made_here: Callable[[dict], list[dict]] = lambda old: []) -> Saved:
     """Check the new agent 名單 and write it. The fields that VCStage does not know stay.
 
     Each agent can have old_name, its name in the file now. So a new name does not lose the other fields.
     A broken file raises BrokenFile and stays as it is. Only with rebuild, when the student chose 重新建立名單,
-    the new list takes its place. Then the broken file stays as a .bak file, and save returns the path of that file.
+    the new list takes its place. Then the broken file stays as a .bak file.
+    made_here gets the old list ({} when there is none that works) and gives the entries that this project made.
+    They stay in the list as they are. Another Space raises SpaceStays then.
     """
     with SAVE_LOCK:
         try:
@@ -80,29 +123,48 @@ def save(path: Path, space_id: int, default: str, agents: list[dict], rebuild: b
             old, broken = {}, True
         if rebuild and old:   # for example, a git pull repaired the file after the student pressed the button
             raise BadList("agents.json 現在可以用了，不用重新建立。請按「取消」，看現在的名單")
-        before = {agent["name"]: agent for agent in old.get("agents", [])}
-        merged = []
-        for agent in agents:
-            agent = dict(agent)
-            old_name = agent.pop("old_name", None)
-            merged.append({**before.get(old_name, {}), **agent})
-        if len(merged) == 1:
-            default = merged[0].get("name")   # the only agent is the default
-        new = check({**old, "space_id": space_id, "default": default, "agents": merged})
-        # Write a second file first: a crash in the middle must not leave half a list.
-        part, backup = path.with_name(path.name + ".tmp"), None
+        made = made_here(old)
+        if made and old and old["space_id"] != space_id:
+            raise SpaceStays("名單裡有這個專案做的 agent，還不能換 Space")
+        merged, kept, new_default = merge(old, made, agents, default)
+        new = check({**old, "space_id": space_id, "default": new_default, "agents": merged})
+        backup = keep_broken(path) if broken else None
         try:
-            part.write_text(json.dumps(new, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-            if broken:
-                backup = keep_broken(path)
-            with_file(lambda: os.replace(part, path))
+            write(path, new)
         except OSError:
             if backup is not None:   # the broken file is still in its place
                 backup.unlink(missing_ok=True)
             raise
-        finally:
-            part.unlink(missing_ok=True)
-        return backup
+        return Saved(backup, kept)
+
+
+def merge(old: dict, made: list[dict], agents: list[dict], default: str) -> tuple[list[dict], list[str], str]:
+    """The entries of the new list, the names of the made ones that did not follow the student, and the default."""
+    before = {agent["name"]: agent for agent in old.get("agents", [])}
+    merged, kept = [], []
+    for agent in agents:
+        agent = {**agent, "name": agent["name"].strip()}
+        old_name = agent.pop("old_name", None)
+        # A new entry can have the App of a made agent, for example after 重新建立名單.
+        mine = next((entry for entry in made if entry["name"] == old_name
+                     or old_name is None and entry["app_id"] is not None and entry["app_id"] == agent["app_id"]), None)
+        if mine is None:
+            entry = {**before.get(old_name, {}), **agent}
+            if old_name in before and before[old_name]["app_id"] != agent["app_id"]:
+                for field in AGENT_FIELDS:   # they tell about the agent of the old App
+                    entry.pop(field, None)
+            merged.append(entry)
+        elif mine not in merged:
+            merged.append(mine)
+            if any(mine.get(field) != value for field, value in agent.items()):
+                kept.append(mine["name"])
+            if default.strip() == agent["name"]:
+                default = mine["name"]
+    for mine in made:
+        if mine not in merged:
+            merged.append(mine)
+            kept.append(mine["name"])
+    return merged, kept, default
 
 
 def keep_broken(path: Path) -> Path:
@@ -121,9 +183,9 @@ def keep_broken(path: Path) -> Path:
             pass
 
 
-def default_agent(agents: dict) -> dict:
-    """The 預設 agent of a loaded agent 名單."""
-    return next(agent for agent in agents["agents"] if agent["name"] == agents["default"])
+def default_agent(agents: dict) -> dict | None:
+    """The 預設 agent of a loaded agent 名單, or None when there is none."""
+    return next((agent for agent in agents["agents"] if agent["name"] == agents["default"]), None)
 
 
 def find(agents: dict, name: str) -> dict | None:
@@ -142,16 +204,12 @@ def check(data) -> dict:
     if not isinstance(data.get("agents"), list):
         raise BadList("agents 要是 [ ]")
     agents = [check_agent(agent, number) for number, agent in enumerate(data["agents"], start=1)]
-    if not agents:
-        raise BadList("名單裡沒有 agent")
     names = [agent["name"] for agent in agents]
     for name in names:
         if names.count(name) > 1:
             raise BadList(f"名字「{name}」重複了")
     default = data["default"].strip()
-    if not default:
-        raise BadList("還沒有選預設 agent")
-    if default not in names:
+    if default and default not in names:
         raise BadList(f"預設 agent「{default}」不在名單裡")
     return {**data, "default": default, "agents": agents}
 
@@ -167,6 +225,13 @@ def check_agent(agent, number: int) -> dict:
             raise BadList(f"第 {number} 個 agent 的 {field} 要是文字")
     if agent["app_id"] is not None and not is_number(agent["app_id"]):   # null: no App chosen yet
         raise BadList(f"第 {number} 個 agent 的 app_id 要是整數或 null")
+    if agent.get("agent_id") is not None and not is_number(agent["agent_id"]):
+        raise BadList(f"第 {number} 個 agent 的 agent_id 要是整數或 null")
+    if not isinstance(agent.get("agent_name", ""), str):
+        raise BadList(f"第 {number} 個 agent 的 agent_name 要是文字")
+    others = agent.get("other_names", [])
+    if not isinstance(others, list) or not all(isinstance(other, str) for other in others):
+        raise BadList(f"第 {number} 個 agent 的 other_names 要是文字的 [ ]")
     name = agent["name"].strip()
     if not name:
         raise BadList(f"第 {number} 個 agent 沒有名字")

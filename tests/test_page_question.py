@@ -301,7 +301,7 @@ def test_an_answer_without_text_is_an_error(platform, reply):
 
 class FakeResponse:
     def __init__(self, status_code=200, data=None, headers=None, lines=()):
-        self.status_code, self.headers, self.lines, self.text = status_code, headers or {}, lines, ""
+        self.status_code, self.headers, self.lines, self.content = status_code, headers or {}, lines, b""
         self.json = lambda: data
 
     def iter_lines(self, decode_unicode=False):

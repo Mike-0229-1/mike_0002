@@ -23,7 +23,9 @@ ERRORS = {
     "busy": (409, "上一個問題還在想，請等一下。"),
     "not_logged_in": (401, "尚未登入，請打開右邊的「Agent 設定」登入。"),
     "no_list": (400, "還沒有選 agent，請打開「Agent 設定」完成第 2 步。"),
+    "no_name": (400, "這個網頁沒有寫要問誰。請 Coding Agent 在網頁裡寫上 agent 的名字。"),
     "list_broken": (400, None),
+    "no_chat_agent": (400, None),   # 只給「測試連線」：右邊的聊天沒有可以用的 agent
     # 這兩個的說明給沒有名單的舊專案，它的 App 沒有名字。有名單時，server.py 換成有名字的說明。
     "agent_not_found": (404, "找不到現在的 App，請到「Agent 設定」重新選一個。"),
     "agent_no_access": (403, "你的帳號不能用現在的 App，請到「Agent 設定」換成自己的 App。"),

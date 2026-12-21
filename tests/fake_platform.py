@@ -1,13 +1,16 @@
 """A platform on a real local socket, for the tests that close a connection (docs/design/page-question.md, 3.2).
 
 A fake client cannot show that a connection really closes, so here the real MitacClient talks to it over HTTP.
+It also keeps agents and Apps, as the platform documents say (Ch.10, 11, 12 and 17).
 """
 
 import json
 import socket
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 from shell import mitac
 
@@ -37,6 +40,17 @@ class FakePlatform:
         self.sessions: set[str] = set()
         self.created: list[str] = []             # the id of each Session, also after its delete
         self.questions: list[str] = []           # the text of each question
+        # Agents and Apps. The numbers start at 101, so no App is the App 81 of the list below.
+        self.space = {"id": 2, "name": "Space", "default_llm_provider_id": 5, "default_llm_model_name": "model"}
+        self.agents: dict[int, dict] = {}
+        self.apps: dict[int, dict] = {81: {"id": 81, "name": "quiz_teacher"}}
+        self.mcp_servers: list[dict] = []
+        self.mcp_tools: dict[int, list[str]] = {}        # the id of an MCP server: the names of its tools
+        self.sent: list[tuple[str, str, dict]] = []      # (method, path, body) of each POST and PUT for agents and Apps
+        # What fails: "create" (a Session), "run", "sessions", or (method, end of the path): (status, body).
+        self.failures: dict = {}
+        self.retry_after: str | None = None
+        self.lose_answer: tuple[str, str] | None = None  # (method, end of the path): it is done, but no answer leaves
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
@@ -56,20 +70,107 @@ class FakePlatform:
         self._server.shutdown()
         self._server.server_close()
 
+    def _do(self, method: str, path: str, query: dict, body: dict | None) -> tuple[int, object]:
+        """Do one call for an agent, an App, the Space or an MCP server. It gives the status and the body."""
+        parts = path.split("/")[5:]   # after /api/v1/spaces/{space}
+        kind, number, more = [*parts, "", "", ""][:3]
+        if not kind:
+            return 200, self.space
+        if kind == "mcp_servers":
+            if not number:
+                return 200, self.mcp_servers
+            return 200, {"tools": [{"name": name} for name in self.mcp_tools.get(int(number), [])]}
+        items = self.agents if kind == "agents" else self.apps
+        if not number:
+            if method == "GET":
+                return 200, {kind: [self._basic(item) for item in items.values() if self._matches(item, query)]}
+            if any(item["name"] == body["name"] for item in items.values()):
+                return 409, {"detail": f"{body['name']} already exists", "error_type": "DuplicateResourceError"}
+            new = {**body, "id": max([100, *self.agents, *self.apps]) + 1}
+            items[new["id"]] = new
+            return 200, new
+        item = items.get(int(number))
+        parent = self.agents.get(item.get("parent_agent_id")) if item else None
+        if item is None or more == "parent_agent" and parent is None:
+            return 404, {"detail": f"{kind} {number} not found", "error_type": "ResourceNotFound"}
+        if method == "PUT":
+            item.update(body)
+        elif more == "attach_agent":
+            if body["agent_id"] not in self.agents:
+                return 404, {"detail": "agent not found", "error_type": "ResourceNotFound"}
+            item["parent_agent_id"] = body["agent_id"]
+        elif more == "parent_agent":
+            return 200, parent
+        elif more != "health":
+            return 200, item
+        return 204, None
+
+    @staticmethod
+    def _basic(item: dict) -> dict:
+        """A list has no instruction and no tools."""
+        return {key: value for key, value in item.items() if key in ("id", "name", "description", "type", "parent_agent_id")}
+
+    @staticmethod
+    def _matches(item: dict, query: dict) -> bool:
+        """The filter for the name also finds a part of the name: the documents do not say that it is exact."""
+        return query.get("name", [""])[0] in item["name"] \
+            and query.get("agent_id", [str(item.get("parent_agent_id"))])[0] == str(item.get("parent_agent_id"))
+
     def _handler(platform):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                platform.calls.append("apps")
-                platform.listing.set()
-                platform.may_list.wait(10)
-                self.send_json({"apps": [{"id": 81, "name": "quiz_teacher"}]})
+                path = urlsplit(self.path).path
+                if path.endswith("/sessions"):
+                    if not self.fails("sessions"):
+                        self.send_json({"sessions": []})
+                elif self.is_app_list(path):
+                    platform.calls.append("apps")
+                    platform.listing.set()
+                    platform.may_list.wait(10)
+                    self.answer("GET", path)
+                else:
+                    self.answer("GET", path)
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if self.path.endswith("/run_sse"):
-                    self.answer_question(body["new_message"]["parts"][0]["text"])
+                    if not self.fails("run"):
+                        self.answer_question(body["new_message"]["parts"][0]["text"])
+                elif self.path.endswith("/sessions"):
+                    if not self.fails("create"):
+                        self.create(body["session_id"])
                 else:
-                    self.create(body["session_id"])
+                    self.answer("POST", self.path, body)
+
+            def do_PUT(self):
+                self.answer("PUT", self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+
+            @staticmethod
+            def is_app_list(path):
+                return re.fullmatch(r"/api/v1/spaces/\d+/apps", path) is not None
+
+            def fails(self, *keys):
+                """Send the failure of the test for this call, when there is one."""
+                failure = next((platform.failures[key] for key in keys if key in platform.failures), None)
+                if failure is None:
+                    return False
+                self.send_json(failure[1], failure[0])
+                return True
+
+            def answer(self, method, path, body=None):
+                """Agents, Apps, the Space and its MCP servers."""
+                if body is not None:
+                    platform.sent.append((method, path, body))
+                if self.fails(*[key for key in platform.failures
+                                if isinstance(key, tuple) and key[0] == method and path.endswith(key[1])]):
+                    return
+                status, answer = platform._do(method, path, parse_qs(urlsplit(self.path).query), body)
+                lost = platform.lose_answer
+                if lost and method == lost[0] and path.endswith(lost[1]):
+                    self.close_connection = True
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    return
+                self.send_json(answer, status)
 
             def create(self, session_id):
                 platform.calls.append("create")
@@ -82,9 +183,11 @@ class FakePlatform:
                 platform.created.append(session_id)
                 self.send_json({"id": session_id})
 
-            def send_json(self, body):
-                data = json.dumps(body).encode()
-                self.send_response(200)
+            def send_json(self, body, status=200):
+                data = b"" if status == 204 else json.dumps(body).encode()
+                self.send_response(status)
+                if platform.retry_after:
+                    self.send_header("Retry-After", platform.retry_after)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)

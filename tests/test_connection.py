@@ -77,3 +77,11 @@ def test_an_expired_token_forgets_the_login(chosen_app):
 
 def test_without_a_login_there_is_nothing_to_check(chosen_app):
     assert this_computer().get("/api/connection").json() == {"state": "setup"}
+
+
+def test_a_student_with_a_login_and_no_agent_sees_that(chosen_app, monkeypatch):
+    monkeypatch.setenv("MITAC_APP_ID", "")
+    assert this_computer().get("/api/connection").json() == {"state": "setup"}   # the login comes first
+    server.STATE.client = fake = FakeClient("ok")
+    assert this_computer().get("/api/connection").json() == {"state": "no_agent"}
+    assert fake.asked == []

@@ -7,7 +7,8 @@
 //   - the re-login card: after a restart only the password is gone, so the student
 //     types it here instead of going through the settings again.
 
-const CHAT = [];   // {role:"user", text} | {role:"agent", text, pending, activity, stopped, error, code}
+const CHAT = [];   // {role:"user", text} | {role:"agent", text, pending, activity, stopped, error, code, details, open}
+                  // details: the 詳細內容 of a platform error. open: the student opened it.
                   // activity: the newest agent 動態 of a pending reply ({activity, tool, text}), or null.
                   // It is only on the screen: it is not saved, and it goes away when the reply ends.
                   // stopped: the student clicked 停止. "（已停止）" is only on the screen (docs/adr/0005).
@@ -17,6 +18,7 @@ let SESSIONS = [];        // the 對話清單: [{id, name, updated}], newest fir
 let CURRENT = null;       // the open Session id; null = no Session yet: the next message makes one
 let SESSIONS_FOR = "";    // agentKey() when the 對話清單 was read
 let LIST_ERROR = "";      // why agents.json cannot be used: the chat stops and shows it
+let NO_AGENT = false;     // the project has no agent to chat with: the chat stops and says what to do
 let SETTINGS_OPEN = false;
 
 // ---------- 連線狀態
@@ -24,19 +26,21 @@ let SETTINGS_OPEN = false;
 // "unreachable": the platform did not answer. "agent": the App's agent failed its health check,
 // or the App is gone. "unknown": the App's health check gave no clear answer; chat may still work.
 // "relogin": everything is set, only the password is gone (or the token expired).
-// "setup": first run, or no agent chosen yet, or a broken agents.json. "offline": the local program did not answer.
+// "no_agent": logged in, but there is nobody to chat with.
+// "setup": first run, or an agent with no App, or a broken agents.json. "offline": the local program did not answer.
 // "elsewhere": the page is not open at the local address of the computer that runs VCStage (docs/adr/0007).
 const PLATFORM_CONN = {ok: "ok", unreachable: "unreachable", agent_broken: "agent", app_missing: "agent", unknown: "unknown"};
 function connState(){
   if (LOCAL_URL) return "elsewhere";
   if (!STATUS) return "offline";
   if (isConfigured()) return PLATFORM_CONN[PLATFORM] || "checking";
-  if (!STATUS.logged_in && STATUS.email && STATUS.space_id && STATUS.app_id) return "relogin";
+  if (STATUS.logged_in && STATUS.no_agent) return "no_agent";
+  if (!STATUS.logged_in && STATUS.email && STATUS.space_id && (STATUS.app_id || STATUS.no_agent)) return "relogin";
   return "setup";
 }
 const CONN_TEXT = {ok: "已連線", checking: "檢查連線中…", unreachable: "連不到 Agent Builder",
                    agent: "agent 有問題", unknown: "無法確認 agent", relogin: "需要登入",
-                   setup: "尚未設定", offline: "連不到本機程式", elsewhere: "不能在這台電腦聊天"};
+                   setup: "尚未設定", no_agent: "還沒有 agent", offline: "連不到本機程式", elsewhere: "不能在這台電腦聊天"};
 
 // loadStatus() calls this after every STATUS change; the dock calls it when its view changes.
 function syncConn(){
@@ -50,7 +54,11 @@ function syncConn(){
   document.body.classList.toggle("needs-login", needsLogin);
   renderRelogin(needsLogin);
   const broken = STATUS && STATUS.list_error || "";
-  if (broken !== LIST_ERROR){ LIST_ERROR = broken; syncChatLog(); syncSessions(); }
+  const nobody = !!(STATUS && STATUS.no_agent);
+  if (broken !== LIST_ERROR || nobody !== NO_AGENT){
+    LIST_ERROR = broken; NO_AGENT = nobody;
+    syncChatLog(); syncSessions();
+  }
 }
 
 // Read /api/status again. When the 預設 agent has another App now (a save, or a git pull), show the Sessions of that App.
@@ -58,12 +66,13 @@ function syncConn(){
 async function syncAgent(){
   if (SENDING) return;
   await loadStatus();
-  if (SENDING || !(isConfigured() || noApp() || LIST_ERROR) || agentKey() === SESSIONS_FOR) return;
+  if (SENDING || !(isConfigured() || noApp() || NO_AGENT || LIST_ERROR) || agentKey() === SESSIONS_FOR) return;
   if (SET.testState !== "running") SET.testState = "idle";   // the last test was for another App
   onLoginChanged();
 }
 // The 預設 agent has no App yet: after another Space in step 2, the student chooses the Apps one by one.
-const noApp = () => !!(STATUS && STATUS.logged_in && STATUS.space_id && !STATUS.app_id);
+// Not the same as NO_AGENT: then there is no 對話清單 to read.
+const noApp = () => !!(STATUS && STATUS.logged_in && STATUS.space_id && !STATUS.app_id && !STATUS.no_agent);
 // With no App the key has the name: the chat must say which agent has no App, also after a repair or another default.
 const agentKey = () => isConfigured() || noApp()
   ? [STATUS.email, STATUS.space_id, STATUS.app_id || STATUS.agent].join("|") : "";
@@ -140,12 +149,13 @@ function activityText(m){
 
 function renderChatLog(){
   if (LIST_ERROR) return `<div class="card error"><div class="r">${esc(LIST_ERROR)}</div>${errorHint("config")}</div>`;
+  if (NO_AGENT && !SENDING) return `<div class="empty">還沒有 agent。請打開「Agent 設定」，完成第 2 步。${errorHint("config")}</div>`;
   if (!CHAT.length)
     return `<div class="empty">在這裡和你在 Agent Builder 做的 agent 對話。它改了 <code>stage/</code> 裡的檔案，中間的舞台會自動更新。</div>`;
-  return CHAT.map(m => {
+  return CHAT.map((m, i) => {
     if (m.role === "user") return `<div class="bubble">${esc(m.text)}</div>`;
     if (m.error) return `<div class="card error">${m.text ? `<div class="r">${esc(m.text)}</div><hr style="border:none;border-top:1px solid var(--line2);margin:8px 0">` : ""}
-      <div class="r">${esc(m.error)}</div>${errorHint(m.code)}</div>`;
+      <div class="r">${esc(m.error)}</div>${errorHint(m.code)}${detailsBox(m.details, m.open, `CHAT[${i}].open = this.open`)}</div>`;
     if (m.pending && !m.text) return `<div class="card"><div class="meta activity">${activityText(m)}</div></div>`;
     if (m.stopped) return `<div class="card">${m.text ? `<div class="r">${esc(m.text)}</div>` : ""}<div class="meta stopped">（已停止）</div></div>`;
     const line = m.pending && m.activity ? `<div class="meta activity">${activityText(m)}</div>` : "";
@@ -191,7 +201,7 @@ async function sendChat(){
     if (reply.stopped) return;
     if (ev.delta){ reply.text += ev.delta; reply.activity = null; }   // the line hides while text comes
     if (ev.activity) reply.activity = {activity: ev.activity, tool: ev.tool, text: ev.text};
-    if (ev.error){ reply.error = ev.error; reply.code = ev.code; }
+    if (ev.error){ reply.error = ev.error; reply.code = ev.code; reply.details = ev.details; }
     syncChatLog();
   }, current.abort.signal);
   clearInterval(ticker);
@@ -242,8 +252,8 @@ function syncSessions(){
   pick.value = CURRENT || "";
   pick.disabled = busy() || !isConfigured();
   const send = document.getElementById("dsend");   // while the agent replies, it is the 停止 button
-  send.disabled = LOADING || (!!LIST_ERROR && !SENDING) || (SENDING && !!CURRENT_REPLY && !!CURRENT_REPLY.request);
-  document.getElementById("dmsg").disabled = !!LIST_ERROR;
+  send.disabled = LOADING || ((!!LIST_ERROR || NO_AGENT) && !SENDING) || (SENDING && !!CURRENT_REPLY && !!CURRENT_REPLY.request);
+  document.getElementById("dmsg").disabled = !!LIST_ERROR || NO_AGENT;
   send.textContent = SENDING ? "■ 停止" : "送出";
   send.classList.toggle("stop", SENDING);
   document.getElementById("newchat").disabled = busy() || !CURRENT;
@@ -252,8 +262,8 @@ function syncSessions(){
   if (del.disabled) disarmDelete();
 }
 
-function chatError(text, code = "agent"){
-  CHAT.push({role: "agent", text: "", error: text, code});
+function chatError(text, code = "agent", details = null){
+  CHAT.push({role: "agent", text: "", error: text, code, details});
   syncChatLog();
 }
 
@@ -275,7 +285,7 @@ async function loadSessions(openNewest){
   LOADING = false;
   if ([400, 403, 404].includes(r.status) && !LIST_ERROR){   // the 預設 agent does not work: say why, use no other agent
     SESSIONS = []; CURRENT = null;
-    if (openNewest){ CHAT.length = 0; chatError(r.data.error, "config"); }   // else the failed reply already says it
+    if (openNewest){ CHAT.length = 0; chatError(r.data.error, "config", r.data.details); }   // else the failed reply already says it
     syncSessions(); return;
   }
   if (!r.ok){ if (r.status === 401) await loadStatus(); syncSessions(); return; }
@@ -309,7 +319,7 @@ async function openSession(id){
   } else {
     if (r.status === 401) await loadStatus();
     await dropSession();
-    chatError(r.data.error || "讀不到這個對話。");
+    chatError(r.data.error || "讀不到這個對話。", "agent", r.data.details);
   }
   syncSessions();
 }
@@ -339,7 +349,7 @@ async function deleteChat(){
   }
   disarmDelete();
   const r = await postJSON("/api/session/delete", {session_id: CURRENT});
-  if (!r.ok) return chatError(r.data.error || "刪除失敗。");
+  if (!r.ok) return chatError(r.data.error || "刪除失敗。", "agent", r.data.details);
   await loadSessions(true);
 }
 

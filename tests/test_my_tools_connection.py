@@ -399,7 +399,7 @@ def test_a_platform_error_gives_the_reason_and_leaves_the_state(run_app, platfor
         platform.app_gone = False
         platform.events = [{"error": "模型太忙", "error_type": "Busy"}]
         answer = press_test().json()
-        assert answer["ok"] is False and "模型太忙" in answer["message"]
+        assert answer["ok"] is False and answer["message"] == "agent 沒有回答完。請等一下再試一次。"
         platform.events = [USES_LIST, SAYS_DONE]
         platform.on_question = lambda: call_tool_port(run_app.root)
         assert press_test().json()["state"] == "connected"
