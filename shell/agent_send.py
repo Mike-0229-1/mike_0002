@@ -7,13 +7,14 @@ from __future__ import annotations
 
 from typing import Callable
 
-from . import agent_make, agent_versions, project_agents_list
+from . import agent_delete, agent_make, agent_versions, project_agents_list
 from .agent_work import Desk, Plan, check_file_name, no_such_file, not_ready_yet
 
 # The state of the row: the function that gives the plan. A new state needs only its line.
 WINDOWS: dict[str, Callable[[Desk, str], Plan]] = {
     "half": agent_make.plan_resume,
     "not_sent": agent_make.plan_written,
+    "half_deleted": agent_delete.plan_put_back,
     # The platform decides between these: the file cannot tell if somebody changed the agent there.
     **dict.fromkeys(("half_updated", "tools_waiting", "changed", "not_listed", "latest"), agent_versions.plan),
     # Nothing can be sent. find_mine() in the same function says why.

@@ -14,6 +14,7 @@ SEE_AND_MAKE = {"text": "看內容並建立", "do": "send"}
 SEE_AND_UPDATE = {"text": "看差別並更新", "do": "send"}
 ALL = "vans-mcp 全部"
 SEE = {"text": "看差別", "do": "send"}
+DELETE = {"text": "刪除", "do": "delete"}
 
 
 def open_row(made):
@@ -141,7 +142,7 @@ def test_nobody_changed_anything(made):
 def test_only_the_file_changed(made):
     made.write(**NEW)
     shown = row()
-    assert (shown["state"], shown["buttons"]) == ("changed", [SEE_AND_UPDATE, {"text": "修改", "do": "edit"}])
+    assert (shown["state"], shown["buttons"]) == ("changed", [SEE_AND_UPDATE, {"text": "修改", "do": "edit"}, DELETE])
     plan = made.nothing_changed(lambda: open_row(made))
     assert (plan["window"], plan["kind"], plan["before"], plan["fields"]) == ("review", "update", FIELDS, {**FIELDS, **NEW})
     assert made.is_updated(press(made, plan, "send"))
@@ -152,7 +153,7 @@ def test_only_the_file_changed(made):
 def test_the_platform_changed(made, file):
     made.write(**file)
     made.agent["instruction"] = MEMBER
-    assert (row()["state"], row()["buttons"]) == ("platform_changed", [SEE])
+    assert (row()["state"], row()["buttons"]) == ("platform_changed", [SEE, DELETE])
     plan = made.nothing_changed(lambda: open_row(made))
     assert (plan["window"], plan["fields"], plan["platform"]) == (
         "different", {**FIELDS, **file}, {**FIELDS, "personality": MEMBER})

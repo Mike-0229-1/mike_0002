@@ -32,7 +32,7 @@ const sameName = a => a.agent_id !== null && [...SET.project, ...(SET.space ? SE
 function projectRow(a, i, ready, firstUnused){
   const isMain = (one, n) => a.file === null ? n === 0 : one.do === "send";
   const change = main => a.buttons.map((one, n) => isMain(one, n) !== main ? "" :
-    `<button class="save ${main ? "" : "ghost "}small" id="agent-${esc(one.do)}-${esc(a.file ?? `${one.want}-${a.name}`)}"
+    `<button class="save ${main ? "" : "ghost "}small${one.do === "delete" ? " del" : ""}" id="agent-${esc(one.do)}-${esc(a.file ?? `${one.want}-${a.name}`)}"
       onclick="openRowWindow(${i}, ${n})" ${SET.window.url ? "" : "disabled"}>${esc(one.text)}</button>`).join("");
   const talk = a.can_chat ? `<button class="save ghost small talk" onclick="talkTo(SET.project[${i}])" ${busy() ? "disabled" : ""}>和它聊</button>` : "";
   const login = !STATUS.logged_in && (a.buttons.length || a.can_chat)

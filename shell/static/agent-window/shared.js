@@ -27,6 +27,10 @@ WINDOWS.shared = {
     const cancel = button("取消", askClose);
     const card = (title, lines, body) => el("button", {class: "choice", type: "button", onclick: () => send(body())},
       el("b", {}, title), ...lines.map(line => el("span", {}, line)));
+    if (PLAN.to_delete) return show(this.heading(), [
+      ...(why ? [el("p", {class: "note", role: "alert"}, why)] : []), main("它可能是組員做的。你確定可以改它嗎？"),
+      ...(failure ? [failedBox(failure)] : [])],
+      [cancel, button("我們一起用的，可以", () => send({choice: "share"}), "main")], {focus: cancel});
     show(this.heading(), [
       ...(why ? [el("p", {class: "note", role: "alert"}, why)] : []),
       el("p", {}, "這台電腦第一次改它。你想怎麼做？"),
@@ -37,7 +41,7 @@ WINDOWS.shared = {
       ...(failure ? [failedBox(failure)] : [])], [cancel], {focus: cancel});
   },
 
-  sameAs: plan => plan.window === "shared" && plan.name === PLAN.name,
+  sameAs: plan => plan.window === "shared" && plan.name === PLAN.name && !plan.to_delete === !PLAN.to_delete,
 
   done(result){
     if (result.shared) return openNext(ASKED);   // the plan of the same button again

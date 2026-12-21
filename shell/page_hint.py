@@ -131,7 +131,8 @@ def of_row(title: str, row: Row, state: str, details: dict | None = None) -> dic
         text, buttons = table[state]
     else:
         text = f"它的 Agent 設定寫錯了：{row.text}" if state == "broken" else as_listed["text"]
-        buttons = [(one["text"], one["do"], one.get("want")) for one in as_listed["buttons"] if one["do"] != "edit"]
+        buttons = [(one["text"], one["do"], one.get("want")) for one in as_listed["buttons"]
+                   if one["do"] not in ("edit", "delete")]
     return hint(title, text, [{"text": text, "do": do, "want": want, "file": row.file,
                                "name": row.name if row.file is None else None}
                               for text, do, want in buttons], details=details)
