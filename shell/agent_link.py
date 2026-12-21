@@ -37,6 +37,8 @@ class MustAsk(Stop):
 def plan(desk: Desk, _file: str | None) -> Plan:
     """asked.name: the name of a row. asked.agent_id: an agent of the Space, with a name or, for 和它聊, without one."""
     asked, agents = desk.asked, the_list(desk)
+    if asked.want == "replace":   # the student must read first that another agent has the name (section 7.4)
+        raise not_ready_yet("名字已經有人用時，換成新的")
     entry = free_entry(desk, agents, asked.name) if asked.name else None
     if asked.agent_id is not None:
         return agent_ready.plan(desk, agents, asked.agent_id, asked.name, connect)
@@ -138,7 +140,7 @@ def use(desk: Desk, agent_id: int, name: str) -> dict:
             raise name_taken(name)
         found = desk.pages()
         if owner["name"] == name or name in found.names or name in found.unloaded or found.maybe(name):
-            raise MustAsk(Asked(name, agent_id))
+            raise MustAsk(Asked(name, agent_id, "replace"))
     write(desk, agents, name, new, rename=True)
     return connected(agents, name, new, [])
 

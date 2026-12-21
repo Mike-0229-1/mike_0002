@@ -455,7 +455,10 @@ def test_use_asks_the_student_when_there_is_something_to_choose(space, platform)
     assert (result["code"], result["window"]) == ("waiting", {"do": "connect", "name": NAME, "agent_id": 85})
     assert space.plan(**result["window"])["window"] == "ready"
     write_list(space, entry(86))
-    assert use(88)["code"] == "waiting" and names(space) == {NAME: 86} and platform.sent == []
+    result = use(88)
+    assert (result["code"], result["window"]["want"]) == ("waiting", "replace")
+    assert space.plan(**result["window"])["code"] == "not_ready_yet"   # the window of section 7.4 is not made yet
+    assert names(space) == {NAME: 86} and platform.sent == []
 
 
 def test_use_does_not_take_an_agent_or_a_name_of_this_project(space):
