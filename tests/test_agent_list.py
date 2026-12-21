@@ -170,7 +170,7 @@ def test_a_save_keeps_the_fields_that_vcstage_does_not_know(project):
     project.save({**PIRATE, "name": "海盜船長", "old_name": "海盜店長"}, {**TEACHER, "old_name": "出題老師"},
                  default="海盜船長")
 
-    assert project.read() == a_list({**PIRATE, "name": "海盜船長", "made_by": "project"},
+    assert project.read() == a_list({**PIRATE, "name": "海盜船長", "made_by": "project", "other_names": ["海盜店長"]},
                                     {**TEACHER, "color": "red"}, default="海盜船長", version=3)
 
 
@@ -454,7 +454,29 @@ def test_a_save_does_not_change_or_remove_an_agent_that_this_project_made(made, 
 def test_a_save_that_leaves_it_alone_works_as_before(made):
     answer = made.save(as_sent(MADE), as_sent(PIRATE, name="海盜船長"), TEACHER, default="點心師傅")
     assert (answer.status_code, answer.json()["kept"]) == (200, [])
-    assert made.read() == a_list(MADE, {**PIRATE, "name": "海盜船長"}, TEACHER, default="點心師傅")
+    assert made.read() == a_list(MADE, {**PIRATE, "name": "海盜船長", "other_names": ["海盜店長"]}, TEACHER, default="點心師傅")
+
+
+def test_a_page_with_the_old_name_still_finds_the_agent_after_a_new_name(made):
+    def ask(name):
+        return server.agent_for_question(server.STATE.client, server.read_agents(), name)[2]
+    made.save(as_sent(MADE), as_sent(PIRATE, name="海盜船長"), default="海盜船長")
+    assert ask("海盜店長") == ask("海盜船長") == ask(None) == 76
+    made.save(as_sent(MADE), as_sent({**PIRATE, "name": "海盜船長"}, name="海盜店長"))   # back to the first name
+    assert made.read() == a_list(MADE, {**PIRATE, "other_names": ["海盜船長"]})
+
+
+def test_an_old_name_that_a_page_writes_goes_to_no_other_agent_here(made, monkeypatch):
+    monkeypatch.setattr(server, "STAGE", made.agents.parent / "stage")
+    (made.agents.parent / "stage").mkdir()
+    page = made.agents.parent / "stage" / "shop.html"
+    page.write_text('<script>agent.ask("q", { agent: "點心" })</script>', encoding="utf-8")
+    answer = made.save(as_sent(MADE), as_sent(PIRATE, name="點心"), default="點心")
+    assert answer.status_code == 400 and "還有網頁用「點心」問「點心師傅」" in answer.json()["error"]
+    assert made.read() == a_list(PIRATE, MADE)
+    page.unlink()
+    assert made.save(as_sent(MADE), as_sent(PIRATE, name="點心"), default="點心").status_code == 200
+    assert "other_names" not in made.read()["agents"][0]   # a name means one agent
 
 
 def test_the_default_follows_the_name_that_stays(made):

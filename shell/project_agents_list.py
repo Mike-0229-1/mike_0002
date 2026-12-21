@@ -18,7 +18,7 @@ from .agent_files import AgentFile, BrokenRecord, Place, Settings
 from .agent_tools import TOOLS_UNCLEAR, find_tools
 from .chat_partner import same_agent
 from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError
-from .page_agents import EXAMPLE, Found, Page
+from .page_agents import EXAMPLE, Found, Page, to_change
 
 
 def later(what: str) -> str:
@@ -110,6 +110,7 @@ class Row:
     unnamed_pages: tuple[Page, ...] = ()   # they write no name, and it is the default
     maybe_pages: tuple[Page, ...] = ()     # they do not say their agent, but have its name as a text
     unloaded_files: tuple[str, ...] = ()   # they write its name, and no page loads them
+    rename: dict | None = None             # {text, say}: pages still write another name of it (page_agents.to_change)
 
     @property
     def used(self) -> bool:
@@ -127,7 +128,7 @@ class Row:
                 "other_project": self.other_project, "platform_name": self.platform_name,
                 "listed": self.listed, "used": self.used, "pages": as_json(self.pages),
                 "unnamed_pages": as_json(self.unnamed_pages), "maybe_pages": as_json(self.maybe_pages),
-                "unloaded_files": list(self.unloaded_files),
+                "unloaded_files": list(self.unloaded_files), "rename": self.rename,
                 "buttons": [] if CANNOT_CHANGE in self.notes else buttons,
                 "to_copy": f"請修好 agents/{self.file}.md，寫法在 agents/README.md。VCStage 說：{self.text}" if code == "broken" else None}
 
@@ -226,6 +227,10 @@ def with_pages(rows: list[Row], agents: dict | None, found: Found) -> list[Row]:
         row.unloaded_files = tuple(dict.fromkeys([*row.unloaded_files, *found.unloaded.get(name, ())]))
     for row in rows:
         maybe = [page for name in names_of(row) if row_of(rows, name) is row for page in found.maybe(name)]
+        old = [name for name in row.other_names if row_of(rows, name) is row
+               and not (row.settings and row.settings.name == name)]
+        rename = to_change(found, old, row.name)
+        row.rename = rename and {"text": rename["text"], "say": rename["say"]}
         row.maybe_pages = tuple(page for page in dict.fromkeys(maybe) if page not in row.pages)
         if default and row.listed and row.name == default:
             row.unnamed_pages = found.unnamed

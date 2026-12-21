@@ -330,7 +330,6 @@ def test_a_broken_record_stops_it(made):
 
 
 NOT_READY = {
-    "another name": (lambda made: None, {"name": "海盜船長"}),
     "the agent is gone": (lambda made: made.platform.agents.clear(), NEW),
     "another agent has the number": (lambda made: made.agent.update(name="somebody_else"), NEW),
 }

@@ -5,7 +5,7 @@
 const isTyping = () => !!form && !saved;
 
 WINDOWS.different = {
-  heading: () => `「${name}」有兩種內容，要用哪一種？`,
+  heading: () => `${called()}有兩種內容，要用哪一種？`,
   go: "用專案的",
   working: "正在換成你選的內容…",
   cannot: "現在不能看差別",
@@ -104,6 +104,9 @@ function editAgain(){
 // A new plan came: the old one was too old, or something changed since then. why: what the student reads about it.
 // It never sends anything: the student did not see this content yet.
 function openPlan(plan, why){
+  if (current === WINDOWS.ask) current.takeBack();
+  if (plan.window === "ask") return WINDOWS.ask.put(plan);
+  if (plan.window === "ready") form = null;   // the student chose an agent that is there, so the words are not needed
   if (isTyping() && DO === "edit"){
     if (!EDITED || PLAN.window === "edit") EDITED = PLAN;
     PLAN = plan;

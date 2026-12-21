@@ -34,6 +34,7 @@ MESSAGES = {
     "not_applied": "平台說收到了，但是內容沒有變。請等一下再按一次。",
     "file_changed": "Agent 設定剛剛改過了，所以沒有送出。請再看一次。",
     "platform_moved": "平台上的內容剛剛改過了，所以沒有送出。請再看一次。",
+    "name_used": "這個名字已經有人用，要先由學生選。什麼都沒有改。",
     "plan_old": "這個視窗開太久了。請再看一次。",
     "not_yours": "它是別的地方做的，所以這裡不能改，也不能刪。要改請到 Agent Builder。",
     "need_auth": "「vans-mcp 全部」要先授權，所以什麼都沒有送。請先做第 3 步授權，或改選「我的工具」。",
@@ -190,14 +191,6 @@ class Desk:
             raise Stop("old_project")
         return agents
 
-    def check_name(self, agents: dict | None, name: str, own_file: str | None = None) -> None:
-        """No other agent of the 名單 or of agents/ has this name. A name that has no agent yet is free."""
-        taken = {other for agent in (agents["agents"] if agents else [])
-                 for other in ([agent["name"]] if agent["app_id"] is not None else []) + agent.get("other_names", [])}
-        if name in taken:
-            raise name_taken(name)
-        self.check_file_names(name, own_file)
-
     def check_file_names(self, name: str, own_file: str | None = None) -> None:
         """No other Agent 設定 has this name. Its agent is maybe not on the platform yet."""
         for path in agent_files.md_files(self.root):   # not read_all: it hides two files with the same name
@@ -277,13 +270,13 @@ def default_model(client: MitacClient, space_id: int) -> tuple[int, str]:
 # --- the end of an action: the files of the project
 
 
-def write_agent(client: MitacClient, place: Place, file: str, record: dict) -> None:
+def write_agent(client: MitacClient, place: Place, file: str, record: dict, agreed: str = "") -> None:
     """The 建立記錄, the agent 名單 and made-agents.json, and then the work is done. The work goes last: until then the
-    next press writes the rest."""
+    next press writes the rest. agreed: see with_agent()."""
     root = place.root
     parents = parents_of(client, record["space_id"], agent_list.load(root / "agents.json"))
     agent_files.write_record(root, file, record)
-    agent_list.update(root / "agents.json", lambda agents: with_agent(agents, record, parents))
+    agent_list.update(root / "agents.json", lambda agents: with_agent(agents, record, parents, agreed))
     agent_files.put_made(place, file, record)
     agent_files.remove_work(place, file)
 
@@ -307,22 +300,36 @@ def parents_of(client: MitacClient, space_id: int, agents: dict | None) -> dict[
     return found
 
 
-def with_agent(agents: dict | None, record: dict, parents: dict[int, dict]) -> dict:
-    """The agent 名單 with the agent of the record. Only the first agent of a new 名單 is also the default."""
+def with_agent(agents: dict | None, record: dict, parents: dict[int, dict], agreed: str = "") -> dict:
+    """The agent 名單 with the agent of the record. Only the first agent of a new 名單 is also the default.
+
+    After 改名 the old name becomes one of its other names, and the default follows. The name is no other name of
+    another agent any more: agent_names.check() asked the student before the work. agreed: agent_list.key_of() of the
+    connected agent that a new one takes the place of. Without it, a name that another agent has is a Stop."""
     new = agent_files.list_entry(record)
+    name = new["name"]
     if agents is None:
-        return {"space_id": record["space_id"], "default": new["name"], "agents": [new]}
+        return {"space_id": record["space_id"], "default": name, "agents": [new]}
     if agents["space_id"] != record["space_id"]:   # it changed during the work
         raise Stop("not_ready_yet", "這個還沒做好：換 Space。agent 名單沒有改。")
-    entries, is_there = [], any(entry.get("agent_id") == new["agent_id"] for entry in agents["agents"])
-    for entry in agents["agents"]:
-        if entry.get("agent_id") == new["agent_id"]:
-            entry = {**entry, **new}
-        elif entry["app_id"] is None and entry["name"] == new["name"] and not is_there:   # the name had no agent yet
-            entry, is_there = {**entry, **new}, True
-        elif new["name"] in (entry["name"], *entry.get("other_names", [])):
-            raise name_taken(new["name"])
-        elif entry.get("agent_id") is None and entry["app_id"] in parents:
-            entry = {**entry, **parents[entry["app_id"]]}
-        entries.append(entry)
-    return {**agents, "agents": entries if is_there else [*entries, new]}
+    entries = [{**entry, **parents.get(entry["app_id"], {})} if entry.get("agent_id") is None else entry
+               for entry in agents["agents"]]
+    mine = next((number for number, entry in enumerate(entries) if entry.get("agent_id") == new["agent_id"]), None)
+    place = next((number for number, entry in enumerate(entries) if entry["name"] == name and number != mine), None)
+    there, default = entries[place] if place is not None else None, agents["default"]
+    if there and there["app_id"] is not None and (mine is not None or agent_list.key_of(there, name) != agreed):
+        raise name_taken(name)
+    entries = [entry if number == mine else agent_list.without_name(entry, name) for number, entry in enumerate(entries)]
+    if mine is not None:
+        old = entries[mine]
+        others = [old["name"], *old.get("other_names", []), *(there or {}).get("other_names", [])]
+        entries[mine] = agent_list.with_other_names({**old, **new}, others)
+        if default == old["name"]:
+            default = name
+        if there:   # a name that had no agent yet
+            del entries[place]
+    elif there:
+        entries[place] = {**there, **new}
+    else:
+        entries.append(new)
+    return {**agents, "default": default, "agents": entries}

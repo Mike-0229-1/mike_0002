@@ -12,6 +12,7 @@
 //   go, working             the text of the main button, and what the window says during the work
 //   cannot                  the title when there is no plan
 //   showsForm               optional: the form stays under a failure after the words are saved
+//   noForm                  optional: the window does not show the form during the work
 //   wide, stays             optional: a wide window, and one that stays open after a failure with no 再試一次
 //   sameAs(plan)            optional: the plan was too old. Can the same press answer this new plan?
 //   failed()                optional: the title when the work did not end
@@ -27,7 +28,6 @@ const KEEP = "agent-window";   // what the student sent, for F5. It goes away wh
 const LOST = "lost";           // the code when VCStage itself did not answer
 
 let PLAN = null;      // the plan that the next press answers
-let which = ASKED;    // what the next plan is about. openNext() can change it
 let current = null;   // the window of WINDOWS that shows
 let form = null;      // from makeForm(); null for a window with no fields
 let file = FILE;      // the Agent 設定 of this work, when it is written
@@ -70,6 +70,7 @@ const main = text => el("p", {class: "main"}, text);
 function askClose(){
   if (working) return;   // the work goes on, and the student sees how it ends
   if (asking) return goBack();
+  if (current === WINDOWS.ask && PLAN && !saved) return current.cancel();
   if (EDITED && isTyping() && current !== WINDOWS.edit) return backToEdit();
   if (!form || saved || !form.changed()) return leave();
   asking = true;
@@ -90,7 +91,7 @@ async function send(body){
   pressed = body;
   sender = current;
   request = Date.now().toString(36) + Math.random().toString(36).slice(2);
-  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED, which, request, name, fields: body.fields || kept().fields,
+  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED, request, name, fields: body.fields || kept().fields,
     space_id: body.space_id ?? kept().space_id, from: (isTyping() && EDITED || PLAN).fields || kept().from, window: windowName(current)}));
   showWorking();
   finish(await ask("POST", "/window/answer", {...body, plan_id: PLAN.plan_id, request}));
@@ -118,17 +119,10 @@ function showWorking(){
   if (form) form.lock(true);
   const buttons = [button("取消", askClose), button(current.go, () => {}, "main")];
   for (const one of buttons) one.disabled = true;
-  show(current.heading(), form && !current.wide && (!saved || current.showsForm) ? [form.element] : [], buttons, {hint: current.working});
+  show(current.heading(), form && !current.wide && !current.noForm && (!saved || current.showsForm) ? [form.element] : [], buttons, {hint: current.working});
 }
 
-const askPlan = (what, agent) => ask("POST", "/window/plan", {do: what, file: agent, ...which});
-
-// The student chose, and another question comes next. next: what it is about, as ASKED.
-async function openNext(next){
-  which = next;
-  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED, which}));
-  await begin();
-}
+const askPlan = (what, agent) => ask("POST", "/window/plan", {do: what, file: agent, ...ASKED});
 
 // The words are saved, or the work was half done: 再試一次 starts with a new plan of the same file.
 async function goOn(){
@@ -183,9 +177,9 @@ function finish(result){
   if (form) form.lock(lost);   // 再試一次 must be for the same words
   if (result.name) name = result.name;
   if (result.file) file = result.file;
-  if (result.saved || DO === "create" && result.file) saved = true;
+  if (result.ok || result.saved || DO === "create" && result.file) saved = true;
   if (!lost){
-    sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, asked: ASKED, which, name, window: windowName(sender || current), result}));
+    sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, asked: ASKED, name, window: windowName(sender || current), result}));
     tell("done");   // the list in VCStage can be different now, also after a failure
   }
   if (result.ok) return (sender || current).done(result);
@@ -230,7 +224,7 @@ async function ask(method, path, body){
 }
 
 function startAgain(){
-  sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, asked: ASKED, which, request: null, result: null}));
+  sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, asked: ASKED, request: null, result: null}));
   begin();
 }
 
@@ -242,7 +236,6 @@ function openWindow(before, why){
 async function begin(){
   const before = kept();
   name = before.name || "";
-  which = before.which || ASKED;
   working = false;
   current = WINDOWS[before.window] || WINDOWS[DO] || WINDOWS.continue;
   show("請等一下…", [], [button("取消", askClose)]);

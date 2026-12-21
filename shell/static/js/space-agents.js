@@ -16,7 +16,7 @@ function setDrafts(drafts){
 }
 
 const isRenamed = d => d.old_name !== null && d.name.trim() !== d.old_name;
-const RENAME_NOTE = "網頁可能還在用舊名字，請 Coding Agent 一起改。";
+const RENAME_NOTE = "網頁可能還在用舊名字，請 Coding Agent 一起改。改好以前，舊名字還能用。";
 
 // What the platform says about the App of this agent. Only for a saved App, not for a new choice.
 const checkOf = d => inSavedSpace() && d.app_id !== null && SET.checks.find(c => c.app_id === d.app_id);

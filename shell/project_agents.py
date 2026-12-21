@@ -7,6 +7,7 @@
     agent_update.py   更新 the agent on the platform, and 再試一次
     agent_versions.py 看差別: the file and the platform are not the same
     agent_compare.py  the rules for that
+    agent_names.py    改名, and what the student must read when another agent has the name
     agent_connect.py  接上工具
     agent_send.py     which of them the button of a row starts, from the state of the agent
     agent_tools.py    the rules for the tools of an agent. agent_tools_send.py sends them

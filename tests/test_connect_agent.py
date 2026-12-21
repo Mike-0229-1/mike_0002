@@ -150,13 +150,12 @@ def test_an_account_that_sees_only_the_apps_can_choose_too(space, platform):
 
 
 @pytest.mark.parametrize("prepare, asked, code", [
-    (lambda space: write_list(space, entry(88, "別的", other_names=[NAME])), {"name": NAME}, "not_ready_yet"),
     (lambda space: space.make(name=NAME), {"name": NAME}, "name_taken"),
     (lambda space: None, {"name": "一" * 31}, "refused"),
     (lambda space: None, {"name": NAME, "agent_id": 9}, "no_such_agent"),
     (lambda space: None, {}, "no_such_agent"),
     (lambda space: (space.root / "agents.json").unlink(), {"name": NAME}, "not_ready_yet"),
-], ids=["another name", "made here", "too long", "gone", "nothing", "no list"])
+], ids=["made here", "too long", "gone", "nothing", "no list"])
 def test_a_name_that_cannot_change_here_opens_no_window(space, platform, prepare, asked, code):
     prepare(space)
     files, sent = space.files(), list(platform.sent)
@@ -457,7 +456,7 @@ def test_use_asks_the_student_when_there_is_something_to_choose(space, platform)
     write_list(space, entry(86))
     result = use(88)
     assert (result["code"], result["window"]["want"]) == ("waiting", "replace")
-    assert space.plan(**result["window"])["code"] == "not_ready_yet"   # the window of section 7.4 is not made yet
+    assert space.plan(**result["window"])["window"] == "ask"   # tests/test_agent_names.py
     assert names(space) == {NAME: 86} and platform.sent == []
 
 

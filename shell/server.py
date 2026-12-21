@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import (agent_files, agent_list, agent_window, chat_partner, db, my_tools, my_tools_page, page_question,
+from . import (agent_files, agent_list, agent_names, agent_window, chat_partner, db, my_tools, my_tools_page, page_question,
                my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
@@ -544,7 +544,8 @@ def save_agents(body: AgentsBody):
     try:
         saved = agent_list.save(AGENTS_FILE, body.space_id, body.default,
                                 [agent.model_dump() for agent in body.agents], rebuild=body.rebuild,
-                                made_here=lambda old: made_agents(old, body.space_id, body.rebuild))
+                                made_here=lambda old: made_agents(old, body.space_id, body.rebuild),
+                                is_written=lambda name: agent_names.is_written(pages_now(), name))
     except agent_list.SpaceStays as e:
         raise ApiError(409, f"這個還沒做好：{e}。什麼都沒有改。", "not_ready_yet")
     except agent_list.BrokenFile as e:

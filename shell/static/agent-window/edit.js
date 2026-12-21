@@ -1,7 +1,7 @@
 // The window 修改 (docs/design/make-agent.md, section 7.6). plan.fields: the file. plan.unsent: it has changes that
 // the platform does not have yet.
 WINDOWS.edit = {
-  heading: () => `修改「${name}」`,
+  heading: () => `修改${called()}`,
   go: "儲存",
   working: "正在更新到 Agent Builder…",
   cannot: "現在不能修改",
@@ -19,6 +19,8 @@ WINDOWS.edit = {
     const wrong = form.show((failure && failure.fields) || {});
     const go = button(failure && failure.retry ? "再試一次" : "儲存", () => send({choice: "save", fields: form.fields()}), "main");
     const hint = () => {
+      const wanted = form.fields().name.trim(), same = wanted === PLAN.name ? [] : sameInSpace(PLAN, wanted);
+      form.aboutName([renameText(PLAN, wanted), same.length ? sameText(same) : ""].filter(Boolean));
       go.disabled = !form.hasName() || !(PLAN.unsent || form.changed());
       return form.hasName() ? "按儲存就會更新到 Agent Builder。" : "先寫名字，才能儲存。";
     };
@@ -33,9 +35,9 @@ WINDOWS.edit = {
   sameAs: plan => plan.window === "edit" && (sameFields(plan.fields, PLAN.fields) || sameFields(plan.fields, form.fields())),
 
   done(result){
-    const close = button("關閉", () => leave());
+    const close = button("關閉", () => leave()), {parts, buttons} = renameParts(result);
     show(`「${name}」存好了`, [main("Agent Builder 也更新好了。如果它還是照舊的說，請按「新對話」。"),
-                               ...(result.notes || []).map(note => el("p", {}, note)), ...details(result.details)],
-         [close], {hint: MOCK ? "模擬完成，沒有真的更新。" : "請把 agents/ 和 agents.json 一起 commit。", focus: close});
+                               ...(result.notes || []).map(note => el("p", {}, note)), ...details(result.details), ...parts],
+         [close, ...buttons], {hint: MOCK ? "模擬完成，沒有真的更新。" : "請把 agents/ 和 agents.json 一起 commit。", focus: buttons[0] || close});
   },
 };
