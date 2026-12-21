@@ -17,7 +17,7 @@ from .agent_tools import find_tools
 from .agent_tools_send import Sending, check_tools
 from .agent_update import Mine
 from .agent_work import (Desk, Plan, Stop, cannot_match, check_file_name, default_model, explain, no_such_file,
-                         not_ready_yet, settings_from, stops, success, with_chosen_tools, write_agent, write_tools)
+                         settings_from, stops, success, with_chosen_tools, write_agent, write_tools)
 from .mitac import AuthError, MitacError, NetworkError, NotFoundError
 from .old_project import empty_list
 from .platform_errors import ATTACH, MAKE_AGENT, MAKE_APP
@@ -271,9 +271,9 @@ def half_done(root, place: Place, agents: dict | None, file: str | None) -> dict
     if work is None:
         if agent_files.read_record(root, file) is None and not agent_files.settings_path(root, file).exists():
             raise no_such_file(file)
-        raise not_ready_yet("接著做不是在這裡建立的 agent")
+        raise Stop("plan_old")   # the work ended since the student saw the row, or it is not of this login
     if work.get("kind") != "make":
-        raise not_ready_yet("刪除，和接著做另一種工作")
+        raise Stop("plan_old")
     return work
 
 

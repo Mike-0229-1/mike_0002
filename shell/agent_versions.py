@@ -27,7 +27,7 @@ def plan(desk: Desk, file: str) -> Plan:
         with stops(desk.client, mine.record["space_id"]):
             mine, agent = read_mine(desk, mine)
     except Stop as stop:
-        if go_on and stop.code not in ("not_ready_yet", *CHOOSE_FIRST):
+        if go_on and stop.code not in CHOOSE_FIRST:
             return go_on   # the press says why it does not work
         raise
     repair = agent_repair.plan(desk, mine)

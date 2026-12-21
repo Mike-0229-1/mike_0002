@@ -603,13 +603,12 @@ def test_nobody_is_logged_in(project):
     assert nothing_changed(project, project.make)["code"] == "not_logged_in"
 
 
-def test_what_is_not_ready_changes_nothing(project):
+def test_an_agent_with_no_half_done_work_does_not_go_on(project):
     project.write_list(OLD_LIST)
     (project.root / "agents").mkdir()
     project.edit("pirate")   # a member of the group wrote it, or began it on another computer
     result = nothing_changed(project, lambda: project.resume("pirate"))
-    assert (result["code"], result["file"]) == ("not_ready_yet", None)
-    assert result["message"].startswith("這個還沒做好：") and result["message"].endswith("什麼都沒有改。")
+    assert (result["code"], result["file"]) == ("plan_old", None)
 
 
 def test_a_window_from_before_another_space_makes_nothing(project):
@@ -623,10 +622,10 @@ def test_another_account_and_another_space_do_not_go_on_with_the_work(project, p
     platform.lose_request = None
     platform.sent.clear()
     project.client.email = "other@example.com"
-    assert nothing_changed(project, lambda: project.resume(file))["code"] == "not_ready_yet"
+    assert nothing_changed(project, lambda: project.resume(file))["code"] == "plan_old"
     project.client.email = "student@example.com"
     project.write_list({**OLD_LIST, "space_id": 9})
-    assert nothing_changed(project, lambda: project.resume(file))["code"] == "not_ready_yet"
+    assert nothing_changed(project, lambda: project.resume(file))["code"] == "plan_old"
 
 
 @pytest.mark.parametrize("file", ["nobody", "../agents", ""])

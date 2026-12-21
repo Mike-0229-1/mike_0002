@@ -124,7 +124,7 @@ FILE_STATES = {
 
 
 @pytest.mark.parametrize("state, change", FILE_STATES.items(), ids=FILE_STATES.keys())
-def test_a_state_of_the_second_batch_says_that_it_is_not_ready(project, state, change):
+def test_each_state_of_the_files_has_its_buttons(project, state, change):
     project.make()
     change(project)
     agent = only()
@@ -132,7 +132,7 @@ def test_a_state_of_the_second_batch_says_that_it_is_not_ready(project, state, c
                "other_space": [SEE_AND_MAKE], "not_listed": [{"text": "接上", "do": "send"}, DELETE],
                "half_deleted": [{"text": "繼續刪除", "do": "delete"}, {"text": "接回去", "do": "send"}]}.get(state, [])
     assert (agent["state"], agent["buttons"]) == (state, buttons)
-    assert buttons or "這個還沒做好" in agent["text"]
+    assert buttons
     assert agent["can_chat"] is (state not in ("not_sent", "other_space", "half_deleted"))
 
 
@@ -185,7 +185,6 @@ def test_the_check_adds_what_the_platform_says(project, state, change):
     agent = only(check=True)
     assert agent["state"] == state
     assert agent["buttons"] == [{"text": PLATFORM_BUTTONS[state], "do": "send"}, *([DELETE] if state != "other_agent" else [])]
-    assert "這個還沒做好" not in agent["text"]
     assert agent["can_chat"] is (state not in ("gone", "app_gone"))
     assert only()["state"] == "latest"
     assert project.platform.sent == []   # the list changes nothing

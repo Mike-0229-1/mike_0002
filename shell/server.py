@@ -357,6 +357,7 @@ def check_project_files() -> int:
     """Compare the files of the agents and the pages with the last snapshot. Bump the version when anything changed."""
     global AGENTS_VERSION, AGENTS_LAST
     with AGENTS_LOCK:
+        copy_for_mock()
         now = agents_snapshot()
         if now != AGENTS_LAST:
             AGENTS_LAST = now
@@ -734,10 +735,13 @@ def list_of_agents(read) -> dict:
         raise HTTPException(500, f"讀不到 .vcstage/made-agents.json（{e.strerror}）。請關掉正在使用它的程式，再試一次。")
     answer["agents"] = agents_order.ordered(answer["agents"], answer["needed"] and answer["needed"]["agent"])
     for agent in answer["agents"]:   # why the last work with this agent stopped, also after the window is closed
-        if agent["file"] is not None and agent["file"] == last.get("file"):
+        if agent["file"] is None or agent["file"] != last.get("file"):
+            continue
+        stopped = agent["state"] in ("half", "half_updated", "half_deleted") and not last["ok"]
+        if stopped:
+            agent["notes"].append(last.get("reason") or last["message"])
+        if stopped or agent["state"] == "tools_waiting" and last["ok"]:   # else no words of the row belong to the details
             agent["details"] = agent["details"] or last.get("details")
-            if agent["state"] in ("half", "half_updated", "half_deleted") and not last["ok"]:
-                agent["notes"].append(last.get("reason") or last["message"])
     return answer
 
 
@@ -802,7 +806,7 @@ def start_agent_window(stage_port: int):
         old_project=old_project, login_ended=forget_login,
         pages=pages_now, is_answering=ANSWERING.is_busy, forget_old=forget_old_project)
     commands = agent_command.Commands(agents, agents_for_command, project_space, f"http://127.0.0.1:{stage_port}/",
-                                      mock=MOCK, before=files_for_command)
+                                      mock=MOCK, before=copy_for_mock)
     STATE.agent_window = STATE.commands = None
     try:
         # ROOT, not the copy of 模擬模式: the commands look for agent.key in the project
@@ -818,7 +822,7 @@ def start_agent_window(stage_port: int):
     return STATE.agent_window
 
 
-def files_for_command() -> None:
+def copy_for_mock() -> None:
     if MOCK:   # 模擬模式: the Coding Agent writes in the project, and VCStage works with the copy
         from . import mock
         mock.copy_new_settings(ROOT, AGENTS_FILE.parent)

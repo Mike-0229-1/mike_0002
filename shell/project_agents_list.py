@@ -2,7 +2,7 @@
 
 from_files() reads only the files, so the list is there at once and also without the platform. with_platform() adds
 what the platform says. No answer from the platform never means that an agent is gone.
-Both only read. A state whose button is not made yet says 這個還沒做好. BUTTONS has the buttons of each state.
+Both only read. BUTTONS has the buttons of each state.
 """
 
 from __future__ import annotations
@@ -20,10 +20,6 @@ from .agents_order import ordered
 from .chat_partner import same_agent
 from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError
 from .page_agents import EXAMPLE, Found, Page, to_change
-
-
-def later(what: str) -> str:
-    return f"這個還沒做好：{what}。"
 
 
 # code: (the short name, what the student reads). The first state that fits counts.

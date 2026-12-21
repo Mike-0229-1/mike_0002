@@ -205,6 +205,6 @@ def retry(desk: Desk, file: str, agreed: str = "") -> dict:
                 raise Stop("platform_moved")
             return update(desk, file, mine.record, mine.settings, agent)
     except Stop as stop:
-        if stop.code in ("not_ready_yet", "platform_moved", *CHOOSE_FIRST):
+        if stop.code in ("platform_moved", *CHOOSE_FIRST):
             raise
         raise not_updated(stop)

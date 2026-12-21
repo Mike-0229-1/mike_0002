@@ -104,7 +104,7 @@ def test_each_change_asks_first_and_changes_nothing(shared, button, change, do):
     plan = shared.nothing_changed(lambda: shared.project.plan(do, shared.file))
     assert shared.shows(plan, "shared") and plan["name"] == NAME
     for choice in ("save", "send", "use_project", "go_on", "repair"):
-        assert shared.nothing_changed(lambda: shared.press(plan, choice))["code"] == "not_ready_yet"
+        assert shared.nothing_changed(lambda: shared.press(plan, choice))["code"] == "wrong_choice"
 
     result = shared.press(plan, "share")
     assert (result["ok"], result["shared"], result["name"], result["app_id"]) == (True, True, NAME, shared.app)

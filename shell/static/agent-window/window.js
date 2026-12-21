@@ -20,6 +20,7 @@
 const WINDOWS = {};
 const WIN = document.getElementById("win");
 const asked = new URLSearchParams(location.hash.slice(1));
+tell("now" + location.hash);   // 接回去 and 繼續刪除 change it (delete.js, otherWay), and F5 must open the same window
 const DO = asked.get("do") || "", FILE = asked.get("file");
 const NUMBER = asked.get("agent_id");
 const ASKED = {name: asked.get("name") || undefined, agent_id: NUMBER ? Number(NUMBER) : undefined, want: asked.get("want") || undefined};
@@ -45,7 +46,7 @@ let lost = false;     // VCStage did not answer, so the work can still run
 let request = null;   // the name of what the window sent last, to find its answer again
 let pressed = null;   // the body of the last press, to send it again with a new plan
 
-// The only thing that the window tells VCStage. word: pressed, done, close or chat.
+// The only thing that the window tells VCStage. word: pressed, done, close, chat, or now#… (its address, at each start).
 function tell(word){ parent.postMessage(`agent-window:${word}`, "*"); }
 
 async function leave(word = "close"){
@@ -58,14 +59,14 @@ function button(label, onclick, kind = "ghost"){   // kind: ghost, main or dange
   return el("button", {class: kind === "main" ? "save" : `save ${kind}`, type: "button", onclick}, label);
 }
 
-// parts and buttons are elements. focus: the element that gets the focus.
-function show(title, parts, buttons, {hint = "", focus = null, role = "dialog"} = {}){
-  if (role === "dialog") shown = [title, parts, buttons, {hint, focus}];
+// parts and buttons are elements. top: elements above the title. focus: the element that gets the focus.
+function show(title, parts, buttons, {hint = "", focus = null, role = "dialog", top = []} = {}){
+  if (role === "dialog") shown = [title, parts, buttons, {hint, focus, top}];
   WIN.setAttribute("role", role);
   WIN.classList.toggle("wide", role === "dialog" && (!!current && !!current.wide || !!form && parts.includes(form.element)));
   const tiny = el("p", {id: "hint", role: "status"}, hint);
   const mock = MOCK ? [el("p", {class: "mock"}, "模擬模式：不會真的建立，也不會改檔案。")] : [];
-  WIN.replaceChildren(el("h1", {id: "title"}, title), ...mock, ...parts, el("div", {class: "foot"}, tiny, ...buttons));
+  WIN.replaceChildren(...top, el("h1", {id: "title"}, title), ...mock, ...parts, el("div", {class: "foot"}, tiny, ...buttons));
   (focus || WIN).focus();
 }
 
