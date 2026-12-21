@@ -8,47 +8,12 @@ import requests
 import uvicorn
 from clients import this_computer
 from dotenv import dotenv_values
-from fake_platform import FakePlatform
+from window_project import FIELDS, Project, folder, listed, platform, project, row  # noqa: F401 (fixtures)
 
 from shell import agent_files, mock, server
 
-FIELDS = {"name": "海盜店長", "purpose": "用海盜的口氣和客人聊天", "personality": "你是一位海盜。", "tools": "我的工具"}
 QUIZ = {"name": "出題老師", "purpose": "出選擇題", "app_id": 81, "app_name": "quiz_teacher"}
 LOST = {"detail": "the model server is down", "error_type": "UpstreamError"}
-
-
-class Project:
-    def __init__(self, root, window):
-        self.root, self.window = root, window
-
-    def ask_window(self, path, **body):
-        answer = requests.post(self.window.url + path, json=body, timeout=15,
-                               headers={"Origin": self.window.url.rstrip("/"), "Sec-Fetch-Site": "same-origin"})
-        assert answer.status_code == 200, answer.text
-        return answer.json()
-
-    def make(self, space_id=2, **changes):
-        return self.ask_window("window/answer", choice="make", fields={**FIELDS, **changes}, space_id=space_id)
-
-    def resume(self, file):
-        return self.ask_window("window/answer", choice="resume", file=file)
-
-    def files(self):
-        return {path.relative_to(self.root).as_posix(): path.read_bytes()
-                for path in self.root.rglob("*") if path.is_file() and path.name != "agent.lock"}   # locked
-
-    def names(self):
-        return json.loads((self.root / "agents.json").read_text(encoding="utf-8"))
-
-
-def listed(check=False):
-    answer = this_computer().get("/api/project-agents" + ("/check" if check else ""))
-    assert answer.status_code == 200, answer.text
-    return answer.json()
-
-
-def row(name="海盜店長", check=True):
-    return next(agent for agent in listed(check)["agents"] if agent["name"] == name)
 
 
 def partner():
@@ -68,40 +33,6 @@ def chat(text="你好"):
 
 def ask_page(**body):
     return this_computer().post("/api/agent/ask", json={"question": "推薦", **body})
-
-
-@pytest.fixture
-def platform():
-    fake = FakePlatform()
-    yield fake
-    fake.stop()
-
-
-@pytest.fixture
-def folder(tmp_path, monkeypatch):
-    """The project folder of a new project. VCStage finds no other file."""
-    monkeypatch.setattr(server, "ROOT", tmp_path)
-    monkeypatch.setattr(server, "ENV_FILE", tmp_path / ".env")
-    monkeypatch.setattr(server, "AGENTS_FILE", tmp_path / "agents.json")
-    for name in ("client", "chat_session", "agents", "agent_window"):
-        monkeypatch.setattr(server.STATE, name, None)
-    monkeypatch.setattr(server.STATE, "agent_window_problem", "")
-    for name in ("BASE_URL", "EMAIL", "SPACE_ID", "APP_ID"):
-        monkeypatch.setenv(f"MITAC_{name}", "")
-    return tmp_path
-
-
-@pytest.fixture
-def project(folder, platform, monkeypatch):
-    """A new project, with a login on the fake platform and the open window."""
-    client = platform.client()
-    client.email = "student@example.com"
-    monkeypatch.setenv("MITAC_BASE_URL", client.base)
-    monkeypatch.setenv("MITAC_EMAIL", client.email)
-    monkeypatch.setattr(server.STATE, "client", client)
-    window = server.start_agent_window(8790)
-    yield Project(folder, window)
-    window.stop()
 
 
 # --- the whole path
@@ -152,7 +83,7 @@ def test_a_project_with_only_env_can_make_one_after_a_save(project, platform, mo
     monkeypatch.setenv("MITAC_SPACE_ID", "2")
     monkeypatch.setenv("MITAC_APP_ID", "81")
     before = project.files()
-    refused = project.make()
+    refused = project.plan("create")
     assert (refused["code"], platform.sent) == ("old_project", [])
     assert "按一次「儲存」" in refused["message"] and project.files() == before
 
@@ -168,7 +99,7 @@ def test_go_on_after_an_interruption_makes_one_agent_and_one_app(project, platfo
     stopped = project.make()
     assert stopped["details"]["platform_says"] == LOST["detail"]
     half = row(check=False)
-    assert (half["state"], half["can_continue"], half["details"]) == ("half", True, stopped["details"])
+    assert (half["state"], half["buttons"], half["details"]) == ("half", [{"text": "繼續", "do": "send"}], stopped["details"])
     assert stopped["message"] in half["notes"]
     assert listed()["window"]["made"] is None
 

@@ -1,11 +1,12 @@
-"""The 確認視窗: the window in which the student makes an agent, on a port of its own (docs/adr/0010).
+"""The 確認視窗: the window in which the student makes and changes an agent, on a port of its own (docs/adr/0010).
 
 start() opens it next to the stage, and VCStage shows it in a frame on top of everything. The rules for the agents
 are in shell/project_agents.py: the main program gives its functions to start(). This file must not import mcp:
 the window opens also when the tool port cannot start.
 
-The address is url + "#do=create", or url + "#do=send&file=agent_k3f9" to go on with half done work. The window tells
-VCStage only "agent-window:done", "agent-window:close" and "agent-window:chat" (shell/static/agent-window/window.js).
+The address is url + "#do=create", or with a file: url + "#do=edit&file=agent_k3f9". "send" goes on with half done work.
+The window asks for a plan, and the button of the student answers it with the plan_id. The window tells VCStage only
+"agent-window:done", "agent-window:close" and "agent-window:chat" (shell/static/agent-window/window.js).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 
-from .agent_files import MY_TOOLS, Settings, file_name_problem, problems
+from .agent_files import file_name_problem
 from .local_port import LocalPort
 from .my_tools_page import Guard, read_object
 from .this_computer import from_this_computer
@@ -32,9 +33,8 @@ STATIC = Path(__file__).resolve().parent / "static"
 @dataclass(frozen=True)
 class AgentWork:
     """What the window can ask for. Each function blocks, gives a dict, and does not raise for an expected failure."""
-    plan: Callable[..., dict]     # plan(do, file=None): what to show the student. It changes nothing
-    make: Callable[..., dict]     # make(fields, space_id=None): 建立
-    resume: Callable[..., dict]   # resume(file): 繼續, and 再試一次 when the Agent 設定 is already written
+    plan: Callable[..., dict]     # plan(do, file=None): what to show the student, and its plan_id. It changes nothing
+    answer: Callable[..., dict]   # answer(plan_id, choice, given): the button that the student pressed
     work: Callable[[], dict]      # {"running": ..., "last": ...}: the window shows it after F5
 
 
@@ -115,7 +115,8 @@ def make_app(agents: AgentWork) -> FastAPI:
 
     @app.post("/window/answer")
     async def answer(request: Request):
-        """The button that the student pressed: {"choice": "make", "fields", "space_id"} or {"choice": "resume", "file"}.
+        """The button that the student pressed: {"plan_id", "choice"}, and for some choices "fields", "space_id" or
+        "agent_id". The plan knows the agent and what each choice does.
         request: a name that the window chose, to find the answer again when it did not arrive.
         The work goes on when the student closes the window."""
         given = await read_object(request)
@@ -131,13 +132,12 @@ def make_app(agents: AgentWork) -> FastAPI:
         return answers[name]
 
     async def do_what_it_asks(given: dict) -> dict:
-        if given.get("choice") == "make":
-            return await make(agents, given)
-        if given.get("choice") == "resume":
-            if not is_file_name(given.get("file")):
-                return no_such_file()
-            return await anyio.to_thread.run_sync(agents.resume, given["file"])
-        return failure("not_ready_yet", "這個還沒做好。什麼都沒有改。")
+        chosen = {"space_id": given.get("space_id"), "agent_id": given.get("agent_id")}
+        if any(number is not None and type(number) is not int for number in chosen.values()):   # a bool is an int too
+            return failure("wrong_choice", "找不到你選的那一個。請再選一次。")
+        fields = given.get("fields") if isinstance(given.get("fields"), dict) else {}
+        chosen["fields"] = {key: text(value) for key, value in fields.items()}
+        return await anyio.to_thread.run_sync(agents.answer, text(given.get("plan_id")), text(given.get("choice")), chosen)
 
     @app.get("/window/work")
     def work(request: str | None = None):
@@ -149,19 +149,6 @@ def make_app(agents: AgentWork) -> FastAPI:
         return {**agents.work(), "request": mine}
 
     return app
-
-
-async def make(agents: AgentWork, given: dict) -> dict:
-    fields = given.get("fields") if isinstance(given.get("fields"), dict) else {}
-    settings = Settings(text(fields.get("name")), text(fields.get("purpose")), text(fields.get("personality")),
-                        text(fields.get("tools")) or MY_TOOLS)
-    wrong = problems(settings)
-    if wrong:
-        return failure("fields_wrong", "有些地方要改。請看每一格下面的說明。") | {"fields": wrong}
-    space_id = given.get("space_id")
-    if space_id is not None and type(space_id) is not int:   # a bool is an int too
-        return failure("space_gone", "找不到這個 Space。請再選一次。")
-    return await anyio.to_thread.run_sync(agents.make, vars(settings).copy(), space_id)
 
 
 def text(value) -> str:

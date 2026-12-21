@@ -10,6 +10,7 @@ from shell import agent_files, server
 from shell.agent_files import Settings
 
 SNACK = Settings("點心師傅", "推薦點心", "你會做點心")
+EDIT, GO_ON = {"text": "修改", "do": "edit"}, {"text": "繼續", "do": "send"}
 
 
 class Project:
@@ -80,14 +81,14 @@ def test_a_made_agent_shows_its_name_and_purpose_and_can_chat(project):
     for agent in (only(), only(check=True)):
         assert (agent["file"], agent["name"], agent["purpose"]) == ("snack", "點心師傅", "推薦點心")
         assert (agent["state"], agent["label"], agent["notes"]) == ("latest", "", [])
-        assert (agent["app_id"], agent["can_chat"], agent["can_continue"]) == (90, True, False)
+        assert (agent["app_id"], agent["can_chat"], agent["buttons"]) == (90, True, [EDIT])
 
 
 def test_half_done_work_can_go_on(project):
     project.settings()
     project.work()
     agent = only()
-    assert (agent["name"], agent["state"], agent["can_continue"], agent["can_chat"]) == ("點心師傅", "half", True, False)
+    assert (agent["name"], agent["state"], agent["buttons"], agent["can_chat"]) == ("點心師傅", "half", [GO_ON], False)
 
 
 def test_a_broken_file_says_the_line_and_the_reason_and_its_agent_still_chats(project):
@@ -96,6 +97,8 @@ def test_a_broken_file_says_the_line_and_the_reason_and_its_agent_still_chats(pr
     agent = only()
     assert (agent["state"], agent["can_chat"]) == ("broken", True)
     assert "snack.md" in agent["text"] and "第 4 行的「顏色」不能用" in agent["text"]
+    assert agent["buttons"] == []
+    assert "agents/snack.md" in agent["to_copy"] and "第 4 行的「顏色」不能用" in agent["to_copy"]
 
 
 def edit(project):
@@ -108,7 +111,6 @@ FILE_STATES = {
     "not_listed": lambda project: project.list(),
     "file_gone": lambda project: (project.root / "agents" / "snack.md").unlink(),
     "other_space": lambda project: project.list(space_id=3),
-    "half_updated": lambda project: project.work("update"),
     "half_deleted": lambda project: project.work("delete"),
 }
 
@@ -118,7 +120,7 @@ def test_a_state_of_the_second_batch_says_that_it_is_not_ready(project, state, c
     project.make()
     change(project)
     agent = only()
-    assert (agent["state"], agent["can_continue"]) == (state, False)
+    assert (agent["state"], agent["buttons"]) == (state, [EDIT] if state == "changed" else [])
     assert state == "file_gone" or "這個還沒做好" in agent["text"]
     assert agent["can_chat"] is (state not in ("not_sent", "other_space"))
 

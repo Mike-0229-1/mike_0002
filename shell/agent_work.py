@@ -1,0 +1,284 @@
+"""What each action with an agent of this project needs: why it stops, its plan, and the files at its end.
+
+An action is one file: agent_make.py, agent_edit.py, agent_update.py, agent_send.py. It imports this one, and
+project_agents.py calls it. This module knows nothing about HTTP entries or .env.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from . import agent_files, agent_list
+from .agent_files import ALL_TOOLS, MY_TOOLS, Place, Settings
+from .mitac import (AuthError, BadAnswerError, ForbiddenError, MitacClient, MitacError, NetworkError, NotFoundError,
+                    TooManyError)
+
+MESSAGES = {
+    "not_logged_in": "還沒登入。請先打開右邊的「連線設定」登入。",
+    "login_ended": "登入過期了。請再登入，再按一次。做好的部分會留著。",
+    "busy": "正在處理另一個 agent。請等一下。",
+    "fields_wrong": "有欄位要改。請看欄位下面的說明。",
+    "old_project": "請先在第 2 步選好現在的 agent，按一次「儲存」，再建立新的。",
+    "space_no_access": "你的帳號不能用這個 Space。請在第 2 步選自己的 Space。",
+    "space_gone": "找不到這個 Space。請在第 2 步選自己的 Space。",
+    "no_right": "你的帳號現在不能建立或更新 agent，請告訴老師。",
+    "no_model": "這個 Space 還沒有設定模型，請告訴老師。",
+    "model_unknown": "現在看不到這個 Space 有沒有設定模型，所以沒有建立。請等一下再按一次。",
+    "agent_unhealthy": "平台說它還不能聊天。請到 Agent Builder 看一下，或問老師。",
+    "network": "連不到 Agent Builder。請檢查網路，再按一次。",
+    "not_sure": "連線斷了，不知道平台有沒有做完。請等一下再按一次，VCStage 會先檢查。",
+    "not_applied": "平台說收到了，但是內容沒有變。請等一下再按一次。",
+    "plan_old": "這個視窗開太久了。請再看一次。",
+    "not_yours": "它是別的地方做的，所以這裡不能改，也不能刪。要改請到 Agent Builder。",
+    "tools_stuck": "接上工具以後它不能聊天，而且 VCStage 拿不掉工具。請到 Agent Builder 拿掉它的 vans-mcp。",
+}
+# The student can press again with no other step first.
+RETRY = {"busy", "model_unknown", "agent_unhealthy", "too_many", "network", "not_sure", "platform_error",
+         "not_written", "not_applied", "tools_stuck"}
+
+
+class Stop(Exception):
+    """The work stops here. The student sees the message, and can open the details."""
+
+    def __init__(self, code: str, message: str | None = None, details: dict | None = None,
+                 fields: dict[str, str] | None = None, saved: bool = False, reason: str | None = None):
+        """saved: the words of the student are in the project already, so only 再試一次 is left to do.
+        reason: the message without what the row of the agent says anyway."""
+        super().__init__(message or MESSAGES[code])
+        self.code, self.details, self.fields, self.saved, self.reason = code, details, fields, saved, reason
+
+    def result(self, file: str | None) -> dict:
+        return {"ok": False, "code": self.code, "message": str(self), "details": self.details,
+                "retry": self.saved or self.code in RETRY, "file": file,
+                **({"fields": self.fields} if self.fields else {}),
+                **({"saved": True, "reason": self.reason} if self.saved else {})}
+
+
+def not_ready_yet(what: str) -> Stop:
+    return Stop("not_ready_yet", f"這個還沒做好：{what}。什麼都沒有改。")
+
+
+def cannot_match(name: str) -> Stop:
+    return Stop("cannot_match", f"平台上有一個 {name}，但是和剛才送出的不一樣，所以停下來，什麼都沒有改。"
+                                "請到 Agent Builder 看一下，或問老師。")
+
+
+def name_taken(name: str) -> Stop:
+    return Stop("name_taken", f"這個專案已經有另一個「{name}」。請換一個名字。")
+
+
+def not_written(error: OSError) -> Stop:
+    file = Path(str(error.filename)).name.removesuffix(".tmp") if error.filename else "檔案"
+    return Stop("not_written", f"寫不了 {file}。請關掉正在使用它的程式，再按一次。")
+
+
+def explain(client: MitacClient, space_id: int | None, error: MitacError) -> Stop:
+    """The Stop for an error of the platform. space_id is None when the call was not about one Space."""
+    code, message = "platform_error", f"平台出錯了（{error.status}）。請等一下再按一次。"
+    if isinstance(error, AuthError):
+        code, message = "login_ended", None
+    elif isinstance(error, NetworkError):
+        code, message = "network", None
+    elif isinstance(error, TooManyError):
+        code, message = "too_many", str(error)
+    elif isinstance(error, ForbiddenError):
+        code, message = "no_right", None
+        try:   # the whole Space, or only the right to make an agent?
+            if space_id is not None:
+                client.list_apps(space_id)
+        except ForbiddenError:
+            code = "space_no_access"
+        except MitacError:
+            pass
+    elif isinstance(error, BadAnswerError):
+        message = str(error)
+    elif error.status in (400, 409, 422):
+        says = ((error.details or {}).get("platform_says") or "平台沒有說原因").replace("\n", "；").rstrip("。.")
+        code, message = "refused", f"平台不接受這份內容：{says}。"
+    return Stop(code, message, error.details)
+
+
+@contextmanager
+def stops(client: MitacClient | None, space_id: int | None = None):
+    """Each expected failure inside becomes a Stop, with the text for the student."""
+    try:
+        yield
+    except MitacError as error:
+        raise explain(client, space_id, error)
+    except agent_files.BrokenRecord as error:
+        raise Stop("record_broken", str(error))
+    except agent_list.BadList as error:
+        raise Stop("list_broken", f"agent 名單（agents.json）壞了：{error}。請打開「連線設定」。")
+    except OSError as error:
+        raise not_written(error)
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What the student sees before the press, and what a press can do (section 6.1). A plan changes nothing.
+
+    window: which window shows it (shell/static/agent-window/). show: what that window needs.
+    choices: the buttons, {choice: function(desk, plan, given)}. given has the fields, space_id and agent_id.
+    seen: the version of the file and of the content on the platform. The choice compares them with the ones of then.
+    kind: what the work does, make or update. The window needs it for the text of the result."""
+    window: str
+    show: dict
+    choices: dict[str, Callable[[Desk, Plan, dict], dict]]
+    do: str
+    kind: str
+    place: Place
+    file: str | None = None
+    name: str = ""
+    seen: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Desk:
+    """What one action works with: the project, and the login of the moment in which it started.
+
+    Another login in the middle does not change the work. tell(file=, name=) is for the running work in the window."""
+    root: Path
+    login: MitacClient | None
+    old_project: Callable[[], bool]
+    sleep: Callable[[float], None]
+    tell: Callable[..., None] = lambda **_: None
+    planned: Place | None = None   # of the plan that the student answers. It counts when the login ended since then
+
+    @property
+    def has_login(self) -> bool:
+        return self.login is not None and bool(self.login.token)
+
+    @property
+    def client(self) -> MitacClient:
+        if not self.has_login:
+            raise Stop("not_logged_in")
+        return self.login
+
+    @property
+    def place(self) -> Place:
+        if self.planned and not self.has_login:
+            return self.planned
+        return Place(self.client.base, self.client.email or "", self.root)
+
+    def agents(self) -> dict | None:
+        """The agent 名單, or None for a new project."""
+        agents = agent_list.load(self.root / "agents.json")
+        if agents is None and self.old_project():
+            raise Stop("old_project")
+        return agents
+
+    def check_name(self, agents: dict | None, name: str, own_file: str | None = None) -> None:
+        """No other agent of the 名單 or of agents/ has this name. One in agents/ is maybe not on the platform yet."""
+        taken = {other for agent in (agents["agents"] if agents else [])
+                 for other in (agent["name"], *agent.get("other_names", []))}
+        for path in agent_files.md_files(self.root):   # not read_all: it hides two files with the same name
+            settings = agent_files.read_one(path).settings
+            if settings and path.stem != own_file:
+                taken.add(settings.name)
+        if name in taken:
+            raise name_taken(name)
+
+
+def no_such_file(file: str | None = None) -> Stop:
+    return Stop("no_such_file", f"agents/ 裡沒有 {file}.md。" if file else "agents/ 裡沒有這個檔案。")
+
+
+def check_file_name(file) -> None:
+    """The file becomes a part of a path, so it must be only a name."""
+    if not isinstance(file, str) or agent_files.file_name_problem(file):
+        raise no_such_file()
+
+
+def settings_from(fields: dict) -> Settings:
+    """The Agent 設定 that the student typed. Stop says what is wrong with each field."""
+    texts = {key: value if isinstance(value := fields.get(key), str) else ""
+             for key in ("name", "purpose", "personality", "tools")}
+    settings = agent_files.clean(Settings(**{**texts, "tools": texts["tools"] or MY_TOOLS}))
+    wrong = agent_files.problems(settings)
+    if wrong:
+        raise Stop("fields_wrong", fields=wrong)
+    if settings.tools == ALL_TOOLS:
+        raise not_ready_yet(f"「{ALL_TOOLS}」")
+    return settings
+
+
+def success(file: str, record: dict, notes: list[str]) -> dict:
+    return {"ok": True, "file": file, "name": record["sent"]["name"], "space_id": record["space_id"],
+            "agent_id": record["agent_id"], "app_id": record["app_id"], "notes": notes}
+
+
+def default_model(client: MitacClient, space_id: int) -> tuple[int, str]:
+    """The default provider and model of the Space. Without them a new agent cannot answer (section 6.5)."""
+    for last in (False, True):
+        try:
+            space = client.get_space(space_id)
+            break
+        except ForbiddenError as error:
+            raise Stop("space_no_access", details=error.details)
+        except NotFoundError as error:
+            raise Stop("space_gone", details=error.details)
+        except (AuthError, TooManyError) as error:
+            raise explain(client, space_id, error)
+        except MitacError as error:
+            if last:
+                raise Stop("model_unknown", details=error.details)
+    provider, model = space.get("default_llm_provider_id"), space.get("default_llm_model_name")
+    if not provider or not model:
+        name = f"是「{space['name']}」，編號 {space_id}" if space.get("name") else f"的編號是 {space_id}"
+        raise Stop("no_model", f"{MESSAGES['no_model']}Space {name}。")   # the student tells it to the teacher
+    return provider, model
+
+
+# --- the end of an action: the files of the project
+
+
+def write_agent(client: MitacClient, place: Place, file: str, record: dict) -> None:
+    """The 建立記錄, the agent 名單 and made-agents.json, and then the work is done. The work goes last: until then the
+    next press writes the rest."""
+    root = place.root
+    parents = parents_of(client, record["space_id"], agent_list.load(root / "agents.json"))
+    agent_files.write_record(root, file, record)
+    agent_list.update(root / "agents.json", lambda agents: with_agent(agents, record, parents))
+    agent_files.put_made(place, file, record)
+    agent_files.remove_work(place, file)
+
+
+def parents_of(client: MitacClient, space_id: int, agents: dict | None) -> dict[int, dict]:
+    """The agents of the old entries that have only an App: {app_id: its new fields} (section 2.5).
+
+    A problem here stops nothing: the next write of the 名單 tries again."""
+    found: dict[int, dict] = {}
+    for entry in agents["agents"] if agents and agents["space_id"] == space_id else []:
+        if entry["app_id"] is None or entry.get("agent_id") is not None:
+            continue
+        try:
+            parent = client.parent_agent(space_id, entry["app_id"])
+        except (AuthError, NetworkError, TooManyError):
+            break   # the next ones would fail too, and the student waits
+        except MitacError:
+            continue
+        if isinstance(parent.get("name"), str):
+            found[entry["app_id"]] = {"agent_id": parent["id"], "agent_name": parent["name"]}
+    return found
+
+
+def with_agent(agents: dict | None, record: dict, parents: dict[int, dict]) -> dict:
+    """The agent 名單 with the agent of the record. Only the first agent of a new 名單 is also the default."""
+    new = agent_files.list_entry(record)
+    if agents is None:
+        return {"space_id": record["space_id"], "default": new["name"], "agents": [new]}
+    if agents["space_id"] != record["space_id"]:   # it changed during the work
+        raise Stop("not_ready_yet", "這個還沒做好：換 Space。agent 名單沒有改。")
+    entries, is_there = [], False
+    for entry in agents["agents"]:
+        if entry.get("agent_id") == new["agent_id"]:
+            entry, is_there = {**entry, **new}, True
+        elif new["name"] in (entry["name"], *entry.get("other_names", [])):
+            raise name_taken(new["name"])
+        elif entry.get("agent_id") is None and entry["app_id"] in parents:
+            entry = {**entry, **parents[entry["app_id"]]}
+        entries.append(entry)
+    return {**agents, "agents": entries if is_there else [*entries, new]}

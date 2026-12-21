@@ -6,8 +6,9 @@ import threading
 import pytest
 from fake_platform import FakePlatform
 
-from shell import agent_files, project_agents
-from shell.project_agents import ProjectAgents, lost_tools, with_my_tools
+from shell import agent_files, agent_list, agent_make, agent_tools
+from shell.agent_tools import lost_tools, with_my_tools
+from shell.project_agents import ProjectAgents
 
 FIELDS = {"name": "海盜店長", "purpose": "用海盜的口氣和客人聊天", "personality": "你是一位海盜。\n說話要有禮貌。",
           "tools": "我的工具"}
@@ -26,7 +27,11 @@ class Project:
                                     self.waits.append)
 
     def make(self, space_id=2, **changes):
-        return self.agents.make({**FIELDS, **changes}, space_id)
+        """建立 without a window. The press in the window is in test_make_agent_path.py."""
+        return self.agents.do("create", lambda desk: agent_make.make(desk, {**FIELDS, **changes}, space_id), "make")
+
+    def resume(self, file):
+        return self.agents.do("send", lambda desk: agent_make.resume(desk, file), "make", file)
 
     def write_list(self, agents):
         (self.root / "agents.json").write_text(json.dumps(agents, ensure_ascii=False), encoding="utf-8")
@@ -130,7 +135,7 @@ def test_an_empty_list_gets_the_agent_and_no_default(project):
 def go_on(project, first):
     """Press again. Without a file there was no half-done work."""
     assert first["ok"] is False and first["file"]
-    return project.agents.resume(first["file"])
+    return project.resume(first["file"])
 
 
 @pytest.mark.parametrize("call", POSTS)
@@ -187,7 +192,7 @@ def test_a_second_press_after_the_end_does_nothing(project, platform):
     open_my_tools(platform)
     first = project.make()
     before = project.files(), len(platform.sent)
-    second = project.agents.resume(first["file"])
+    second = project.resume(first["file"])
     assert (second["ok"], second["agent_id"]) == (True, first["agent_id"])
     assert (project.files(), len(platform.sent)) == before
 
@@ -235,7 +240,7 @@ def test_a_file_that_cannot_be_written_is_written_at_the_next_press(project, mon
     def refuse(*_args):
         raise PermissionError(13, "in use", "agents.json.tmp")
     with monkeypatch.context() as patch:
-        patch.setattr(project_agents.agent_list, "write", refuse)
+        patch.setattr(agent_list, "write", refuse)
         first = project.make()
     assert (first["code"], first["message"]) == ("not_written", "寫不了 agents.json。請關掉正在使用它的程式，再按一次。")
     assert is_done(project, go_on(project, first))
@@ -267,7 +272,7 @@ def test_a_file_that_changed_later_is_not_sent_and_the_student_knows(project, pl
     project.edit(first["file"], personality="新的個性。")
     result = go_on(project, first)
     assert is_done(project, result)
-    assert project_agents.FILE_CHANGED in result["notes"]
+    assert agent_make.FILE_CHANGED in result["notes"]
     assert agent_files.read_record(project.root, first["file"])["sent"]["personality"] == FIELDS["personality"]
 
 
@@ -307,19 +312,19 @@ def tools_of(platform):
 
 
 @pytest.mark.parametrize("prepare, note", [
-    (lambda fake: None, project_agents.NO_VANS_MCP),
-    (lambda fake: fake.failures.update({("GET", "/3/tools"): (428, {})}), project_agents.NOT_AUTHORIZED),
-    (lambda fake: fake.mcp_tools.update({3: ["use_my_tool", "calendar"]}), project_agents.NOT_OPEN),
+    (lambda fake: None, agent_tools.NO_VANS_MCP),
+    (lambda fake: fake.failures.update({("GET", "/3/tools"): (428, {})}), agent_tools.NOT_AUTHORIZED),
+    (lambda fake: fake.mcp_tools.update({3: ["use_my_tool", "calendar"]}), agent_tools.NOT_OPEN),
     (lambda fake: fake.failures.update({("GET", "/3/tools"): (500, {"detail": "down"})}),
-     project_agents.TOOLS_UNREACHABLE)])
+     agent_tools.TOOLS_UNREACHABLE)])
 def test_an_agent_without_tools_can_chat_and_the_student_knows_why(project, platform, prepare, note):
-    if note != project_agents.NO_VANS_MCP:
+    if note != agent_tools.NO_VANS_MCP:
         open_my_tools(platform)
     prepare(platform)
     result = project.make()
     assert is_done(project, result)
     assert result["notes"] == [note] and "再按" not in note
-    assert result.get("details", {}).get("platform_says") == ("down" if note == project_agents.TOOLS_UNREACHABLE else None)
+    assert result.get("details", {}).get("platform_says") == ("down" if note == agent_tools.TOOLS_UNREACHABLE else None)
     assert not any("tools" in body for _, _, body in platform.sent)
     record = agent_files.read_record(project.root, result["file"])
     assert (record["mcp_id"], record["tool_names"], record["tools_waiting"]) == (None, [], True)
@@ -345,7 +350,7 @@ def test_of_two_vans_mcps_the_authorized_one_is_used(project, platform):
 
 
 @pytest.mark.parametrize("failure, note", [
-    (None, project_agents.TOOLS_NOT_STORED), ((500, {"detail": "down"}), project_agents.TOOLS_UNREACHABLE)])
+    (None, agent_tools.TOOLS_NOT_STORED), ((500, {"detail": "down"}), agent_tools.TOOLS_UNREACHABLE)])
 def test_tools_that_the_platform_did_not_store(project, platform, failure, note):
     open_my_tools(platform)
     platform.store = lambda item: {key: value for key, value in item.items() if key != "tools"}
@@ -375,7 +380,7 @@ def test_tools_that_break_the_agent_are_taken_out(project, platform):
     platform.refuse = breaks_with_tools(platform)
     result = project.make()
     assert is_done(project, result)
-    assert (result["notes"], tools_of(platform)) == ([project_agents.TOOLS_TAKEN_OUT], {"mcps": []})
+    assert (result["notes"], tools_of(platform)) == ([agent_tools.TOOLS_TAKEN_OUT], {"mcps": []})
     assert agent_files.read_record(project.root, result["file"])["tools_waiting"] is True
 
 
@@ -417,7 +422,7 @@ def test_tools_that_break_the_agent_are_taken_out_also_without_the_tool_list(pro
     no_list(platform)
     result = go_on(project, first)
     assert is_done(project, result)
-    assert (result["notes"], tools_of(platform)) == ([project_agents.TOOLS_TAKEN_OUT], {"mcps": []})
+    assert (result["notes"], tools_of(platform)) == ([agent_tools.TOOLS_TAKEN_OUT], {"mcps": []})
     record = agent_files.read_record(project.root, result["file"])
     assert (record["mcp_id"], record["tool_names"], record["tools_waiting"]) == (None, [], True)
 
@@ -446,7 +451,7 @@ def test_tools_that_never_arrived_wait_when_the_tool_list_cannot_be_read(project
     platform.failures.clear()
     NO_LIST["no authorization"](platform)
     result = go_on(project, first)
-    assert is_done(project, result) and result["notes"] == [project_agents.NOT_AUTHORIZED]
+    assert is_done(project, result) and result["notes"] == [agent_tools.NOT_AUTHORIZED]
     assert agent_files.read_record(project.root, result["file"])["tools_waiting"] is True
 
 
@@ -455,7 +460,7 @@ def test_a_health_check_with_no_answer_keeps_the_tools(project, platform):
     platform.failures["GET", "/health"] = (500, {})
     result = project.make()
     assert is_done(project, result)
-    assert result["notes"] == [project_agents.HEALTH_UNKNOWN] and tools_of(platform)["mcps"]
+    assert result["notes"] == [agent_tools.HEALTH_UNKNOWN] and tools_of(platform)["mcps"]
 
 
 def test_other_tools_that_the_platform_lost_are_put_back(project, platform):
@@ -526,7 +531,7 @@ def test_a_platform_that_wants_a_model_gets_the_default_of_the_space(project, pl
     platform.refuse = lambda method, path, body: (422, {}) \
         if method == "POST" and path.endswith("/agents") and "provider_id" not in body else None
     result = project.make()
-    assert is_done(project, result) and project_agents.MODEL_WRITTEN in result["notes"]
+    assert is_done(project, result) and agent_make.MODEL_WRITTEN in result["notes"]
     [first, second] = [body for _, path, body in platform.sent if path.endswith("/agents")]
     assert second == {**first, "provider_id": 5, "model_name": "model"}
 
@@ -535,7 +540,7 @@ def test_an_app_that_wants_a_model_gets_the_default_of_the_space(project, platfo
     platform.refuse = lambda method, path, body: (400, {}) \
         if path.endswith("/attach_agent") and "provider_id" not in platform.agents[body["agent_id"]] else None
     result = project.make()
-    assert is_done(project, result) and project_agents.MODEL_WRITTEN in result["notes"]
+    assert is_done(project, result) and agent_make.MODEL_WRITTEN in result["notes"]
     assert [body for method, _, body in platform.sent if method == "PUT"] == [{"provider_id": 5, "model_name": "model"}]
 
 
@@ -606,8 +611,8 @@ def test_what_is_not_ready_changes_nothing(project):
     project.edit("pirate")   # a member of the group wrote it, or began it on another computer
     for action in (lambda: project.make(name="新的", tools="vans-mcp 全部"),
                    lambda: project.make(name="新的", space_id=9),
-                   lambda: project.agents.resume("pirate"),
-                   lambda: project.agents.plan("edit", "pirate")):
+                   lambda: project.resume("pirate"),
+                   lambda: project.agents.plan("send", "pirate")):
         result = nothing_changed(project, action)
         assert (result["code"], result["file"]) == ("not_ready_yet", None)
         assert result["message"].startswith("這個還沒做好：") and result["message"].endswith("什麼都沒有改。")
@@ -619,15 +624,15 @@ def test_another_account_and_another_space_do_not_go_on_with_the_work(project, p
     platform.lose_request = None
     platform.sent.clear()
     project.client.email = "other@example.com"
-    assert nothing_changed(project, lambda: project.agents.resume(file))["code"] == "not_ready_yet"
+    assert nothing_changed(project, lambda: project.resume(file))["code"] == "not_ready_yet"
     project.client.email = "student@example.com"
     project.write_list({**OLD_LIST, "space_id": 9})
-    assert nothing_changed(project, lambda: project.agents.resume(file))["code"] == "not_ready_yet"
+    assert nothing_changed(project, lambda: project.resume(file))["code"] == "not_ready_yet"
 
 
 @pytest.mark.parametrize("file", ["nobody", "../agents", ""])
 def test_a_file_that_is_not_there(project, file):
-    assert nothing_changed(project, lambda: project.agents.resume(file))["code"] == "no_such_file"
+    assert nothing_changed(project, lambda: project.resume(file))["code"] == "no_such_file"
 
 
 def test_a_second_press_at_the_same_time_is_busy(project, platform):
@@ -655,10 +660,12 @@ def test_a_second_press_at_the_same_time_is_busy(project, platform):
 
 
 def test_the_plan_of_a_new_project_has_the_spaces(project):
-    assert nothing_changed(project, lambda: project.agents.plan("create")) == {
-        "ok": True, "do": "create", "space_id": None, "spaces": [{"id": 2, "name": "Space"}]}
+    plan = nothing_changed(project, lambda: project.agents.plan("create"))
+    assert (plan["ok"], plan["window"], plan["space_id"], plan["spaces"]) == (
+        True, "create", None, [{"id": 2, "name": "Space"}])
     project.write_list(OLD_LIST)
-    assert project.agents.plan("create") == {"ok": True, "do": "create", "space_id": 2, "spaces": []}
+    plan = project.agents.plan("create")
+    assert (plan["ok"], plan["space_id"], plan["spaces"]) == (True, 2, [])
 
 
 @pytest.mark.parametrize("failures, code", [
