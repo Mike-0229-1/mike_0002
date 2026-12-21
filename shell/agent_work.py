@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from . import agent_files, agent_list
+from . import agent_files, agent_list, old_project
 from .agent_files import MY_TOOLS, Place, Settings
 from .mitac import (AuthError, BadAnswerError, ForbiddenError, MitacClient, MitacError, NetworkError, NotFoundError,
                     TooManyError)
@@ -22,7 +22,11 @@ MESSAGES = {
     "login_ended": "登入過期了。請再登入，再按一次。做好的部分會留著。",
     "busy": "正在處理另一個 agent。請等一下。",
     "fields_wrong": "有欄位要改。請看欄位下面的說明。",
-    "old_project": "請先在第 2 步選好現在的 agent，按一次「儲存」，再建立新的。",
+    "old_project": "現在讀不到這個專案原來的 agent，所以什麼都沒有改。請等一下再按一次。",
+    "old_agent_gone": "這個專案原來的 agent 不能用了。要不帶它繼續嗎？",
+    "agents_move": "換 Space 以後，這個專案的 agent 要重新接上。",
+    "space_changed": "這個專案剛剛換了 Space，所以停下來了。請關掉視窗，再看一次清單。",
+    "chat_running": "它正在回答。請等一下再換。",
     "space_no_access": "你的帳號不能用這個 Space。請在第 2 步選自己的 Space。",
     "space_gone": "找不到這個 Space。請在第 2 步選自己的 Space。",
     "no_right": "你的帳號現在不能建立或更新 agent，請告訴老師。",
@@ -42,7 +46,7 @@ MESSAGES = {
 }
 # The student can press again with no other step first.
 RETRY = {"busy", "model_unknown", "agent_unhealthy", "too_many", "network", "not_sure", "platform_error",
-         "not_written", "not_applied", "tools_stuck", "tools_unreachable"}
+         "not_written", "not_applied", "tools_stuck", "tools_unreachable", "old_project"}
 
 
 class Stop(Exception):
@@ -125,6 +129,18 @@ def stops(client: MitacClient | None, space_id: int | None = None):
 
 
 @dataclass(frozen=True)
+class Asked:
+    """What the address of the window says next to the file. Nobody checked it yet.
+
+    name: the name that a page writes. agent_id: an agent of the Space. want: the button of the row, for connect.
+    without_old: the old project goes on without its agent, because this account cannot use it any more."""
+    name: str | None = None
+    agent_id: int | None = None
+    want: str | None = None
+    without_old: bool = False
+
+
+@dataclass(frozen=True)
 class Plan:
     """What the student sees before the press, and what a press can do (section 6.1). A plan changes nothing.
 
@@ -141,16 +157,7 @@ class Plan:
     file: str | None = None
     name: str = ""
     seen: dict = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class Asked:
-    """What the address of the window says next to the file. Nobody checked it yet.
-
-    name: the name that a page writes. agent_id: an agent of the Space. want: the button of the row, for connect."""
-    name: str | None = None
-    agent_id: int | None = None
-    want: str | None = None
+    asked: Asked = Asked()   # what the plan was for. ProjectAgents.plan() writes it
 
 
 @dataclass(frozen=True)
@@ -160,11 +167,11 @@ class Desk:
     Another login in the middle does not change the work. tell(file=, name=) is for the running work in the window."""
     root: Path
     login: MitacClient | None
-    old_project: Callable[[], bool]
+    old_project: Callable[[], tuple[int, int | None] | None]   # the Space and the App of .env, for no 名單
     sleep: Callable[[float], None]
     tell: Callable[..., None] = lambda **_: None
     planned: Place | None = None   # of the plan that the student answers. It counts when the login ended since then
-    asked: Asked = Asked()   # only for a plan
+    asked: Asked = Asked()   # for a plan, and for the answer to it
     pages: Callable[[], Found] = Found   # which page asks which agent now
 
     @property
@@ -184,11 +191,32 @@ class Desk:
         return Place(self.client.base, self.client.email or "", self.root)
 
     def agents(self) -> dict | None:
-        """The agent 名單, or None for a new project."""
+        """The agent 名單, or None for a new project.
+
+        An old project gets the one that it will have: with its agent (old_project.py). keep_list() writes it."""
         agents = agent_list.load(self.root / "agents.json")
-        if agents is None and self.old_project():
-            raise Stop("old_project")
+        space_id, app_id = self.old_project() or (None, None)
+        if agents is not None or app_id is None or self.asked.without_old:
+            return agents
+        try:
+            agents = old_project.first_list(self.client, space_id, app_id)
+        except AuthError:
+            raise
+        except MitacError as error:
+            raise Stop("old_project", details=error.details)
+        if agents is None:
+            raise Stop("old_agent_gone")
         return agents
+
+    def list_in_space(self) -> dict | None:
+        """agents(), and an empty 名單 when the project has only a Space. None: nobody chose a Space yet."""
+        agents, old = self.agents(), self.old_project()
+        return old_project.empty_list(old[0]) if agents is None and old else agents
+
+    def keep_list(self, agents: dict | None) -> None:
+        """Write the first 名單 of an old project, before the work that adds to it. agents: from agents()."""
+        if agents is not None:
+            agent_list.update(self.root / "agents.json", lambda now: now or agents)
 
     def check_name(self, agents: dict | None, name: str, own_file: str | None = None) -> None:
         """No other agent of the 名單 or of agents/ has this name. A name that has no agent yet is free."""
@@ -285,7 +313,7 @@ def write_agent(client: MitacClient, place: Place, file: str, record: dict) -> N
     agent_files.write_record(root, file, record)
     agent_list.update(root / "agents.json", lambda agents: with_agent(agents, record, parents))
     agent_files.put_made(place, file, record)
-    agent_files.remove_work(place, file)
+    agent_files.remove_work(place, file, record["space_id"])
 
 
 def parents_of(client: MitacClient, space_id: int, agents: dict | None) -> dict[int, dict]:
@@ -313,7 +341,7 @@ def with_agent(agents: dict | None, record: dict, parents: dict[int, dict]) -> d
     if agents is None:
         return {"space_id": record["space_id"], "default": new["name"], "agents": [new]}
     if agents["space_id"] != record["space_id"]:   # it changed during the work
-        raise Stop("not_ready_yet", "這個還沒做好：換 Space。agent 名單沒有改。")
+        raise Stop("space_changed")
     entries, is_there = [], any(entry.get("agent_id") == new["agent_id"] for entry in agents["agents"])
     for entry in agents["agents"]:
         if entry.get("agent_id") == new["agent_id"]:

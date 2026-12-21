@@ -122,6 +122,12 @@ function showWorking(){
   show(current.heading(), form && !current.wide && (!saved || current.showsForm) ? [form.element] : [], buttons, {hint: current.working});
 }
 
+// The agent of an old project does not work any more (docs/design/make-agent.md, section 11.1). 繼續 goes on without it.
+function askWithoutOld(question){
+  const cancel = button("取消", askClose);
+  show(question.message, [], [cancel, button("繼續", () => openNext({...which, without_old: true}), "main")], {focus: cancel});
+}
+
 const askPlan = (what, agent) => ask("POST", "/window/plan", {do: what, file: agent, ...which});
 
 // The student chose, and another question comes next. next: what it is about, as ASKED.
@@ -195,6 +201,7 @@ function finish(result){
     tell("done");   // the list in VCStage can be different now, also after a failure
   }
   if (result.ok) return (sender || current).done(result);
+  if (result.code === "old_agent_gone") return askWithoutOld(result);
   if (result.plan) return openPlan(result.plan, result.message);
   if (isTyping() || PLAN && current.stays && !result.retry) return current.open(result);
   showFailure(result, saved || DO === "send" ? goOn : startAgain);
@@ -266,6 +273,7 @@ async function begin(){
     if (plan.ok && current.prepare) current.prepare(plan, before);
     return before.result ? finish(before.result) : follow(now);
   }
+  if (plan.code === "old_agent_gone") return askWithoutOld(plan);
   if (!plan.ok) return showFailure(plan, startAgain);
   openWindow(before);
 }

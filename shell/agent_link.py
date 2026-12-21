@@ -25,7 +25,7 @@ class MustAsk(Stop):
 
     def __init__(self, asked: Asked):
         super().__init__("waiting", "要由學生選。")
-        self.window = {"do": "connect", **{key: value for key, value in asdict(asked).items() if value is not None}}
+        self.window = {"do": "connect", **{key: value for key, value in asdict(asked).items() if value}}
 
     def result(self, file: str | None) -> dict:
         return {**super().result(file), "window": self.window}
@@ -154,10 +154,9 @@ def connected(agents: dict, name: str, new: dict, notes: list[str]) -> dict:
 
 
 def the_list(desk: Desk) -> dict:
-    agents = desk.agents()
+    agents = desk.list_in_space()
     if agents is None:
-        raise Stop("not_ready_yet", "這個還沒做好：還沒有 agent 名單時，從 Space 選一個。"
-                                    "請先在第 2 步選好 agent，按一次「儲存」。什麼都沒有改。")
+        raise Stop("no_space", "還沒有選 Space。請先在「連線設定」的第 2 步選一個。")
     return agents
 
 
@@ -228,6 +227,7 @@ def write(desk: Desk, agents: dict, name: str, new: dict, rename: bool) -> None:
     def change(now: dict | None) -> dict:
         check_space(now, agents["space_id"])
         return with_connected(now, name.strip(), new, parents, rename)
+    desk.keep_list(agents)
     agent_list.update(desk.root / "agents.json", change)
 
 

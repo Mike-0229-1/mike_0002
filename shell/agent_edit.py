@@ -98,5 +98,6 @@ def write_file(desk: Desk, mine: Mine, settings: Settings) -> None:
         agent_files.replace(desk.root, mine.file, settings, mine.version)
     except (OSError, agent_files.FileChanged):
         with suppress(OSError):
-            agent_files.put_work(desk.place, mine.work) if mine.work else agent_files.remove_work(desk.place, mine.file)
+            agent_files.put_work(desk.place, mine.work) if mine.work \
+                else agent_files.remove_work(desk.place, mine.file, mine.record["space_id"])
         raise

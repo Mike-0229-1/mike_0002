@@ -16,7 +16,7 @@ import sys
 import threading
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -30,6 +30,7 @@ from pydantic import BaseModel, field_validator
 
 from . import (agent_files, agent_list, agent_window, chat_partner, db, my_tools, my_tools_page, page_hint,
                page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
+from .agent_work import Stop
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .my_tool_calls import MyToolCalls
@@ -142,7 +143,7 @@ def require_ids() -> tuple[int, int]:
     if agent["state"] == chat_partner.GONE:
         raise partner_gone(400, agent["name"])
     if agent["app_id"] is None:
-        raise HTTPException(400, f"「{agent['name']}」還沒有選 App，請到「連線設定」選一個。")
+        raise HTTPException(400, f"「{agent['name']}」還不能聊天。請打開「連線設定」，看第 2 步的說明。")
     return agents["space_id"], agent["app_id"]
 
 
@@ -195,8 +196,8 @@ def chat_problem(status: int, details: dict | None = None) -> ApiError:
     if agent:
         return partner_gone(status, agent["name"], details)
     # an old project with no agent 名單, or the list broke after the call started
-    reason = "你的帳號不能用現在的 App" if status == 403 else "找不到現在的 App"
-    return ApiError(status, f"{reason}，請到「連線設定」換成自己的 App。", details=details)
+    reason = "你的帳號看不到現在的 agent" if status == 403 else "平台上找不到現在的 agent"
+    return ApiError(status, f"{reason}，請換一個人聊，或打開「連線設定」。", details=details)
 
 
 def call_chat(fn, *args):
@@ -511,102 +512,6 @@ def spaces():
     return {"spaces": call(c.list_spaces)}
 
 
-@app.get("/api/apps")
-def apps(space_id: int):
-    c = require_client()
-    return {"apps": call(c.list_apps, space_id)}
-
-
-class AgentBody(BaseModel):
-    name: str
-    purpose: str = ""
-    app_id: int | None
-    app_name: str
-    old_name: str | None = None   # the name in agents.json now; None for a new agent
-
-
-class AgentsBody(BaseModel):
-    space_id: int
-    default: str
-    agents: list[AgentBody]
-    rebuild: bool = False   # the student chose 重新建立名單: a broken agents.json becomes a .bak file
-
-
-@app.get("/api/agents")
-def agents():
-    """The agent 名單 for 連線設定第 2 步. list is None when there is none, and also when it is broken (error)."""
-    try:
-        return {"list": read_agents(), "error": None}
-    except HTTPException as e:
-        return {"list": None, "error": e.detail}
-
-
-@app.post("/api/agents")
-def save_agents(body: AgentsBody):
-    """連線設定第 2 步：存 agent 名單。這個專案做的 agent 不會被拿掉或改掉（docs/design/make-agent.md 第 15.1 節）。"""
-    try:
-        saved = agent_list.save(AGENTS_FILE, body.space_id, body.default,
-                                [agent.model_dump() for agent in body.agents], rebuild=body.rebuild,
-                                made_here=lambda old: made_agents(old, body.space_id, body.rebuild))
-    except agent_list.SpaceStays as e:
-        raise ApiError(409, f"這個還沒做好：{e}。什麼都沒有改。", "not_ready_yet")
-    except agent_list.BrokenFile as e:
-        raise HTTPException(400, f"沒有儲存，因為現在的 agents.json 壞了：{e}。請先修好這個檔案，或按「重新建立名單」。")
-    except agent_list.BadList as e:
-        raise HTTPException(400, f"沒有儲存：{e}。")
-    except OSError as e:
-        raise HTTPException(500, f"寫不了 agents.json（{e.strerror}）。請關掉正在使用這個檔案的程式，再試一次。")
-    # Without this, a project that loses its agents.json would go back to the old App in silence.
-    if env("MITAC_SPACE_ID") or env("MITAC_APP_ID"):
-        save_env(MITAC_SPACE_ID="", MITAC_APP_ID="")
-    return {"ok": True, "backup": saved.backup.name if saved.backup else None, "kept": saved.kept}
-
-
-def made_agents(old: dict, space_id: int, rebuild: bool) -> list[dict]:
-    """The entries of the agent 名單 that 儲存 must not change. After 重新建立名單 they come from the 建立記錄."""
-    if not old and not rebuild:
-        return []
-    root = AGENTS_FILE.parent
-    records = agent_files.read_records(root)
-    if old:
-        found = agent_files.made_here(root, old)
-    else:
-        found = {file: agent_files.list_entry(record) for file, record in records.items()
-                 if isinstance(record, dict) and record["space_id"] == space_id}
-    for file, record in records.items():
-        if isinstance(record, agent_files.BrokenRecord) and file not in found:   # nobody knows which agent it is
-            raise agent_list.BadList(str(record).removesuffix("。"))
-    return list(found.values())
-
-
-@app.get("/api/agents/check")
-def check_agents():
-    """Can this account use the App of each agent (docs/design/page-question.md, section 4.2)?
-    state: ok | no_access | not_found | no_app | unknown. app_name is the name on the platform now, or None."""
-    c = require_client()
-    agents = read_agents()
-    if not agents:
-        return {"agents": []}
-    space, closed, names = agents["space_id"], None, {}
-    try:
-        names = {item["id"]: item["name"] for item in call(c.list_apps, space)}
-    except HTTPException as e:
-        if e.status_code not in (403, 404):
-            raise
-        closed = "no_access" if e.status_code == 403 else "not_found"   # the whole Space
-
-    def state_of(app_id: int | None) -> str:
-        if app_id is None:
-            return "no_app"
-        return closed or ("ok" if app_id in names else missing_app_state(c, space, app_id))
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        states = list(pool.map(state_of, [agent["app_id"] for agent in agents["agents"]]))
-    return {"agents": [{"name": agent["name"], "app_id": agent["app_id"], "state": state,
-                        "app_name": names.get(agent["app_id"])}
-                       for agent, state in zip(agents["agents"], states)]}
-
-
 def missing_app_state(client, space: int, app_id: int) -> str:
     """Why the App list of this account does not have this App. Only a 403 tells that the App is there."""
     try:
@@ -639,7 +544,7 @@ def with_space(listed: dict, place: agent_files.Place, space: int, found: dict |
                answer: space_agents.Answer) -> dict:
     """Both blocks of step 2. A connected agent that no page uses goes from the one above to 「Space 裡其他的」."""
     work = [item for item in agent_files.all_work(place) if item.get("space_id") == space]
-    block, rows = space_agents.shown(answer, listed["agents"], work, has_list=found is not None)
+    block, rows = space_agents.shown(answer, listed["agents"], work)
     return {**listed, "agents": rows, "space": block}
 
 
@@ -712,6 +617,79 @@ def close_hint(body: HintBody):
     return {"ok": True}
 
 
+# --- the Space of the agent 名單 (sections 11.1 and 11.2). Nothing on the platform changes.
+class SpaceBody(BaseModel):
+    space_id: int
+    confirmed: bool = False     # 換過去: the student read that the agents must be connected again
+    without_old: bool = False   # 繼續: the old project goes on without the agent of .env
+
+
+@contextmanager
+def no_reply():
+    """Nobody answers now, and no message of the chat starts while this is open."""
+    with REPLY_LOCK:
+        if STATE.messages or STATE.reply is not None or STAGE_VERSION.is_asking():
+            raise Stop("chat_running")
+        yield
+
+
+@contextmanager
+def as_api_error():
+    """A Stop of ProjectAgents becomes the answer of an entry here."""
+    try:
+        yield
+    except Stop as stop:
+        status = {"not_logged_in": 401, "login_ended": 401, "old_project": 502, "not_written": 500, "list_broken": 400}
+        raise ApiError(status.get(stop.code, 409), str(stop), stop.code, stop.details)
+
+
+def use_space(space_id: int, confirmed: bool = False, without_old: bool = False) -> None:
+    """The codes agents_move and old_agent_gone are questions. The next call has the answer: confirmed, without_old."""
+    with as_api_error():
+        STATE.agents.choose_space(space_id, confirmed, without_old, no_reply())
+
+
+@app.post("/api/project-agents/space")
+def choose_space(body: SpaceBody):
+    """選 Space. The names of the 名單 stay, and its agents must be connected again."""
+    require_client()
+    with as_api_error(), no_reply():   # before the questions
+        pass
+    use_space(body.space_id, body.confirmed, body.without_old)
+    SPACE_MEMORY.forget()
+    check_project_files()
+    return {"ok": True}
+
+
+class RebuildBody(BaseModel):
+    space_id: int
+
+
+@app.post("/api/project-agents/rebuild")
+def rebuild_list(body: RebuildBody):
+    """重新建立名單. backup: the name of the file with the broken text, or None when there was no file."""
+    require_client()
+    with as_api_error():
+        backup = STATE.agents.rebuild(body.space_id)
+    SPACE_MEMORY.forget()
+    check_project_files()
+    return {"ok": True, "backup": backup}
+
+
+def old_project() -> tuple[int, int | None] | None:
+    """The Space of .env, and the App of an old project."""
+    space, app_id = env("MITAC_SPACE_ID"), env("MITAC_APP_ID")
+    return (int(space), int(app_id) if app_id else None) if space else None
+
+
+def forget_old_project() -> None:
+    if env("MITAC_SPACE_ID") or env("MITAC_APP_ID"):
+        try:
+            save_env(MITAC_SPACE_ID="", MITAC_APP_ID="")
+        except OSError:   # another program has .env. The next work tries again
+            pass
+
+
 def list_of_agents(read) -> dict:
     last = STATE.agents and STATE.agents.work()["last"] or {}
     window = {"url": STATE.agent_window.url if STATE.agent_window else None,
@@ -773,8 +751,8 @@ def start_agent_window(stage_port: int):
     """Open the 確認視窗 (docs/adr/0010). When it cannot start, step 2 says why; the stage opens anyway."""
     STATE.agents = agents = ProjectAgents(
         AGENTS_FILE.parent, client=lambda: STATE.client,
-        old_project=lambda: bool(env("MITAC_SPACE_ID") and env("MITAC_APP_ID")), login_ended=forget_login,
-        pages=pages_now)
+        old_project=old_project, login_ended=forget_login,
+        pages=pages_now, forget_old=forget_old_project)
     STATE.agent_window = None
     try:
         STATE.agent_window = agent_window.start(AGENTS_FILE.parent, stage_port, agent_window.AgentWork(
@@ -824,6 +802,7 @@ class PartnerBody(BaseModel):
     name: str | None = None
     in_space: bool = False   # an agent of 「Space 裡其他的」: agent_id tells which one, or app_id when nobody knows it
     agent_id: int | None = None
+    without_old: bool = False   # as in SpaceBody
 
 
 @app.post("/api/chat/partner")
@@ -831,6 +810,8 @@ def set_partner(body: PartnerBody):
     """和它聊: it writes only .vcstage/chat.json. The next call of the chat drops the open Session (chat_ids)."""
     c = require_client()
     wanted, space = person_in_space(c, body) if body.in_space else (None, None)
+    if wanted and read_agents() is None:   # the first 名單. The pages without a name still ask the old agent
+        use_space(space, without_old=body.without_old)
     with REPLY_LOCK:   # a message counts from its start, so its agent cannot change
         refuse_during_reply()
         agents = read_agents()
@@ -855,11 +836,7 @@ def refuse_during_reply() -> None:
 def person_in_space(client, body: PartnerBody) -> tuple[dict, int]:
     """The agent of 「Space 裡其他的」 that the student chose, as the platform says now, and its Space."""
     refuse_during_reply()
-    agents = read_agents()
-    if agents is None:
-        raise ApiError(409, "這個還沒做好：舊專案直接和 Space 裡其他的聊。請先在第 2 步選好現在的 agent，按一次「儲存」。",
-                       "not_ready_yet")
-    space = agents["space_id"]
+    space = require_space()
     found = call(space_agents.find_person, client, space, body.agent_id, body.app_id)
     if found is None:
         raise ApiError(409, "它還不能聊天，要先準備好。請再按一次「和它聊」。", "not_prepared")

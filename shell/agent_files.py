@@ -512,9 +512,14 @@ def all_work(place: Place) -> list[dict]:
     return [item for item in read_made(place.root)["work"] if place.has(item)]
 
 
-def find_work(place: Place, file: str) -> dict | None:
-    """The half-done work for agents/<file>.md, in any Space, or None."""
-    return next((item for item in all_work(place) if item.get("file") == file), None)
+def find_work(place: Place, file: str, space_id: int | None = None) -> dict | None:
+    """The half-done work for agents/<file>.md in this Space, or None. Without a Space: in any one.
+    The work of another Space waits there. Nobody uses it, and nobody takes it out (section 6.2)."""
+    return next((item for item in all_work(place) if is_work(item, file, space_id)), None)
+
+
+def is_work(item: dict, file: str, space_id: int | None) -> bool:
+    return item.get("file") == file and space_id in (None, item.get("space_id"))
 
 
 def is_saved_version(work: dict | None, version: str | None) -> bool:
@@ -523,14 +528,14 @@ def is_saved_version(work: dict | None, version: str | None) -> bool:
 
 
 def put_work(place: Place, work: dict) -> None:
-    """Remember half-done work before the next step. It takes the place of the older work for the same file.
-    A prepare has no file: there the agent on the platform counts."""
-    put(place, "work", {**work, **place.fields()}, ("file",) if "file" in work else PREPARE_KEYS)
+    """Remember half-done work before the next step. It takes the place of the older work for the same file
+    and Space. A prepare has no file: there the agent on the platform counts."""
+    put(place, "work", {**work, **place.fields()}, ("space_id", "file") if "file" in work else PREPARE_KEYS)
 
 
-def remove_work(place: Place, file: str) -> None:
+def remove_work(place: Place, file: str, space_id: int | None = None) -> None:
     def change(data: dict) -> None:
-        data["work"] = [item for item in data["work"] if not (place.has(item) and item.get("file") == file)]
+        data["work"] = [item for item in data["work"] if not (place.has(item) and is_work(item, file, space_id))]
     change_made(place.root, change)
 
 

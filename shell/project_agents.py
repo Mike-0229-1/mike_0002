@@ -12,6 +12,7 @@
     agent_tools.py    the rules for the tools of an agent. agent_tools_send.py sends them
     agent_link.py     接上: a name of a page gets an agent of the Space. Also 是同一個, and the rules of the command use
     agent_ready.py    準備好: an agent of the Space that cannot chat yet gets its App
+    agent_space.py    選 Space, 換 Space and 重新建立名單. They have no window
 
 A new action is a new file with a function that gives a Plan, and one line in PLANS (or in agent_send.WINDOWS).
 The plan has the choices of the student, so nothing else changes here. This module knows nothing about HTTP entries
@@ -25,9 +26,9 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable
+from typing import Callable, ContextManager
 
-from . import agent_edit, agent_link, agent_make, agent_send, my_tools
+from . import agent_edit, agent_link, agent_make, agent_send, agent_space, my_tools
 from .agent_work import Asked, Desk, Plan, Stop, not_ready_yet, stops
 from .mitac import MitacClient
 from .page_agents import Found
@@ -45,15 +46,18 @@ class ProjectAgents:
     """One work at a time. Each function can take minutes, so call it in a thread.
 
     client: gives the login of the student, or None.
-    old_project: does .env have a Space and an App? It counts only when the project has no agent 名單.
+    old_project: the Space and the App of .env, or None. The App can be None. They count only without an agent 名單.
+    forget_old: takes them out of .env, because the project has a 名單 now.
     login_ended: gets the client whose login the platform does not accept any more.
     pages: which page asks which agent now."""
 
-    def __init__(self, root: Path, client: Callable[[], MitacClient | None], old_project: Callable[[], bool],
+    def __init__(self, root: Path, client: Callable[[], MitacClient | None], old_project: Callable[[], tuple[int, int | None] | None],
                  login_ended: Callable[[MitacClient], None], sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.monotonic, pages: Callable[[], Found] = Found):
+                 clock: Callable[[], float] = time.monotonic, pages: Callable[[], Found] = Found,
+                 forget_old: Callable[[], None] = lambda: None):
         self._root, self._client, self._old_project = root, client, old_project
         self._login_ended, self._sleep, self._clock, self._pages = login_ended, sleep, clock, pages
+        self._forget_old = forget_old
         self._lock = threading.Lock()   # held for the whole work
         self._running: dict | None = None
         self._last: dict | None = None
@@ -65,14 +69,17 @@ class ProjectAgents:
         return {"running": self._running, "last": self._last}
 
     def plan(self, do: str, file: str | None = None, name: str | None = None, agent_id: int | None = None,
-             want: str | None = None) -> dict:
-        """What the window shows before the student presses a button. It changes nothing. name, agent_id, want: Asked.
+             want: str | None = None, without_old: bool = False) -> dict:
+        """What the window shows before the student presses a button. It changes nothing. name, agent_id, want and
+        without_old: Asked.
         plan_id: for answer(), 10 minutes long."""
+        asked = Asked(name, agent_id, want, without_old)
+
         def look(desk: Desk) -> Plan:
             if do not in PLANS:
                 raise not_ready_yet("這個動作")
             desk.client   # a window opens only with a login
-            return PLANS[do](replace(desk, asked=Asked(name, agent_id, want)), file)
+            return replace(PLANS[do](replace(desk, asked=asked), file), asked=asked)
         try:
             plan = self._run(look)
         except Stop as stop:
@@ -100,12 +107,12 @@ class ProjectAgents:
         def press(desk: Desk) -> dict:
             if desk.has_login and desk.place != plan.place:
                 raise Stop("plan_old")   # another login since then
-            desk = replace(desk, planned=plan.place)
+            desk = replace(desk, planned=plan.place, asked=plan.asked)
             try:
                 return plan.choices[choice](desk, plan, given)
             except Stop as stop:
                 if stop.code in ("file_changed", "platform_moved") and stop.plan is None:
-                    stop.plan = PLANS[plan.do](desk, plan.file)   # the student sees what is there now
+                    stop.plan = replace(PLANS[plan.do](desk, plan.file), asked=plan.asked)   # the student sees what is there now
                 raise
         return self.do(plan.do, press, plan.kind, plan.file, plan.name)
 
@@ -126,12 +133,37 @@ class ProjectAgents:
             return {**result, "kind": kind}
         finally:
             self._running = None
+            self._end()
+
+    def _end(self) -> None:
+        try:
+            if (self._root / "agents.json").is_file():   # without this, a project that loses it later goes back to
+                self._forget_old()                       # the old agent in silence
+        finally:
             self._lock.release()
+
+    def choose_space(self, space_id: int, confirmed: bool, without_old: bool, no_reply: ContextManager) -> None:
+        """選 Space (agent_space.choose). It changes only the files of the project. A Stop says why it did not."""
+        self._alone(lambda desk: agent_space.choose(replace(desk, asked=Asked(without_old=without_old)), space_id,
+                                                    confirmed, no_reply))
+
+    def rebuild(self, space_id: int) -> str | None:
+        """重新建立名單 (agent_space.rebuild)."""
+        return self._alone(lambda desk: agent_space.rebuild(desk, space_id))
+
+    def _alone(self, action: Callable[[Desk], str | None]) -> str | None:
+        """Not during a work: it adds its agent to the 名單 of the Space in which it started."""
+        if not self._lock.acquire(blocking=False):
+            raise Stop("busy")
+        try:
+            return self._run(action)
+        finally:
+            self._end()
 
     def _tell(self, **changes) -> None:
         self._running = {**self._running, **changes}
 
-    def _run(self, action: Callable[[Desk], Plan | dict]) -> Plan | dict:
+    def _run(self, action: Callable[[Desk], object]):
         """Run the action with the login of now. Each expected failure is a Stop."""
         client = self._client()
         try:

@@ -126,7 +126,7 @@ def test_a_state_of_the_second_batch_says_that_it_is_not_ready(project, state, c
     project.make()
     change(project)
     agent = only()
-    buttons = {"not_sent": [SEE_AND_MAKE], "changed": [SEE_AND_UPDATE, EDIT]}.get(state, [])
+    buttons = {"not_sent": [SEE_AND_MAKE], "changed": [SEE_AND_UPDATE, EDIT], "other_space": [SEE_AND_MAKE]}.get(state, [])
     assert (agent["state"], agent["buttons"]) == (state, buttons)
     assert buttons or state == "file_gone" or "這個還沒做好" in agent["text"]
     assert agent["can_chat"] is (state not in ("not_sent", "other_space"))

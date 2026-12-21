@@ -34,6 +34,11 @@ class StageVersion:
                 self._published = self._newest
             return self._published
 
+    def is_asking(self) -> bool:
+        """有網頁提問還沒送出回答。"""
+        with self._lock:
+            return self._questions > 0
+
     def page_saved(self) -> None:
         """網頁做完一次資料庫修改。只延長還沒結束的等待。"""
         with self._lock:

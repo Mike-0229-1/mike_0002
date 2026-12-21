@@ -158,7 +158,11 @@ class MockClient:
         return True
 
     def get_app(self, space_id: int, app_id: int, step: str = "") -> dict:
-        return self.made.find(self.made.apps, space_id, app_id)
+        if app_id >= FIRST_NUMBER:
+            return self.made.find(self.made.apps, space_id, app_id)
+        self._check_app(space_id, app_id)   # 小的編號不是在這裡建立的，例如舊專案 .env 裡的 App
+        return next((app for app in self.list_apps(space_id) if app["id"] == app_id),
+                    {"id": app_id, "name": "這個專案的 App（模擬）"})
 
     def parent_agent(self, space_id: int, app_id: int, step: str = "") -> dict:
         return self.get_agent(space_id, self.get_app(space_id, app_id).get("parent_agent_id"))

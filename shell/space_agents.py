@@ -28,9 +28,7 @@ NAME_CHARS, PURPOSE_CHARS = 40, 200
 CANNOT_READ = "現在讀不到。"
 ONLY_CHAT = "你的帳號只看得到可以聊天的 agent。"
 NOT_ALL = "還有沒讀到的。"
-SAVE_FIRST = "要和它們聊，請先在上面選好現在的 agent，按一次「儲存」。"
 NOT_READY = "還沒準備好。按「和它聊」時，會先問你。"
-NOT_READY_HERE = "還沒準備好，現在不能聊天。"   # without a 名單 there is no 和它聊
 PART = "是別的 agent 的一部分"
 TEMPLATE = "範本"
 
@@ -206,23 +204,21 @@ def numbers_in(value) -> set[int]:
 # --- the rows
 
 
-def shown(answer: Answer, used: list[dict], work: list[dict], has_list: bool) -> tuple[dict, list[dict]]:
+def shown(answer: Answer, used: list[dict], work: list[dict]) -> tuple[dict, list[dict]]:
     """The block 「Space 裡其他的」, {"agents", "notes", "failed", "details"}, and the rows that stay above it.
 
-    used: the rows of 「這個專案在用」. work: the half-done work of this project. has_list: the project has an agent 名單,
-    so the chat can go to one of these agents."""
+    used: the rows of 「這個專案在用」. work: the half-done work of this project."""
     found, notes = answer.space, []
     if answer.failed:
         notes.append(CANNOT_READ + (f"這是 {found.at} 讀到的。" if found else ""))
-    rows, moved = others(found, used, work, has_list) if found else ([], [])
+    rows, moved = others(found, used, work) if found else ([], [])
     if found:
-        notes += [text for text, fits in ((ONLY_CHAT, found.limited), (NOT_ALL, found.more),
-                                          (SAVE_FIRST, rows and not has_list)) if fits]
+        notes += [text for text, fits in ((ONLY_CHAT, found.limited), (NOT_ALL, found.more)) if fits]
     block = {"agents": rows, "notes": notes, "failed": answer.failed, "details": answer.details}
     return block, [row for row in used if row not in moved]
 
 
-def others(found: Space, used: list[dict], work: list[dict], has_list: bool) -> tuple[list[dict], list[dict]]:
+def others(found: Space, used: list[dict], work: list[dict]) -> tuple[list[dict], list[dict]]:
     """The rows, and the rows of used that moved here: connected agents that no page uses (section 10.2).
 
     First the moved ones, then who can chat, who cannot yet, the parts of other agents, and the 範本."""
@@ -248,9 +244,9 @@ def others(found: Space, used: list[dict], work: list[dict], has_list: bool) -> 
         is_part, is_template = agent_id in found.parts, agent.get("template") is True
         notes = [f"接上過，名字是「{'」、「'.join(row['name'] for row in same)}」", *linked["notes"]] if linked else []
         notes += [text for text, fits in ((PART, is_part), (TEMPLATE, is_template),
-                                          (NOT_READY if has_list else NOT_READY_HERE, not can_chat)) if fits]
+                                          (NOT_READY, not can_chat)) if fits]
         row = {"agent_id": agent_id, "app_id": app_id, "name": name, "purpose": purpose, "notes": notes,
-               "can_chat": can_chat and has_list, "must_prepare": not can_chat and has_list,
+               "can_chat": can_chat, "must_prepare": not can_chat,
                "use_text": use_text(name, agent_id),
                "linked": linked["name"] if linked else None}
         group = 0 if linked else 4 if is_template else 3 if is_part else 1 if can_chat else 2
@@ -262,7 +258,7 @@ def choices(found: Space, used: list[dict], work: list[dict], name: str) -> dict
     """The agents that can get this name of a page: {"project": [...], "others": [...]}, in the order of step 2.
 
     used: the rows of 「這個專案在用」. The agent that has the name now is not a choice."""
-    others_rows, moved = others(found, used, work, has_list=True)
+    others_rows, moved = others(found, used, work)
     agent_of = {app["id"]: app.get("parent_agent_id") for app in found.agents} if found.limited \
         else {app_id: agent_id for agent_id, app_id in found.chat.items()}
     here = set(agent_of.values()) if found.limited else {agent["id"] for agent in found.agents}

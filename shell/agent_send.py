@@ -14,6 +14,7 @@ from .agent_work import Desk, Plan, check_file_name, no_such_file, not_ready_yet
 WINDOWS: dict[str, Callable[[Desk, str], Plan]] = {
     "half": agent_make.plan_resume,
     "not_sent": agent_make.plan_written,
+    "other_space": agent_make.plan_written,
     # The platform decides between these: the file cannot tell if somebody changed the agent there.
     **dict.fromkeys(("half_updated", "tools_waiting", "changed", "not_listed", "latest"), agent_versions.plan),
 }
