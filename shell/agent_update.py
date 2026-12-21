@@ -6,30 +6,33 @@ with a 建立記錄, found by its number, and never by its name. update() sends 
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from . import agent_files
+from .agent_compare import TITLES, last_sent, lost_names, platform_texts, texts_now, was_changed
 from .agent_files import Settings, same_text
 from .agent_work import (Desk, Plan, Stop, check_file_name, default_model, no_such_file, not_ready_yet, stops,
                          success, write_agent)
 from .mitac import AuthError, MitacClient, MitacError, NetworkError, NotFoundError
 from .platform_errors import UPDATE_AGENT
 
-TITLES = {"description": "名字和用途", "instruction": "個性"}   # what the student calls the fields of the platform
+TOOLS_OUT = "平台上少了「我的工具」，這次還沒有接回去。"
 
 
 @dataclass(frozen=True)
 class Mine:
     """One agent of this project that this computer may change."""
     file: str
-    settings: Settings
-    version: str         # of the .md file
-    record: dict         # its 建立記錄
-    work: dict | None    # its half-done work
+    settings: Settings | None   # None: the file is gone (may_be_gone)
+    version: str | None         # of the .md file
+    record: dict                # its 建立記錄
+    work: dict | None           # its half-done work
 
 
-def find_mine(desk: Desk, file) -> Mine:
-    """The files of the agent. Stop when it is not of this project, or when another ticket owns its case."""
+def find_mine(desk: Desk, file, may_be_gone: bool = False) -> Mine:
+    """The files of the agent. Stop when it is not of this project, or when another ticket owns its case.
+
+    may_be_gone: 儲存 can go on without the file, because the student has the words."""
     if file is None:   # a row with no file was made somewhere else
         raise Stop("not_yours")
     check_file_name(file)
@@ -47,6 +50,8 @@ def find_mine(desk: Desk, file) -> Mine:
         raise not_ready_yet("換 Space")
     if (agent_files.find_made(desk.place, record["space_id"], file) or {}).get("agent_id") != record["agent_id"]:
         raise not_ready_yet("這台電腦第一次改別人建的 agent")
+    if found is None and may_be_gone:
+        return Mine(file, None, None, record, work)
     if found is None:
         raise no_such_file(file)
     if found.settings is None:
@@ -65,23 +70,11 @@ def read_platform(client: MitacClient, record: dict) -> dict:
     return agent
 
 
-def platform_texts(settings: Settings) -> dict[str, str]:
-    """What the platform gets for these settings."""
-    return {"description": f"{settings.name}：{settings.purpose}", "instruction": settings.personality}
-
-
-def texts_now(agent: dict) -> dict[str, str]:
-    return {key: agent.get(key) or "" for key in TITLES}
-
-
-def same_texts(one: dict, other: dict) -> bool:
-    return all(same_text(one[key], other[key]) for key in TITLES)
-
-
-def was_changed(agent: dict, record: dict, settings: Settings | None) -> bool:
-    """Is the text on the platform neither what VCStage read last, nor what the file says now?"""
-    known = [record["platform"], *([platform_texts(settings)] if settings else [])]
-    return not any(same_texts(texts_now(agent), one) for one in known)
+def read_mine(desk: Desk, mine: Mine) -> tuple[Mine, dict]:
+    """mine with the 建立記錄 that fits the platform, and the agent there now. A MitacError goes out."""
+    agent = read_platform(desk.client, mine.record)
+    copy = agent_files.copy_of(desk.place, mine.file, mine.record)
+    return replace(mine, record=last_sent(mine.record, copy, agent)), agent
 
 
 def check_ready(record: dict, settings: Settings) -> None:
@@ -105,6 +98,10 @@ def update(desk: Desk, file: str, record: dict, settings: Settings, agent: dict)
     different = [title for key, title in TITLES.items()
                  if key in changes and not same_text(after.get(key) or "", target[key])]
     notes = [f"平台存的和你寫的不完全一樣：{'、'.join(different)}。"] if different else []
+    lost = lost_names(after, record)
+    if lost:   # somebody took them out on the platform. They wait again, as after a 建立 with no tools
+        notes.append(TOOLS_OUT)
+        record = {**record, "tool_names": [name for name in record["tool_names"] if name not in lost], "tools_waiting": True}
     record = {**record, "sent": {**record["sent"], **asdict(settings)}, "platform": texts_now(after)}
     write_agent(client, desk.place, file, record)
     return success(file, record, notes)
@@ -157,28 +154,27 @@ def not_updated(stop: Stop) -> Stop:
     return Stop(code, message, stop.details, saved=True, reason=reason)
 
 
-def plan_retry(desk: Desk, file: str) -> Plan:
+def plan_retry(desk: Desk, mine: Mine) -> Plan:
     """再試一次: the row is half_updated."""
-    mine = find_mine(desk, file)
-    return Plan("continue", {"file": file, "name": mine.settings.name,
+    return Plan("continue", {"file": mine.file, "name": mine.settings.name,
                              "message": "已經存進專案。接下來會更新到 Agent Builder。"},
                 {"go_on": lambda desk, plan, _given: retry(desk, plan.file)},
-                do="send", kind="update", place=desk.place, file=file, name=mine.settings.name)
+                do="send", kind="update", place=desk.place, file=mine.file, name=mine.settings.name)
 
 
 def retry(desk: Desk, file: str) -> dict:
     """Update the platform with the file that 儲存 wrote."""
     mine = find_mine(desk, file)
     if not agent_files.is_saved_version(mine.work, mine.version):
-        raise not_ready_yet("檔案改過以後，看差別並更新")
+        raise Stop("file_changed")
     check_ready(mine.record, mine.settings)
     try:
         with stops(desk.client, mine.record["space_id"]):
-            agent = read_platform(desk.client, mine.record)
+            mine, agent = read_mine(desk, mine)
             if was_changed(agent, mine.record, mine.settings):
-                raise not_ready_yet("平台上的內容改過了，看差別再選")
+                raise Stop("platform_moved")
             return update(desk, file, mine.record, mine.settings, agent)
     except Stop as stop:
-        if stop.code == "not_ready_yet":
+        if stop.code in ("not_ready_yet", "platform_moved"):
             raise
         raise not_updated(stop)

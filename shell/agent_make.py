@@ -26,7 +26,7 @@ LOOK_AGAIN_SECONDS = 5.0   # after a call with no answer, the platform can need 
 NAME_TRIES = 4             # the first name on the platform, and at most 3 other ones
 NO_ANSWER = (NetworkError, BadAnswerError)   # nobody knows if the platform did it
 MODEL_WRITTEN = "平台要寫明模型，所以寫了現在的預設。老師以後換模型時，它不會跟著換。"
-FILE_CHANGED = "Agent 設定在中斷以後改過。平台上是改以前的內容，因為更新還沒做好。"
+FILE_CHANGED = "Agent 設定在中斷以後改過。平台上是改以前的內容。請按「看差別並更新」。"
 
 
 # --- the plans
@@ -37,18 +37,45 @@ def plan_create(desk: Desk, _file: str | None) -> Plan:
         return Plan("create", {"space_id": space_id, "spaces": spaces},
                     {"make": lambda desk, _plan, given: make(desk, given.get("fields") or {}, given.get("space_id"))},
                     do="create", kind="make", place=desk.place)
-    agents = desk.agents()
+    return plan(*space_to_use(desk, desk.agents()))
+
+
+def plan_written(desk: Desk, file: str) -> Plan:
+    """看內容並建立: the file is there, for example from the Coding Agent, and VCStage never sent it."""
+    found, agents = written_file(desk, file), desk.agents()
+    name = found.settings.name
+    desk.check_name(agents, name, file)
+    space_id, spaces = space_to_use(desk, agents)
+    return Plan("review", {"file": file, "name": name, "fields": asdict(found.settings), "before": None,
+                           "space_id": space_id, "spaces": spaces},
+                {"send": make_written}, do="send", kind="make", place=desk.place, file=file, name=name,
+                seen={"file": found.version})
+
+
+def written_file(desk: Desk, file: str) -> agent_files.AgentFile:
+    """An Agent 設定 that VCStage can send as it is."""
+    found = agent_files.read_all(desk.root).get(file)
+    if found is None:
+        raise no_such_file(file)
+    if found.settings is None:
+        raise Stop("file_broken", f"{file}.md 不能用：{found.problem}")
+    if found.settings.tools == ALL_TOOLS:
+        raise not_ready_yet(f"「{ALL_TOOLS}」")
+    return found
+
+
+def space_to_use(desk: Desk, agents: dict | None) -> tuple[int | None, list[dict]]:
+    """The Space of the 名單. Without a 名單: None, and the Spaces that the student can choose."""
     if agents is not None:
         default_model(desk.client, agents["space_id"])
-        return plan(agents["space_id"], [])
+        return agents["space_id"], []
     try:
-        spaces = [{"id": space["id"], "name": space.get("name") or f"#{space['id']}"}
-                  for space in desk.client.list_spaces()]
+        return None, [{"id": space["id"], "name": space.get("name") or f"#{space['id']}"}
+                      for space in desk.client.list_spaces()]
     except MitacError as error:
         raise explain(desk.client, None, error)
     except (ValueError, KeyError, TypeError, AttributeError):
         raise Stop("platform_error", "平台回傳的 Space 清單格式不對。請等一下再試一次。")
-    return plan(None, spaces)
 
 
 def plan_resume(desk: Desk, file: str) -> Plan:
@@ -66,21 +93,11 @@ def plan_resume(desk: Desk, file: str) -> Plan:
 
 def make(desk: Desk, fields: dict, space_id: int | None = None) -> dict:
     """建立. space_id: the Space that the student chose, when the project has no agent 名單 yet."""
-    client, place, settings = desk.client, desk.place, settings_from(fields)
+    place, settings = desk.place, settings_from(fields)
     desk.tell(name=settings.name)
-    agents = desk.agents()
-    if agents is not None:
-        if space_id not in (None, agents["space_id"]):
-            raise not_ready_yet("換 Space")
-        space_id = agents["space_id"]
-    elif space_id is None:
-        raise Stop("fields_wrong", fields={"space_id": "請選一個 Space。"})
-    desk.check_name(agents, settings.name)
-    if agents is None:   # before the file: with a wrong Space the student can still choose another one
-        default_model(client, space_id)
+    space_id = chosen_space(desk, desk.agents(), space_id, settings.name)
     file = agent_files.create(desk.root, settings)
-    work = {"kind": "make", "file": file, "space_id": space_id, "platform_name": platform_name(file),
-            "sent": asdict(settings), "mcp_id": None, "tool_names": [], "agent_id": None, "app_id": None}
+    work = new_work(file, space_id, settings)
     try:
         agent_files.put_work(place, work)
     except OSError:
@@ -88,6 +105,37 @@ def make(desk: Desk, fields: dict, space_id: int | None = None) -> dict:
         raise
     desk.tell(file=file)
     return send(desk, work)
+
+
+def make_written(desk: Desk, plan: Plan, given: dict) -> dict:
+    """送出 of 看內容並建立. The student saw this version of the file."""
+    found, place, agents = written_file(desk, plan.file), desk.place, desk.agents()
+    record = agent_files.record_to_use(place, agents, plan.file, agent_files.read_record(desk.root, plan.file))
+    if found.version != plan.seen["file"] or record or agent_files.find_work(place, plan.file):
+        raise Stop("file_changed")   # with a 建立記錄 or half-done work, a new agent would be the second one
+    space_id = chosen_space(desk, agents, given.get("space_id"), found.settings.name, plan.file)
+    work = new_work(plan.file, space_id, found.settings)
+    agent_files.put_work(place, work)
+    return send(desk, work)
+
+
+def new_work(file: str, space_id: int, settings: agent_files.Settings) -> dict:
+    return {"kind": "make", "file": file, "space_id": space_id, "platform_name": platform_name(file),
+            "sent": asdict(settings), "mcp_id": None, "tool_names": [], "agent_id": None, "app_id": None}
+
+
+def chosen_space(desk: Desk, agents: dict | None, space_id: int | None, name: str, file: str | None = None) -> int:
+    """The Space for a new agent with this name. It stops before anything is written."""
+    if agents is not None:
+        if space_id not in (None, agents["space_id"]):
+            raise not_ready_yet("換 Space")
+        space_id = agents["space_id"]
+    elif space_id is None:
+        raise Stop("fields_wrong", fields={"space_id": "請選一個 Space。"})
+    desk.check_name(agents, name, file)
+    if agents is None:   # before the file: with a wrong Space the student can still choose another one
+        default_model(desk.client, space_id)
+    return space_id
 
 
 def resume(desk: Desk, file: str) -> dict:

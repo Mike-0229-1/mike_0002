@@ -31,6 +31,8 @@ MESSAGES = {
     "network": "連不到 Agent Builder。請檢查網路，再按一次。",
     "not_sure": "連線斷了，不知道平台有沒有做完。請等一下再按一次，VCStage 會先檢查。",
     "not_applied": "平台說收到了，但是內容沒有變。請等一下再按一次。",
+    "file_changed": "Agent 設定剛剛改過了，所以沒有送出。請再看一次。",
+    "platform_moved": "平台上的內容剛剛改過了，所以沒有送出。請再看一次。",
     "plan_old": "這個視窗開太久了。請再看一次。",
     "not_yours": "它是別的地方做的，所以這裡不能改，也不能刪。要改請到 Agent Builder。",
     "tools_stuck": "接上工具以後它不能聊天，而且 VCStage 拿不掉工具。請到 Agent Builder 拿掉它的 vans-mcp。",
@@ -44,11 +46,14 @@ class Stop(Exception):
     """The work stops here. The student sees the message, and can open the details."""
 
     def __init__(self, code: str, message: str | None = None, details: dict | None = None,
-                 fields: dict[str, str] | None = None, saved: bool = False, reason: str | None = None):
+                 fields: dict[str, str] | None = None, saved: bool = False, reason: str | None = None,
+                 plan: Plan | None = None):
         """saved: the words of the student are in the project already, so only 再試一次 is left to do.
-        reason: the message without what the row of the agent says anyway."""
+        reason: the message without what the row of the agent says anyway.
+        plan: what the student sees next, to choose between two versions."""
         super().__init__(message or MESSAGES[code])
         self.code, self.details, self.fields, self.saved, self.reason = code, details, fields, saved, reason
+        self.plan = plan
 
     def result(self, file: str | None) -> dict:
         return {"ok": False, "code": self.code, "message": str(self), "details": self.details,

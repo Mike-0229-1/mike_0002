@@ -224,23 +224,29 @@ def replaced(old: bytes, settings: Settings) -> bytes:
 
 def version_after(root: Path, file: str, settings: Settings) -> str:
     """The version that the file gets from replace()."""
-    return version_of(replaced(with_file(settings_path(root, file).read_bytes), settings))
+    return version_of(replaced(bytes_or_none(settings_path(root, file)) or b"", settings))
 
 
-def replace(root: Path, file: str, settings: Settings, seen: str) -> None:
-    """Write the whole Agent 設定 again. seen: the version that the student saw. FileChanged when it is another one.
+def bytes_or_none(path: Path) -> bytes | None:
+    try:
+        return with_file(path.read_bytes)
+    except FileNotFoundError:
+        return None
+
+
+def replace(root: Path, file: str, settings: Settings, seen: str | None) -> None:
+    """Write the whole Agent 設定 again. seen: the version that the student saw, or None when the
+    student knows that the file is gone. FileChanged when it is another one.
 
     The old file stays in .vcstage/previous-agents/, only the last one."""
     path = settings_path(root, file)
     with LOCK:
-        try:
-            old = with_file(path.read_bytes)
-        except FileNotFoundError:
+        old = bytes_or_none(path)
+        if (None if old is None else version_of(old)) != seen:
             raise FileChanged(file)
-        if version_of(old) != seen:
-            raise FileChanged(file)
-        new = replaced(old, settings)
-        replace_file(root / ".vcstage" / "previous-agents" / path.name, old)
+        new = replaced(old or b"", settings)
+        if old is not None:
+            replace_file(root / ".vcstage" / "previous-agents" / path.name, old)
         replace_file(path, new)
 
 
@@ -438,6 +444,17 @@ def record_to_use(place: Place, agents: dict | None, file: str, record):
         except BrokenRecord:   # no copy, or a broken one
             pass
     return record
+
+
+def copy_of(place: Place, file: str, record: dict) -> dict | None:
+    """The 建立記錄 that this computer wrote last for the same agent as record. The one in the project can be older,
+    when git put it back (section 2.6)."""
+    copy = (find_made(place, record["space_id"], file) or {}).get("record")
+    try:
+        check_record(file, copy)
+    except BrokenRecord:   # no copy, or a broken one
+        return None
+    return copy if copy["agent_id"] == record["agent_id"] else None
 
 
 def put_made(place: Place, file: str, record: dict) -> None:
