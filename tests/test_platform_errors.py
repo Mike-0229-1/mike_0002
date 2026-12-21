@@ -134,7 +134,7 @@ def test_a_tool_that_does_not_work_points_at_the_authorization(platform, error_t
     else:
         platform.events = [error]
     [answer] = chat()
-    assert answer["error"] == "它的工具現在不能用。請看「Agent 設定」第 3 步的授權。"
+    assert answer["error"] == "它的工具現在不能用。請看「連線設定」第 3 步的授權。"
     assert answer["details"]["error_type"] == error_type
 
 

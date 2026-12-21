@@ -1,6 +1,7 @@
 """The list of the agents of this project in step 2 (docs/design/make-agent.md, sections 3 and 15.1)."""
 
 import json
+import re
 
 import pytest
 from clients import another_computer, this_computer
@@ -289,3 +290,11 @@ def test_an_old_login_ends(project):
     project.platform.failures["GET", "/agents/104"] = (401, {})
     assert this_computer().get("/api/project-agents/check").status_code == 401
     assert server.STATE.client is None
+
+
+def test_the_page_can_get_each_script_that_it_names():
+    client = this_computer()
+    names = re.findall(r'<script src="([^"]+)"', client.get("/").text)
+    assert {"/static/js/space-agents.js", "/static/js/project-agents.js"} <= set(names)
+    for name in names:
+        assert client.get(name).status_code == 200, name

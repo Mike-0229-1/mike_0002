@@ -141,7 +141,7 @@ def test_a_broken_list_is_refused_with_the_reason(project, body):
     good = project.file.read_text(encoding="utf-8")
     project.file.write_text('{"space_id": 2,\n"default"}', encoding="utf-8")
     assert error(ask(**body)) == (400, "list_broken", "agent 名單（agents.json）壞了：第 2 行的 JSON 寫錯了。"
-                                                      "請打開「Agent 設定」。")
+                                                      "請打開「連線設定」。")
     assert project.platform.calls == []   # also not the App of .env
 
     project.file.write_text(good, encoding="utf-8")
@@ -151,7 +151,7 @@ def test_a_broken_list_is_refused_with_the_reason(project, body):
 @BY_NAME_OR_DEFAULT
 def test_an_agent_with_no_app_is_refused(project, body):
     project.write({**PIRATE, "app_id": None}, TEACHER)
-    assert error(ask(**body)) == (400, "agent_no_app", "「海盜店長」還沒有選 App，請到「Agent 設定」選一個。")
+    assert error(ask(**body)) == (400, "agent_no_app", "「海盜店長」還沒有選 App，請到「連線設定」選一個。")
     assert project.platform.calls == []
     assert ask(agent="出題老師").status_code == 200
 
@@ -161,7 +161,7 @@ def test_an_agent_with_no_app_is_refused(project, body):
 def test_an_app_without_access_is_refused(project, body, step):
     project.platform.failures[step, 76] = ForbiddenError("沒有權限（403）。")
     assert error(ask(**body)) == (403, "agent_no_access",
-                                  "你的帳號不能用「海盜店長」，請到「Agent 設定」換成自己的 App。")
+                                  "你的帳號不能用「海盜店長」，請到「連線設定」換成自己的 App。")
     assert project.platform.asked == {76}
     assert ask(agent="出題老師").status_code == 200
 
@@ -205,12 +205,12 @@ def test_without_the_apps_of_the_space_the_text_gives_the_names_in_the_list(proj
 def test_with_no_usable_agent_the_text_says_where_to_go(project):
     project.platform.apps = []
     assert error(ask(agent="算命師")) == (404, "agent_not_found",
-                                       "找不到「算命師」，目前沒有可以用的 agent，請打開「Agent 設定」。")
+                                       "找不到「算命師」，目前沒有可以用的 agent，請打開「連線設定」。")
 
 
 @pytest.mark.parametrize("failure, expected", [
-    (ForbiddenError("沒有權限（403）。"), (403, "agent_no_access", "你的帳號不能用現在的 App，請到「Agent 設定」換成自己的 App。")),
-    (NotFoundError("找不到（404）。"), (404, "agent_not_found", "找不到現在的 App，請到「Agent 設定」重新選一個。"))])
+    (ForbiddenError("沒有權限（403）。"), (403, "agent_no_access", "你的帳號不能用現在的 App，請到「連線設定」換成自己的 App。")),
+    (NotFoundError("找不到（404）。"), (404, "agent_not_found", "找不到現在的 App，請到「連線設定」重新選一個。"))])
 def test_the_app_of_an_old_project_has_the_same_codes(project, failure, expected):
     project.file.unlink()
     project.platform.failures["create", 74] = failure

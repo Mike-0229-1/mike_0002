@@ -80,7 +80,7 @@ def without_note(text: str) -> str:
 # 給學生看的說明：一句白話和下一步。平台的文字只在 details。
 NO_ANSWER = "連不到 Agent Builder。請檢查網路，再試一次。"
 REPLY_FAILED = "agent 沒有回答完。請等一下再試一次。"
-TOOLS_FAILED = "它的工具現在不能用。請看「Agent 設定」第 3 步的授權。"
+TOOLS_FAILED = "它的工具現在不能用。請看「連線設定」第 3 步的授權。"
 TOOL_ERRORS = ("MCPConnectionError", "MCPAuthenticationError", "CredentialRequired")
 
 
