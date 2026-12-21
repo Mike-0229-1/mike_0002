@@ -3,7 +3,8 @@
 
 function projectAgents(){
   const ready = !!STATUS.logged_in && !STATUS.list_error;   // without a login the list is only to look at
-  const rows = (SET.project || []).map((a, i) => projectRow(a, i, ready)).join("");
+  const firstUnused = (SET.project || []).findIndex(a => !a.used);   // the backend puts them last
+  const rows = (SET.project || []).map((a, i) => projectRow(a, i, ready, i === firstUnused)).join("");
   return `<div class="sethead"><h3>Agent 設定</h3>
       <button class="save small" id="make-agent" onclick="makeAgent()" ${ready && SET.window.url ? "" : "disabled"}>＋ 建立 agent</button></div>
     ${SET.window.problem ? `<div class="note">${esc(SET.window.problem)}</div>` : ""}
@@ -11,19 +12,21 @@ function projectAgents(){
     ${SET.projectNote ? `<div class="note">${esc(SET.projectNote)}${projectDetails("", SET.projectDetails)}</div>` : ""}
     ${rows ? `<ul class="made">${rows}</ul>`
       : SET.project === null ? `<p class="meta">讀取中&hellip;</p>`
-      : `<p class="nobody">還沒有 agent。按「＋ 建立 agent」，或在上面選一個。</p>`}`;
+      : `<p class="nobody">還沒有 agent。按「＋ 建立 agent」，或在上面選一個。</p>`}${otherPages(ready)}`;
 }
 
 const projectDetails = (key, details) =>
   detailsBox(details, SET.projectOpen[key], `SET.projectOpen[${JSON.stringify(key)}] = this.open`);
 
-function projectRow(a, i, ready){
+function projectRow(a, i, ready, firstUnused){
   const buttons = !ready ? "" :
     (a.can_continue ? `<button class="save small" onclick="continueAgent(SET.project[${i}].file)" ${SET.window.url ? "" : "disabled"}>繼續</button>` : "")
     + (a.can_chat ? `<button class="save ghost small talk" onclick="talkTo(SET.project[${i}])" ${busy() ? "disabled" : ""}>和它聊</button>` : "");
-  return `<li><span class="who">${esc(a.name)}</span>${a.other_project ? ` <span class="no">（別的專案做的）</span>` : ""}${a.label ? ` <span class="badge">${esc(a.label)}</span>` : ""}
+  return `<li>${firstUnused ? `<p class="sub">還沒有網頁用到</p>` : ""}<span class="who">${esc(a.name)}</span>${
+      a.other_project ? ` <span class="no">（別的專案做的）</span>` : ""}${a.label ? ` <span class="badge">${esc(a.label)}</span>` : ""}
     ${a.purpose ? `<p class="does">${esc(a.purpose)}</p>` : ""}
     ${[a.text, ...a.notes].filter(Boolean).map(text => `<p class="small">${esc(text)}</p>`).join("")}
+    ${pagesOfAgent(a)}
     ${projectDetails(a.file || a.name, a.details)}
     ${buttons ? `<div class="row">${buttons}</div>` : ""}</li>`;
 }
@@ -43,22 +46,56 @@ function syncTalkButtons(){
 
 // Read the list again: first from the files, then with what the platform says. Call it after each change of an agent.
 let PROJECT_READ = 0;   // only the newest read may show its answer
+let PROJECT_CHECK = null;   // the last question to the platform
 // query: "" uses the answers that VCStage has. "?opened=1" and "?again=1": server.py, check_project_agents.
 async function loadProjectAgents(query = ""){
   const read = ++PROJECT_READ;
   const show = (r, failed) => {
     if (read !== PROJECT_READ) return false;
-    if (r.ok){ SET.project = r.data.agents; SET.window = r.data.window; }
+    if (r.ok){ SET.project = r.data.agents; SET.window = r.data.window; SET.pages = r.data.pages; }
     SET.projectNote = r.ok ? r.data.note || "" : failed;
     SET.projectDetails = r.data.details || null;
     renderProjectAgents();
     return r.ok;
   };
   const files = await getJSON("/api/project-agents");
+  if (files.ok && read === PROJECT_READ) SET.projectFiles = files.data.agents;
   if (!show(files, files.data.error || "讀不到清單。") || !STATUS || !STATUS.logged_in || files.data.error) return;
-  const checked = await getJSON("/api/project-agents/check" + query);
+  if (read === PROJECT_READ && files.data.space) showSpaceAgents(files);
+  PROJECT_CHECK = getJSON("/api/project-agents/check" + query);
+  const checked = await PROJECT_CHECK;
   if (read === PROJECT_READ && checked.status === 401) return handleAuthFail(checked);
   if (read === PROJECT_READ) showSpaceAgents(checked);
   show(checked, "現在連不到平台，所以先照專案裡的檔案顯示。");
   renderWhoBar(); loadPartnerTools();
+}
+
+// agents-change of the stage events: a file of the agents changed, or a page asks another agent now.
+// It reads only the files. What the platform said about a row stays, as long as the files say the same about it.
+let FILES_CHANGE = 0;
+async function projectFilesChanged(){
+  if (LOCAL_URL || !STATUS) return;
+  await syncAgent();   // the 聊天對象 can be another one
+  if (!SETTINGS_OPEN || !STATUS) return;   // openSettings() reads the list again
+  await PROJECT_CHECK;
+  const read = PROJECT_READ, change = ++FILES_CHANGE;
+  const [files, list] = await Promise.all([getJSON("/api/project-agents"), getJSON("/api/agents")]);
+  if (read !== PROJECT_READ || change !== FILES_CHANGE || !files.ok) return;   // a newer read has the new files
+  const rows = files.data.agents;
+  SET.project = rows.map(withPlatformAnswer);
+  SET.projectFiles = rows; SET.pages = files.data.pages; SET.window = files.data.window;
+  if (files.data.space) SET.space = {...files.data.space, agents: files.data.space.agents.map(withSpaceNotes)};
+  if (!SET.dirty && list.ok && list.data.list){ SET.list = list.data.list; setDrafts(savedDrafts()); }
+  renderSettings();
+  renderProjectAgents(); renderSpaceAgents();   // also while the student types above the list
+}
+
+const PAGE_FIELDS = ["used", "pages", "unnamed_pages", "maybe_pages", "unloaded_files"];
+const isSameAgent = (one, other) => one.file || other.file ? one.file === other.file : one.name === other.name && one.app_id === other.app_id;
+const withoutPages = row => JSON.stringify(Object.entries(row).filter(([field]) => !PAGE_FIELDS.includes(field)));
+
+function withPlatformAnswer(row){
+  const before = SET.projectFiles.find(a => isSameAgent(a, row)), shown = (SET.project || []).find(a => isSameAgent(a, row));
+  if (!before || !shown || withoutPages(before) !== withoutPages(row)) return row;
+  return {...shown, ...Object.fromEntries(PAGE_FIELDS.map(field => [field, row[field]]))};
 }

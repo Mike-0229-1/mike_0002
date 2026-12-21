@@ -32,6 +32,7 @@ from . import (agent_files, agent_list, agent_window, chat_partner, db, my_tools
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .my_tool_calls import MyToolCalls
+from .page_agents import Found, PageAgents
 from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError, WaitingPage
 from .project_agents import ProjectAgents
 from .stage_version import QuestionHold, StageVersion
@@ -306,14 +307,52 @@ def check_db(force: bool = False) -> int:
         return DB_VERSION
 
 
+# --- agents watcher: agents/, the agent 名單, the 聊天對象 and which page asks which agent. A change bumps
+# AGENTS_VERSION, and the event stream sends agents-change with only this number: classmates can read the stream.
+# The right side then reads GET /api/project-agents. The stage does not reload (docs/design/make-agent.md, section 4.3).
+PAGE_AGENTS = PageAgents()
+AGENTS_VERSION = 0
+AGENTS_LAST: tuple | None = None
+AGENTS_LOCK = threading.Lock()
+
+
+def pages_now() -> Found:
+    """Which page asks which agent, from the files of this moment."""
+    return PAGE_AGENTS.scan(STAGE, stage_snapshot())
+
+
+def agents_snapshot() -> tuple:
+    root, stamps = AGENTS_FILE.parent, {}
+    for path in (AGENTS_FILE, agent_files.chat_path(root), *(root / "agents").glob("*")):
+        try:
+            st = path.stat()
+            stamps[str(path)] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            pass
+    return stamps, pages_now()
+
+
+def check_project_files() -> int:
+    """Compare the files of the agents and the pages with the last snapshot. Bump the version when anything changed."""
+    global AGENTS_VERSION, AGENTS_LAST
+    with AGENTS_LOCK:
+        now = agents_snapshot()
+        if now != AGENTS_LAST:
+            AGENTS_LAST = now
+            AGENTS_VERSION += 1
+        return AGENTS_VERSION
+
+
 async def watch_stage() -> None:
-    global STAGE_LAST, DB_LAST
+    global STAGE_LAST, DB_LAST, AGENTS_LAST
     STAGE_LAST = await asyncio.to_thread(stage_snapshot)   # the start is version 0, no change
     DB_LAST = await asyncio.to_thread(db_snapshot)
+    AGENTS_LAST = await asyncio.to_thread(agents_snapshot)
     while True:
         await asyncio.sleep(POLL_SECONDS)
         await asyncio.to_thread(check_stage)
         await asyncio.to_thread(check_db)
+        await asyncio.to_thread(check_project_files)
 
 
 @asynccontextmanager
@@ -581,8 +620,23 @@ def missing_app_state(client, space: int, app_id: int) -> str:
 @app.get("/api/project-agents")
 def project_agents():
     """The list in step 2, from the files only. error: why agents.json cannot be used, or None.
-    window: the address of the 確認視窗, or the problem that stopped it. made: the last agent that it made, for 和它聊."""
-    return list_of_agents(lambda place, found: {"agents": project_agents_list.from_files(place, found), "note": None})
+    window: the address of the 確認視窗, or the problem that stopped it. made: the last agent that it made, for 和它聊.
+    pages: the pages that name no agent (project_agents_list.other_pages), or None with an error.
+    space: 「Space 裡其他的」 as the last check of the platform said, or None when there was none."""
+    def from_files(place: agent_files.Place, found: dict | None, pages: Found) -> dict:
+        listed = {"agents": project_agents_list.from_files(place, found, pages), "note": None}
+        space = found["space_id"] if found else project_space()
+        answer = SPACE_MEMORY.last(STATE.client, space)
+        return with_space(listed, place, space, found, answer) if answer else listed
+    return list_of_agents(from_files)
+
+
+def with_space(listed: dict, place: agent_files.Place, space: int, found: dict | None,
+               answer: space_agents.Answer) -> dict:
+    """Both blocks of step 2. A connected agent that no page uses goes from the one above to 「Space 裡其他的」."""
+    work = [item for item in agent_files.all_work(place) if item.get("space_id") == space]
+    block, rows = space_agents.shown(answer, listed["agents"], work, has_list=found is not None)
+    return {**listed, "agents": rows, "space": block}
 
 
 @app.get("/api/project-agents/check")
@@ -594,18 +648,17 @@ def check_project_agents(opened: bool = False, again: bool = False):
     answers of more than 60 seconds do not count. again: 重新讀取."""
     c = require_client()
 
-    def checked(place: agent_files.Place, found: dict | None) -> dict:
+    def checked(place: agent_files.Place, found: dict | None, pages: Found) -> dict:
         space = found["space_id"] if found else project_space()
         if space is None:
-            return {"agents": project_agents_list.from_files(place, found), "note": None}
+            return {"agents": project_agents_list.from_files(place, found, pages), "note": None}
         reads = space_reads(c, space, opened, again)
         with ThreadPoolExecutor(max_workers=1) as pool:   # the two lists do not wait for each other
             pool.submit(reads.list_all_agents, space)
-            listed = {"agents": project_agents_list.from_files(place, found), "note": None} if found is None else \
-                call(project_agents_list.with_platform, reads, place, found, missing_app_state, my_tool_titles())
-        work = [item for item in agent_files.all_work(place) if item.get("space_id") == space]
-        return {**listed, "space": call(space_agents.shown, SPACE_MEMORY, reads, space, listed["agents"], work,
-                                        found is not None)}
+            listed = {"agents": project_agents_list.from_files(place, found, pages), "note": None} if found is None \
+                else call(project_agents_list.with_platform, reads, place, found, missing_app_state, my_tool_titles(),
+                          pages)
+        return with_space(listed, place, space, found, call(space_agents.ask, SPACE_MEMORY, reads, space))
     return list_of_agents(checked)
 
 
@@ -630,9 +683,12 @@ def list_of_agents(read) -> dict:
     try:
         found = read_agents()
     except HTTPException as e:
-        return {"agents": [], "note": None, "details": None, "space": None, "error": e.detail, "window": window}
+        return {"agents": [], "note": None, "details": None, "space": None, "error": e.detail, "window": window,
+                "pages": None}
+    pages = pages_now()
     try:
-        answer = {"details": None, "space": None, **read(this_place(), found), "error": None, "window": window}
+        answer = {"details": None, "space": None, **read(this_place(), found, pages), "error": None, "window": window,
+                  "pages": project_agents_list.other_pages(found, pages)}
     except OSError as e:
         raise HTTPException(500, f"讀不到 .vcstage/made-agents.json（{e.strerror}）。請關掉正在使用它的程式，再試一次。")
     for agent in answer["agents"]:   # why the last work with this agent stopped, also after the window is closed
@@ -641,6 +697,31 @@ def list_of_agents(read) -> dict:
             if agent["can_continue"] and not last["ok"]:
                 agent["notes"].append(last["message"])
     return answer
+
+
+class UnnamedBody(BaseModel):
+    name: str
+
+
+@app.post("/api/project-agents/unnamed")
+def choose_for_unnamed_pages(body: UnnamedBody):
+    """改問別人: who the pages without a name ask. It changes only the default of the agent 名單."""
+    require_client()
+
+    def change(agents: dict | None) -> dict:
+        chosen = agent_list.find(agents, body.name) if agents else None
+        if chosen is None:
+            raise ApiError(404, "這個專案沒有這個 agent 了。請再選一次。", "no_such_agent")
+        if chosen["app_id"] is None:
+            raise ApiError(409, f"「{chosen['name']}」還沒有接上，網頁問不到它。請選別的。", "not_connected")
+        return {**agents, "default": chosen["name"]}
+    try:
+        agent_list.update(AGENTS_FILE, change)
+    except agent_list.BadList as e:
+        raise HTTPException(400, f"沒有改，因為 agents.json 壞了：{e}。請打開「連線設定」。")
+    except OSError as e:
+        raise ApiError(500, f"寫不了 agents.json（{e.strerror}）。請關掉正在使用這個檔案的程式，再試一次。", "not_written")
+    return {"ok": True}
 
 
 def forget_login(client) -> None:
@@ -1099,7 +1180,7 @@ def stage_check():
 @app.get("/api/stage/events")
 async def stage_events(request: Request):
     async def gen():
-        seen, db_seen = STAGE_VERSION.published(), DB_VERSION
+        seen, db_seen, agents_seen = STAGE_VERSION.published(), DB_VERSION, AGENTS_VERSION
         yield "retry: 2000\n\n"
         # "hello" gives the current version on every connect, also after a server
         # restart, when the version starts again at 0.
@@ -1114,6 +1195,9 @@ async def stage_events(request: Request):
             if DB_VERSION != db_seen:
                 db_seen = DB_VERSION
                 yield f"event: db-change\ndata: {db_seen}\n\n"
+            if AGENTS_VERSION != agents_seen:
+                agents_seen = AGENTS_VERSION
+                yield f"event: agents-change\ndata: {agents_seen}\n\n"
             await asyncio.sleep(0.3)
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})

@@ -52,6 +52,15 @@ def connect(project, *numbers, **more):  # noqa: F811
     project.list(*[{"name": f"接上的{number}", "purpose": "", "app_id": number + 1000, "app_name": "x",
                     "agent_id": number, "agent_name": project.platform.agents[number]["name"], **more}
                    for number in numbers])
+    page(project, *[more.get("name", f"接上的{number}") for number in numbers])
+
+
+def page(project, *names, file="shop.html"):  # noqa: F811
+    """A page that asks these agents."""
+    folder = project.root / "stage"
+    folder.mkdir(exist_ok=True)
+    asks = "".join(f"agent.ask(q, {{ agent: {json.dumps(name, ensure_ascii=False)} }});" for name in names)
+    (folder / file).write_text(f"<!doctype html><title>店</title><script>{asks}</script>", encoding="utf-8")
 
 
 def talk(**body):
@@ -69,7 +78,8 @@ def test_each_agent_has_its_name_its_number_and_its_purpose(space):
     add(space, 88)
     assert block() == {"notes": [], "failed": False, "details": None, "agents": [{
         "agent_id": 88, "app_id": 1088, "name": "quiz_teacher", "purpose": "出選擇題", "notes": [], "can_chat": True,
-        "use_text": "請讓我的網頁用 Space 裡的「quiz_teacher」（編號 88）。先問我要放在哪一頁。"}]}
+        "use_text": "請讓我的網頁用 Space 裡的「quiz_teacher」（編號 88）。先問我要放在哪一頁。",
+        "linked": None}]}
 
 
 def test_an_agent_that_vcstage_made_for_another_project_shows_its_chinese_name(space):
@@ -100,9 +110,57 @@ def test_the_agents_of_this_project_are_only_in_the_list_above(space):
     space.list(*entries,
                {"name": "接上的", "purpose": "", "app_id": 1087, "app_name": "x", "agent_id": 87, "agent_name": "connected"},
                {"name": "舊名單的", "purpose": "", "app_id": 1088, "app_name": "x"})
+    page(space, "接上的", "舊名單的")
     agent_files.put_work(space.place, {"kind": "make", "file": "half", "space_id": 2, "agent_id": None,
                                        "platform_name": "half_k3f9a2c7", "sent": {}})
     assert [row["agent_id"] for row in rows()] == [89]
+
+
+def test_a_connected_agent_that_no_page_uses_is_in_the_list_below(space):
+    space.make()
+    add(space, 87)
+    add(space, 88, tools=MY_TOOLS)
+    connect(space, 88)
+    entries = json.loads(server.AGENTS_FILE.read_text(encoding="utf-8"))
+    names = lambda query="": [row["name"] for row in check(query)["agents"]]  # noqa: E731
+    assert names() == ["接上的88", "點心師傅"] and [row["agent_id"] for row in rows()] == [87]
+
+    (space.root / "stage" / "shop.html").unlink()
+    first, second = rows()
+    assert (first["agent_id"], first["name"], first["linked"], first["can_chat"]) == (88, "接上的88", "接上的88", True)
+    assert first["notes"] == ["接上過，名字是「接上的88」", MISSING]
+    assert "「接上的88」（編號 88）" in first["use_text"]
+    assert (second["agent_id"], second["linked"]) == (87, None)
+    assert names() == ["點心師傅"]   # made here, so it stays
+    files = this_computer().get("/api/project-agents").json()   # the same places, without the platform
+    assert [row["name"] for row in files["agents"]] == ["點心師傅"]
+    assert [row["agent_id"] for row in files["space"]["agents"]] == [88, 87]
+    assert json.loads(server.AGENTS_FILE.read_text(encoding="utf-8")) == entries
+
+    page(space, "接上的88")   # the page uses it again
+    assert "接上的88" in names()
+
+
+@pytest.mark.parametrize("change", [
+    lambda platform: platform.failures.update({("GET", "/agents"): (500, {})}),
+    lambda platform: platform.agents.clear(),
+    lambda platform: platform.agents[88].update(name="somebody_else"),
+    lambda platform: platform.apps[1088].update(parent_agent_id=5),
+], ids=["not read", "gone", "another name", "not ready"])
+def test_a_connected_agent_with_a_problem_stays_in_the_list_above(space, change):
+    add(space, 88)
+    connect(space, 88)
+    (space.root / "stage" / "shop.html").unlink()
+    change(space.platform)
+    answer = check()
+    assert [row["name"] for row in answer["agents"]] == ["接上的88"]
+    assert 88 not in [row["agent_id"] for row in answer["space"]["agents"]]
+
+
+def test_without_an_answer_before_the_files_say_nothing_about_the_space(space):
+    add(space, 88)
+    assert this_computer().get("/api/project-agents").json()["space"] is None
+    assert space.platform.reads == []
 
 
 def test_a_template_and_a_part_of_another_agent_come_last_with_a_mark(space):

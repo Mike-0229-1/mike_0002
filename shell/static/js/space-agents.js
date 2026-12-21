@@ -253,7 +253,13 @@ function findSpaceAgents(){
   none.textContent = found ? "" : `沒有找到「${words}」。`;
 }
 
-// The answer of /api/project-agents/check came.
+// After a change of the files: a connected agent keeps what the last check said about its tools.
+function withSpaceNotes(row){
+  const before = SET.space && SET.space.agents.find(a => a.linked && a.linked === row.linked && spaceKey(a) === spaceKey(row));
+  return before ? {...row, notes: before.notes} : row;
+}
+
+// The answer of /api/project-agents/check came, or the last one again.
 function showSpaceAgents(r){
   const lost = {agents: SET.space ? SET.space.agents : [], notes: ["現在讀不到。"], failed: true, details: r.data.details || null};
   SET.space = r.ok ? r.data.space : lost;

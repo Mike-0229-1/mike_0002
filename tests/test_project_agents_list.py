@@ -47,6 +47,7 @@ class Project:
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     platform = FakePlatform()
+    monkeypatch.setattr(server, "STAGE", tmp_path / "stage")   # no pages
     monkeypatch.setattr(server, "ROOT", tmp_path)
     monkeypatch.setattr(server, "AGENTS_FILE", tmp_path / "agents.json")
     for name, value in (("BASE_URL", "http://platform.test"), ("EMAIL", "student@example.com"), ("SPACE_ID", ""),
@@ -73,6 +74,7 @@ def only(check=False):
 
 def test_a_new_project_has_an_empty_list(project):
     assert listed() == listed(check=True) == {"agents": [], "note": None, "details": None, "space": None, "error": None,
+                                             "pages": {"unnamed": None, "unclear": None, "unreadable": []},
                                              "window": {"url": None, "problem": "「建立 agent」的視窗沒有啟動。", "made": None}}
 
 
@@ -293,6 +295,6 @@ def test_an_old_login_ends(project):
 def test_the_page_can_get_each_script_that_it_names():
     client = this_computer()
     names = re.findall(r'<script src="([^"]+)"', client.get("/").text)
-    assert {"/static/js/space-agents.js", "/static/js/project-agents.js"} <= set(names)
+    assert {"/static/js/space-agents.js", "/static/js/project-agents.js", "/static/js/agent-pages.js"} <= set(names)
     for name in names:
         assert client.get(name).status_code == 200, name

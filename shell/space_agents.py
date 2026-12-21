@@ -88,6 +88,15 @@ class Space:
     at: str = field(default_factory=lambda: datetime.now().strftime("%H:%M"))
 
 
+@dataclass
+class Answer:
+    """What the last question about the Space gave. failed with a space: an older answer, that is still good to show."""
+
+    space: Space | None
+    failed: bool = False
+    details: dict | None = None
+
+
 class Memory:
     """The answers for one login and one Space. Another login or another Space drops them."""
 
@@ -97,14 +106,14 @@ class Memory:
 
     def forget(self) -> None:
         with self._lock:
-            self._owner, self._work, self._reads, self._good = None, None, None, None
+            self._owner, self._work, self._reads, self._last = None, None, None, None
 
     def reads(self, client, space: int, work: object, opened: bool = False, again: bool = False) -> KeptReads:
         """The answers to use now. again: 重新讀取. opened: the student opened the screen, so old answers do not count.
         work: the last result of VCStage's own work. A new one can have changed the platform."""
         with self._lock:
             if self._owner is None or self._owner[0] is not client or self._owner[1] != space:
-                self._owner, self._reads, self._good = (client, space), None, None
+                self._owner, self._reads, self._last = (client, space), None, None
             is_old = self._reads is not None and opened and time.monotonic() - self._reads.since > KEEP_SECONDS
             if self._reads is None or again or is_old or work is not self._work:
                 self._reads, self._work = KeptReads(client), work
@@ -112,14 +121,35 @@ class Memory:
         reads.forget_failures()
         return reads
 
-    def remember(self, reads: KeptReads, found: Space) -> None:
+    def remember(self, reads: KeptReads, answer: Answer) -> None:
         with self._lock:
-            if reads is self._reads:
-                self._good = found
+            if reads is self._reads:   # not after a new login, or a newer question
+                self._last = answer
 
-    def last_good(self, reads: KeptReads) -> Space | None:
+    def last_of(self, reads: KeptReads) -> Answer | None:
         with self._lock:
-            return self._good if reads is self._reads else None
+            return self._last if reads is self._reads else None
+
+    def last(self, client, space: int | None) -> Answer | None:
+        """The last answer for this login and this Space, or None. It never asks the platform."""
+        with self._lock:
+            is_same = client is not None and self._owner is not None and self._owner[0] is client \
+                and self._owner[1] == space
+            return self._last if is_same else None
+
+
+def ask(memory: Memory, client: KeptReads, space: int) -> Answer:
+    """Read the Space, and keep the answer. AuthError goes out."""
+    before = memory.last_of(client)
+    try:
+        answer = Answer(read_space(client, space))
+    except AuthError:
+        raise
+    except MitacError as error:
+        is_closed = isinstance(error, (ForbiddenError, NotFoundError))   # the whole Space
+        answer = Answer(None if is_closed or before is None else before.space, True, error.details)
+    memory.remember(client, answer)
+    return answer
 
 
 def read_space(client, space: int) -> Space:
@@ -175,49 +205,59 @@ def numbers_in(value) -> set[int]:
 # --- the rows
 
 
-def shown(memory: Memory, reads: KeptReads, space: int, used: list[dict], work: list[dict], has_list: bool) -> dict:
-    """The block 「Space 裡其他的」: {"agents", "notes", "failed", "details"}. AuthError goes out.
+def shown(answer: Answer, used: list[dict], work: list[dict], has_list: bool) -> tuple[dict, list[dict]]:
+    """The block 「Space 裡其他的」, {"agents", "notes", "failed", "details"}, and the rows that stay above it.
 
     used: the rows of 「這個專案在用」. work: the half-done work of this project. has_list: the project has an agent 名單,
     so the chat can go to one of these agents."""
-    details, failed, notes = None, False, []
-    try:
-        found = read_space(reads, space)
-        memory.remember(reads, found)
-    except AuthError:
-        raise
-    except MitacError as error:
-        is_closed = isinstance(error, (ForbiddenError, NotFoundError))   # the whole Space
-        found = None if is_closed else memory.last_good(reads)
-        details, failed, notes = error.details, True, [CANNOT_READ + (f"這是 {found.at} 讀到的。" if found else "")]
-    rows = others(found, used, work, has_list) if found else []
+    found, notes = answer.space, []
+    if answer.failed:
+        notes.append(CANNOT_READ + (f"這是 {found.at} 讀到的。" if found else ""))
+    rows, moved = others(found, used, work, has_list) if found else ([], [])
     if found:
         notes += [text for text, fits in ((ONLY_CHAT, found.limited), (NOT_ALL, found.more),
                                           (SAVE_FIRST, rows and not has_list)) if fits]
-    return {"agents": rows, "notes": notes, "failed": failed, "details": details}
+    block = {"agents": rows, "notes": notes, "failed": answer.failed, "details": answer.details}
+    return block, [row for row in used if row not in moved]
 
 
-def others(found: Space, used: list[dict], work: list[dict], has_list: bool) -> list[dict]:
-    """The rows. First who can chat, then who cannot yet, then the parts of other agents, then the 範本."""
+def others(found: Space, used: list[dict], work: list[dict], has_list: bool) -> tuple[list[dict], list[dict]]:
+    """The rows, and the rows of used that moved here: connected agents that no page uses (section 10.2).
+
+    First the moved ones, then who can chat, who cannot yet, the parts of other agents, and the 範本."""
     used = [row for row in used if row["state"] != "other_agent" or row["file"] is None]   # that one is not ours
-    agent_ids = {item.get("agent_id") for item in [*used, *work]} - {None}
-    app_ids = {item.get("app_id") for item in [*used, *work]} - {None}
     names = {item.get("platform_name") for item in work} - {None}
-    rows = []
+    working = {item.get("agent_id") for item in work} - {None}
+    rows, moved = [], []
     for agent in found.agents:
         if found.limited:
             agent_id, app_id, can_chat = agent.get("parent_agent_id"), agent["id"], True
         else:
             agent_id, app_id, can_chat = agent["id"], found.chat.get(agent["id"]), agent["id"] in found.chat
-        if agent_id in agent_ids or app_id in app_ids or agent["name"] in names:
+        same = [row for row in used if agent_id is not None and row["agent_id"] == agent_id
+                or app_id is not None and row["app_id"] == app_id]
+        linked = same[0] if same and can_chat and all(may_move(row, agent, found.limited) for row in same) else None
+        if agent["name"] in names or agent_id in working or same and not linked:
             continue
+        moved += same
         name, purpose = names_of(agent)
+        if linked:
+            name, purpose = linked["name"], linked["purpose"] or purpose
         is_part, is_template = agent_id in found.parts, agent.get("template") is True
-        notes = [text for text, fits in ((PART, is_part), (TEMPLATE, is_template), (NOT_READY, not can_chat)) if fits]
+        notes = [f"接上過，名字是「{'」、「'.join(row['name'] for row in same)}」", *linked["notes"]] if linked else []
+        notes += [text for text, fits in ((PART, is_part), (TEMPLATE, is_template), (NOT_READY, not can_chat)) if fits]
         row = {"agent_id": agent_id, "app_id": app_id, "name": name, "purpose": purpose, "notes": notes,
-               "can_chat": can_chat and has_list, "use_text": use_text(name, agent_id) if can_chat else None}
-        rows.append((3 if is_template else 2 if is_part else 0 if can_chat else 1, row))
-    return [row for _group, row in sorted(rows, key=lambda pair: pair[0])]
+               "can_chat": can_chat and has_list, "use_text": use_text(name, agent_id) if can_chat else None,
+               "linked": linked["name"] if linked else None}
+        group = 0 if linked else 4 if is_template else 3 if is_part else 1 if can_chat else 2
+        rows.append((group, row))
+    return [row for _group, row in sorted(rows, key=lambda pair: pair[0])], moved
+
+
+def may_move(row: dict, agent: dict, limited: bool) -> bool:
+    """A connected agent that no page uses, and that has no problem. The 名單 keeps it. A problem stays in sight above."""
+    is_same = limited or row["platform_name"] in (None, agent["name"])
+    return row["file"] is None and row["listed"] and not row["used"] and row["state"] == "ready" and is_same
 
 
 def use_text(name: str, agent_id: int | None) -> str:

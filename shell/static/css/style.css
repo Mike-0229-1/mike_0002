@@ -121,6 +121,25 @@ main{flex:1;min-width:0;height:100vh;display:flex;flex-direction:column;position
 .say-this{margin-top:6px;padding:8px 11px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);
           color:var(--ink);overflow-wrap:anywhere;user-select:all}
 .card .nobody{padding:12px;border:1px dashed var(--line2);border-radius:8px}
+/* the pages of each agent, and the lines under the list */
+.made .sub{font-size:12px;font-weight:600;margin:0 0 4px}
+.morepages{border:0;background:none;padding:0;font:inherit;color:var(--accent);text-decoration:underline;cursor:pointer}
+.asks{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;padding:7px 12px;
+      border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.asks p{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.asks q{color:var(--ink);quotes:none}
+/* the window with a list of agents (chooseAgent) */
+.choose{width:min(480px,calc(100vw - 32px));max-height:calc(100vh - 32px);margin:auto;padding:22px;border:1px solid var(--line);
+        border-radius:12px;background:var(--panel);color:var(--ink);font-size:13px}
+.choose::backdrop{background:rgba(0,0,0,.45)}
+.choose h2{font-size:16px;margin:0 0 8px}
+.choose p{color:var(--ink2);overflow-wrap:anywhere}
+.choose .msgline.err{color:var(--bad)}
+.choose .msgline:empty{display:none}
+.choose .choices{max-height:50vh;overflow:auto;margin:12px 0;border:1px solid var(--line);border-radius:8px}
+.choose .pick{padding:8px 12px;align-items:flex-start}
+.choose .pick small{display:block;color:var(--ink2);font-size:12px}
+.choose .row{justify-content:flex-end;margin-top:14px}
 .save.ghost.talk{color:var(--accent);border-color:var(--accent)}
 /* the 確認視窗 lies on all of VCStage. Its page draws the dark background */
 #agent-window{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;z-index:40}

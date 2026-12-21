@@ -7,6 +7,8 @@ const SET = {spaces: null, auth: null, loginMsg: "",
              checks: [],   // can this account use the App of each saved agent (/api/agents/check)
              rebuild: false,   // 重新建立名單 was clicked: the next 儲存 keeps the broken agents.json as a .bak file
              project: null, projectNote: "",   // the agents of this project (/api/project-agents); null = not read yet
+             projectFiles: [],   // the same rows as the files alone say, before the platform answered
+             pages: null,   // the lines under that list: the pages that name no agent
              projectDetails: null,   // the 詳細內容 of projectNote
              projectOpen: {},   // which 詳細內容 of the list the student opened: the file or the name of the agent, "" for the note
              space: undefined,   // Space 裡其他的 (/api/project-agents/check); undefined = not read yet, null = no Space
@@ -214,7 +216,8 @@ function handleAuthFail(r){
 function resetLoginData(){
   Object.assign(SET, {spaces: null, apps: null, appsFor: null, appsErr: "", auth: null,
                       list: null, checks: [], rebuild: false, drafts: [], dirty: false, selMsg: "",
-                      project: null, projectNote: "", space: undefined, spaceFind: "", spaceSaid: null});
+                      project: null, projectNote: "", projectFiles: [], pages: null,
+                      space: undefined, spaceFind: "", spaceSaid: null});
 }
 
 // The one login call, for the settings step and the dock's re-login card.
