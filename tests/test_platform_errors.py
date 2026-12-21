@@ -148,7 +148,7 @@ def test_no_answer_from_the_platform_has_no_status(platform):
 def test_a_known_reason_also_has_the_details(platform):
     platform.failures["create"] = (403, {"detail": "Access denied"})
     [answer] = chat()
-    assert "你的帳號不能用現在的 App" in answer["error"]
+    assert "你的帳號看不到現在的 agent" in answer["error"]
     assert (answer["details"]["status"], answer["details"]["platform_says"]) == (403, "Access denied")
 
 
