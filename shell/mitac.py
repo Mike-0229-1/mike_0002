@@ -470,6 +470,10 @@ class MitacClient:
         return self._read_item("POST", f"/api/v1/spaces/{space_id}/apps", step,
                                json={"name": name, "description": description})["id"]
 
+    def delete_app(self, space_id: int, app_id: int, step: str = MAKE_APP) -> None:
+        """刪掉 App。先確定它是 VCStage 自己建的，因為刪了就救不回來。"""
+        self._request("DELETE", f"/api/v1/spaces/{space_id}/apps/{app_id}", step)
+
     def attach_agent(self, space_id: int, app_id: int, agent_id: int, step: str = ATTACH) -> None:
         """把 agent 接上 App。平台會先檢查 agent，不能執行時是 400。"""
         self._request("POST", f"/api/v1/spaces/{space_id}/apps/{app_id}/attach_agent", step, json={"agent_id": agent_id})

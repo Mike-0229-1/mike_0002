@@ -46,9 +46,11 @@ class FakePlatform:
         self.apps: dict[int, dict] = {81: {"id": 81, "name": "quiz_teacher"}}
         self.mcp_servers: list[dict] = []
         self.mcp_tools: dict[int, list[str]] = {}        # the id of an MCP server: the names of its tools
+        self.chats: dict[int, list[dict]] = {}   # the id of an App: the Sessions that its list has
+        self._doing = threading.Lock()           # two calls at the same moment must not get the same number
         self.agents_total: int | None = None     # the number of agents that the list says, when it says one
         self.reads: list[str] = []               # the path and the query of each GET for agents, Apps and the Space
-        self.sent: list[tuple[str, str, dict]] = []      # (method, path, body) of each POST and PUT for agents and Apps
+        self.sent: list[tuple[str, str, dict]] = []      # (method, path, body) of each POST, PUT and DELETE for agents and Apps
         # What fails: "create" (a Session), "run", "sessions", or (method, end of the path): (status, body).
         self.failures: dict = {}
         self.retry_after: str | None = None
@@ -106,6 +108,9 @@ class FakePlatform:
             new = {**self.store(body), "id": max([100, *self.agents, *self.apps]) + 1}
             items[new["id"]] = new
             return 200, new
+        if method == "DELETE" and int(number) in items:
+            del items[int(number)]
+            return 204, None
         item = items.get(int(number))
         parent = self.agents.get(item.get("parent_agent_id")) if item else None
         if item is None or more == "parent_agent" and parent is None:
@@ -140,7 +145,8 @@ class FakePlatform:
                 path = urlsplit(self.path).path
                 if path.endswith("/sessions"):
                     if not self.fails("sessions"):
-                        self.send_json({"sessions": []})
+                        app = re.search(r"/apps/(\d+)/", path)
+                        self.send_json({"sessions": platform.chats.get(int(app[1]), []) if app else []})
                 elif self.is_app_list(path):
                     platform.calls.append("apps")
                     platform.listing.set()
@@ -186,8 +192,10 @@ class FakePlatform:
                     return
                 if self.is_lost(platform.lose_request, method, path):
                     return
-                status, answer = platform.refuse(method, path, body) \
-                    or platform._do(method, path, parse_qs(urlsplit(self.path).query), body)
+                refused = platform.refuse(method, path, body)
+                with platform._doing:
+                    status, answer = refused \
+                        or platform._do(method, path, parse_qs(urlsplit(self.path).query), body)
                 if self.is_lost(platform.lose_answer, method, path):
                     return
                 self.send_json(answer, status)
@@ -247,6 +255,10 @@ class FakePlatform:
                     platform.closed.set()
 
             def do_DELETE(self):
+                if re.fullmatch(r"/api/v1/spaces/\d+/(apps|agents)/\d+", self.path):
+                    platform.sent.append(("DELETE", self.path, {}))
+                    self.answer("DELETE", self.path)
+                    return
                 platform.calls.append("delete")
                 platform.sessions.discard(self.path.rsplit("/", 1)[1])
                 self.send_response(204)

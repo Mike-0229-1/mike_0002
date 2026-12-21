@@ -10,13 +10,15 @@ let WINDOW_OPENER = "";              // the id of the button that opened it, for
 const makeAgent = () => openAgentWindow("create");   // ＋ 建立 agent
 
 // what: the "do" of a button from the backend (project_agents_list.BUTTONS). The backend decides what the window shows.
+// more: {name, agent_id, want} for connect, and the name for create (agent_work.Asked).
 // Read the address first: after a restart of VCStage the window has another port.
-async function openAgentWindow(what, file){
+async function openAgentWindow(what, file, more = {}){
   WINDOW_OPENER = document.activeElement?.id || "";
   const r = await getJSON("/api/project-agents");
   if (AGENT_WINDOW) return;
   if (r.ok && r.data.window.url) return showAgentWindow(`${r.data.window.url}#do=${encodeURIComponent(what)}${
-    file ? "&file=" + encodeURIComponent(file) : ""}${STATUS && STATUS.mock ? "&mock=1" : ""}`);
+    file ? "&file=" + encodeURIComponent(file) : ""}${
+    Object.entries(more).filter(([, value]) => value !== null && value !== undefined).map(([key, value]) => `&${key}=${encodeURIComponent(value)}`).join("")}${STATUS && STATUS.mock ? "&mock=1" : ""}`);
   if (r.ok) SET.window = r.data.window;
   else SET.projectNote = r.data.error || "打不開視窗。請再試一次。";
   renderProjectAgents();

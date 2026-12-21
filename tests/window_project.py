@@ -22,8 +22,8 @@ class Project:
         assert answer.status_code == 200, answer.text
         return answer.json()
 
-    def plan(self, do, file=None):
-        return self.ask_window("window/plan", do=do, file=file)
+    def plan(self, do, file=None, **asked):
+        return self.ask_window("window/plan", do=do, file=file, **asked)
 
     def answer(self, plan, choice, **given):
         """The press of a button in the window of this plan."""

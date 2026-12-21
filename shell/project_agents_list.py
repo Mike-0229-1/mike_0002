@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Callable
 
 from . import agent_files, my_tools_elsewhere
@@ -48,12 +47,13 @@ MADE_STATES = {
     "latest": ("", ""),
 }
 CONNECTED_STATES = {
-    "not_connected": ("還沒接上", "網頁寫了這個名字，但是還沒有接上。請在上面選一個，再取一樣的名字。"),
-    "not_chosen": ("還沒接上", "這個 Space 裡還沒有選它是誰。請在上面選。"),
-    "no_access": ("你的帳號看不到它", "請問組員，或在上面換成別的。"),
-    "gone": ("平台上找不到", "它可能被刪掉了。請在上面換成別的。"),
-    "not_ready": ("現在不能聊天", "要先準備好才能聊天。" + later("準備好")),
-    "other_agent": ("名字不一樣", "平台上這個編號是另一個名字。請在上面看是不是同一個。"),
+    "not_connected": ("還沒接上", "網頁寫了這個名字，但是還沒有接上。"),
+    "not_chosen": ("還沒接上", "這個 Space 裡還沒有選它是誰。"),
+    "no_access": ("你的帳號看不到它", "請問組員，或換一個。"),
+    "gone": ("平台上找不到", "它可能被刪掉了。"),
+    "not_ready": ("現在不能聊天", "要先準備好才能聊天。"),
+    "other_agent": ("名字不一樣", ""),   # the text has the name on the platform
+    "unknown": ("無法確認", "現在連不到平台。"),
     "ready": ("", "別的地方做的，只能用。要改請到 Agent Builder。"),
 }
 # state: the buttons of a row, as (text, the "do" of the window). "send" is the main button of a row.
@@ -65,6 +65,17 @@ BUTTONS = {
     "tools_waiting": [EDIT],
     "changed": [EDIT],
     "latest": [EDIT],
+}
+# The buttons of a connected agent, as (text, do, want). want: agent_work.Asked. The first one is the main button.
+MAKE, CHOOSE = ("建立 agent", "create", None), ("從 Space 選一個", "connect", "choose")
+REPLACE = ("換一個 agent", "connect", "choose")
+CONNECTED_BUTTONS = {
+    "not_connected": [MAKE, CHOOSE],
+    "not_chosen": [CHOOSE, MAKE],
+    "no_access": [REPLACE],
+    "gone": [REPLACE],
+    "not_ready": [("準備好", "connect", "ready")],
+    "other_agent": [("是同一個", "connect", "same"), REPLACE],
 }
 CANNOT_CHAT = {"no_access", "gone", "app_gone", "not_ready", "not_chosen"}
 NO_ANSWER = "現在連不到平台，所以先照專案裡的檔案顯示。"
@@ -90,6 +101,8 @@ class Row:
     other_project: bool = False   # VCStage made it for another project
     details: dict | None = None   # the 詳細內容, when the platform gave an error for this agent
     listed: bool = False       # it is in the 名單
+    other_names: tuple[str, ...] = ()   # the other names of its entry: a page can write them too
+    app_name: str | None = None   # of the App, when the 名單 has no name of the agent
     pages: tuple[Page, ...] = ()           # they write its name
     unnamed_pages: tuple[Page, ...] = ()   # they write no name, and it is the default
     maybe_pages: tuple[Page, ...] = ()     # they do not say their agent, but have its name as a text
@@ -103,7 +116,8 @@ class Row:
         table = CONNECTED_STATES if self.file is None else MADE_STATES
         code = next(code for code in table if code in self.states)
         label, text = table[code]
-        buttons = BUTTONS.get(code, []) if self.file is not None else []
+        buttons = [{"text": text, "do": do} for text, do in BUTTONS.get(code, [])] if self.file is not None \
+            else [{"text": text, "do": do, "want": want} for text, do, want in CONNECTED_BUTTONS.get(code, [])]
         return {"file": self.file, "name": self.name, "purpose": self.purpose, "agent_id": self.agent_id,
                 "app_id": self.app_id, "state": code, "label": label, "text": text or self.text, "notes": self.notes, "details": self.details,
                 "can_chat": self.reachable and self.app_id is not None and not self.states & CANNOT_CHAT,
@@ -111,7 +125,7 @@ class Row:
                 "listed": self.listed, "used": self.used, "pages": as_json(self.pages),
                 "unnamed_pages": as_json(self.unnamed_pages), "maybe_pages": as_json(self.maybe_pages),
                 "unloaded_files": list(self.unloaded_files),
-                "buttons": [{"text": text, "do": do} for text, do in ([] if CANNOT_CHANGE in self.notes else buttons)],
+                "buttons": [] if CANNOT_CHANGE in self.notes else buttons,
                 "to_copy": f"請修好 agents/{self.file}.md，寫法在 agents/README.md。VCStage 說：{self.text}" if code == "broken" else None}
 
 
@@ -152,7 +166,7 @@ def made_row(file: str, agent: AgentFile | None, record, work: dict | None, entr
     sent = good["sent"] if good else {}
     known = entry or sent or (vars(settings) if settings else None) or (work or {}).get("sent") or {}
     row = Row(str(known.get("name") or file), str(known.get("purpose") or ""), file, record=good, settings=settings,
-              listed=entry is not None)
+              listed=entry is not None, other_names=tuple((entry or {}).get("other_names", [])))
     if entry or good:
         numbers = entry or agent_files.list_entry(good)
         row.agent_id, row.app_id = numbers.get("agent_id"), numbers["app_id"]
@@ -186,7 +200,9 @@ def made_row(file: str, agent: AgentFile | None, record, work: dict | None, entr
 
 def connected_row(entry: dict) -> Row:
     return Row(entry["name"], entry["purpose"], None, entry.get("agent_id"), entry["app_id"], entry.get("agent_name"),
-               reachable=True, listed=True, states={"ready"} if entry["app_id"] is not None else {"ready", "not_chosen"})
+               reachable=True, listed=True, states={"ready"} if entry["app_id"] is not None else {"ready", "not_chosen"},
+               other_names=tuple(entry.get("other_names", [])),
+               app_name=None if entry.get("agent_name") else entry["app_name"])
 
 
 def same_settings(one: dict, other: dict) -> bool:
@@ -217,13 +233,14 @@ def with_pages(rows: list[Row], agents: dict | None, found: Found) -> list[Row]:
 
 
 def names_of(row: Row) -> list[str]:
-    """The names that can mean this row: the one of the 名單, and the one that its Agent 設定 has now."""
-    return list(dict.fromkeys([row.name, *([row.settings.name] if row.settings else [])]))
+    """The names that can mean this row: the ones of the 名單, and the one that its Agent 設定 has now."""
+    return list(dict.fromkeys([row.name, *row.other_names, *([row.settings.name] if row.settings else [])]))
 
 
 def row_of(rows: list[Row], name: str) -> Row | None:
     """The row of the agent that a page means with this name. The 名單 decides, and then the Agent 設定."""
-    listed = next((row for row in rows if row.listed and row.name == name), None)
+    listed = next((row for row in rows if row.listed and row.name == name),
+                  next((row for row in rows if name in row.other_names), None))
     return listed or next((row for row in rows if row.settings and row.settings.name == name),
                           next((row for row in rows if not row.listed and row.name == name), None))
 
@@ -266,6 +283,8 @@ def with_platform(client, place: Place, agents: dict, why_missing: Callable[[obj
                 row.states.add("no_access")
         except MitacError as error:
             note, details = NO_ANSWER, error.details
+            for row in here:
+                no_answer(row, None)
         else:
             with ThreadPoolExecutor(max_workers=8) as pool:
                 list(pool.map(lambda row: look(client, space, row, apps, why_missing, my_tools), here))
@@ -287,7 +306,7 @@ def look(client, space: int, row: Row, apps: dict[int, dict], why_missing, my_to
         row.states.add("no_access")
         return
     if app_state == "unknown":
-        row.notes.append(NO_ANSWER)
+        no_answer(row)
         return
     if row.agent_id is None:   # an old 名單 knows only the App
         if not app:
@@ -301,7 +320,7 @@ def look(client, space: int, row: Row, apps: dict[int, dict], why_missing, my_to
     except AuthError:
         raise
     except MitacError as error:   # nobody knows it, so the row stays as the files say
-        row.notes.append(NO_ANSWER)
+        no_answer(row)
         row.details = error.details
         return
     try:
@@ -314,18 +333,35 @@ def look(client, space: int, row: Row, apps: dict[int, dict], why_missing, my_to
         if row.file is not None:
             row.notes.append(CANNOT_CHANGE)
     except MitacError as error:
-        row.notes.append(NO_ANSWER)
+        no_answer(row)
         row.details = error.details
     else:
         look_elsewhere(row, agent, my_tools)
         if row.platform_name and agent.get("name") != row.platform_name:
-            row.states.add("other_agent")
+            has_other_name(row, agent)
         elif row.record and was_changed(agent, row.record, row.settings):
             row.states.add("platform_changed")
 
 
+def no_answer(row: Row, note: str | None = NO_ANSWER) -> None:
+    """The platform did not answer. An agent of this project shows the state of its file, with a note."""
+    if row.file is None:
+        row.states.add("unknown")
+    elif note:
+        row.notes.append(note)
+
+
+def has_other_name(row: Row, item: dict) -> None:
+    """The number is there, but with another name on the platform. item: the agent, or the App of an old 名單."""
+    row.states.add("other_agent")
+    if row.file is None:
+        row.text = f"平台上這個編號叫「{str(item.get('name'))[:60]}」。它是同一個嗎？"
+
+
 def look_at_unnamed(client, space: int, row: Row, app: dict, my_tools: list[str] | None) -> None:
     """An old 名單 does not say which agent it is, so the App tells. Without an answer the row stays as it is."""
+    if row.app_name and app["name"] != row.app_name:
+        has_other_name(row, app)
     try:
         agent = client.parent_agent(space, app["id"])
     except AuthError:

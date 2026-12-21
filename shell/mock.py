@@ -167,6 +167,10 @@ class MockClient:
         self._check_space(space_id)
         return self.made.add(self.made.apps, {"space": space_id, "name": name, "description": description})
 
+    def delete_app(self, space_id: int, app_id: int, step: str = "") -> None:
+        self.get_app(space_id, app_id)
+        del self.made.apps[app_id]
+
     def attach_agent(self, space_id: int, app_id: int, agent_id: int, step: str = "") -> None:
         self.get_app(space_id, app_id), self.get_agent(space_id, agent_id)
         self.made.apps[app_id]["parent_agent_id"] = agent_id

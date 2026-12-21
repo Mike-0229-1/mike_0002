@@ -8,7 +8,7 @@ WINDOWS.create = {
 
   prepare(plan, before){
     if (plan.space_id === null && !plan.spaces.length) return "你的帳號還沒有可以用的 Space。請問老師。";
-    if (!form) form = makeForm({spaces: plan.space_id === null ? plan.spaces : [], typed: before, onType: () => form.onType()});
+    if (!form) form = makeForm({spaces: plan.space_id === null ? plan.spaces : [], start: plan.fields || {}, typed: before, onType: () => form.onType()});
   },
 
   open(failure){

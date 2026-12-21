@@ -1,5 +1,5 @@
 // The 確認視窗: what all windows share. The address says what to do and to which agent: #do=create, or
-// #do=edit&file=agent_k3f9. In 模擬模式 it also has &mock=1: the window then says that nothing is real.
+// #do=edit&file=agent_k3f9, or #do=connect&name=…&agent_id=88 (agent_work.Asked). In 模擬模式 it also has &mock=1: the window then says that nothing is real.
 // Each text of the platform or of a file is only text: use el() of tools/dom.js, never innerHTML.
 //
 // The backend gives a plan: which window to show, and a plan_id. send() answers it with the choice of the student.
@@ -12,16 +12,20 @@
 //   cannot                  the title when there is no plan
 //   showsForm               optional: the form stays under a failure after the words are saved
 //   sameAs(plan)            optional: the plan was too old. Can the same press answer this new plan?
+//   failed()                optional: the title when the work did not end
 
 const WINDOWS = {};
 const WIN = document.getElementById("win");
 const asked = new URLSearchParams(location.hash.slice(1));
 const DO = asked.get("do") || "", FILE = asked.get("file");
+const NUMBER = asked.get("agent_id");
+const ASKED = {name: asked.get("name") || undefined, agent_id: NUMBER ? Number(NUMBER) : undefined, want: asked.get("want") || undefined};
 const MOCK = asked.has("mock");
 const KEEP = "agent-window";   // what the student sent, for F5. It goes away when the window closes
 const LOST = "lost";           // the code when VCStage itself did not answer
 
 let PLAN = null;      // the plan that the next press answers
+let which = ASKED;    // what the next plan is about. openNext() can change it
 let current = null;   // the window of WINDOWS that shows
 let form = null;      // from makeForm(); null for a window with no fields
 let file = FILE;      // the Agent 設定 of this work, when it is written
@@ -81,7 +85,7 @@ async function send(body){
   if (lost && await foundLost()) return;
   pressed = body;
   request = Date.now().toString(36) + Math.random().toString(36).slice(2);
-  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, request, name, fields: body.fields || kept().fields,
+  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED, which, request, name, fields: body.fields || kept().fields,
     space_id: body.space_id ?? kept().space_id, from: PLAN.fields || kept().from, window: windowName()}));
   showWorking();
   finish(await ask("POST", "/window/answer", {...body, plan_id: PLAN.plan_id, request}));
@@ -100,7 +104,8 @@ const windowName = () => Object.keys(WINDOWS).find(key => WINDOWS[key] === curre
 
 function kept(){
   const found = JSON.parse(sessionStorage.getItem(KEEP) || "{}");
-  return found.do === DO && found.file === FILE ? found : {};
+  const same = JSON.stringify(found.asked || {}) === JSON.stringify(ASKED);
+  return found.do === DO && found.file === FILE && same ? found : {};
 }
 
 function showWorking(){
@@ -111,7 +116,14 @@ function showWorking(){
   show(current.heading(), form && (!saved || current.showsForm) ? [form.element] : [], buttons, {hint: current.working});
 }
 
-const askPlan = (what, agent) => ask("POST", "/window/plan", {do: what, file: agent});
+const askPlan = (what, agent) => ask("POST", "/window/plan", {do: what, file: agent, ...which});
+
+// The student chose, and another question comes next. next: what it is about, as ASKED.
+async function openNext(next){
+  which = next;
+  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, asked: ASKED, which}));
+  await begin();
+}
 
 // The words are saved, or the work was half done: 再試一次 starts with a new plan of the same file.
 async function goOn(){
@@ -130,6 +142,7 @@ async function goOn(){
 async function renew(){
   const plan = await askPlan(DO, FILE);
   if (!plan.ok) return finish(plan);
+  if (DO === "connect" && !(current === WINDOWS[plan.window] && current.sameAs(plan))) return startAgain();   // ask again
   if (!current.sameAs || !current.sameAs(plan))
     return finish({ok: false, code: "not_ready_yet", retry: false, details: null, file: null,
                    message: "檔案剛剛也改過。這個還沒做好：看差別再選。什麼都沒有改。"});
@@ -165,7 +178,7 @@ function finish(result){
   if (result.file) file = result.file;
   if (result.saved || DO === "create" && result.file) saved = true;
   if (!lost){
-    sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, name, window: windowName(), result}));
+    sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, asked: ASKED, which, name, window: windowName(), result}));
     tell("done");   // the list in VCStage can be different now, also after a failure
   }
   if (result.ok) return current.done(result);
@@ -178,7 +191,7 @@ function showFailure(result, retry){
   if (form) form.lock(true);
   const close = button("關閉", askClose);
   const again = button("再試一次", retry, "main");
-  const title = !name || !result.kind ? current.cannot : result.kind === "update" ? `「${name}」還沒更新好` : `「${name}」還沒有建立`;
+  const title = !name || !result.kind ? current.cannot : current.failed ? current.failed() : result.kind === "update" ? `「${name}」還沒更新好` : `「${name}」還沒有建立`;
   show(title, [...(form && current.showsForm ? [form.element] : []),
                ...(result.saved ? [main(result.message), ...details(result.details)] : [failedBox(result)])],
        result.retry ? [close, again] : [close], {focus: close});
@@ -209,7 +222,7 @@ async function ask(method, path, body){
 }
 
 function startAgain(){
-  sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, request: null, result: null}));
+  sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, asked: ASKED, which, request: null, result: null}));
   begin();
 }
 
@@ -221,6 +234,8 @@ function openWindow(before){
 async function begin(){
   const before = kept();
   name = before.name || "";
+  which = before.which || ASKED;
+  working = false;
   current = WINDOWS[before.window] || WINDOWS[DO] || WINDOWS.continue;
   show("請等一下…", [], [button("取消", askClose)]);
   const plan = await askPlan(DO, FILE);

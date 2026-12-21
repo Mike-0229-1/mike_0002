@@ -30,9 +30,12 @@ FILE_CHANGED = "Agent 設定在中斷以後改過。平台上是改以前的內�
 
 def plan_create(desk: Desk, _file: str | None) -> Plan:
     def plan(space_id: int | None, spaces: list[dict]) -> Plan:
-        return Plan("create", {"space_id": space_id, "spaces": spaces},
+        return Plan("create", {"space_id": space_id, "spaces": spaces, "fields": {"name": wanted}},
                     {"make": lambda desk, _plan, given: make(desk, given.get("fields") or {}, given.get("space_id"))},
                     do="create", kind="make", place=desk.place)
+    wanted = desk.asked.name or ""   # a name that a page writes. The student can change it
+    if agent_files.name_problem(wanted):
+        wanted = ""
     agents = desk.agents()
     if agents is not None:
         default_model(desk.client, agents["space_id"])
