@@ -168,6 +168,7 @@ function sayInEdit(wrong, problem, changed){
         ...(changed ? [el("button", {class: "save ghost small", id: "edit-see", type: "button", onclick: () => {
           EDIT.seeNew = !EDIT.seeNew;
           updateEdit();
+          if (EDIT.seeNew) scrollToNew();
         }}, EDIT.seeNew ? "收起新的程式" : "看新的程式")] : []),
         copyButton("複製我的文字", () => EDIT.box.value)))] : []));
   if (focused === "edit-see") document.getElementById("edit-see")?.focus();
@@ -181,6 +182,13 @@ function showNew(tool){
   place.replaceChildren(...(!tool ? [] : [el("h2", {}, "新的程式"),
     tool.text === null ? el("p", {class: "note"}, `不能顯示程式：${tool.reason}`)
                        : codeLines(tool.text, tool.usable ? null : tool.line, [])]));
+}
+
+// The new program is below a long editor: without this, the student sees no change after 「看新的程式」.
+function scrollToNew(){
+  const place = document.getElementById("edit-new");
+  place.style.scrollMarginTop = `${document.querySelector(".edit-bar").offsetHeight}px`;   // the bar stays on top of it
+  place.scrollIntoView();
 }
 
 // The line numbers next to the text box. The box is as high as its text, so the two always scroll together.
