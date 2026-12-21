@@ -211,7 +211,7 @@ def make_in_place(desk: Desk, plan: Plan, mine: Mine, given: dict, action: Calla
         with stops(desk.client, record["space_id"]):
             return send(desk, work)
     except Stop as stop:   # the row is half done now, so 再試一次 goes on with this work
-        raise Stop(stop.code, str(stop), stop.details, saved=True, reason=str(stop))
+        raise Stop(stop.code, str(stop), stop.details, saved=True, reason=str(stop), more=stop.more)
 
 
 def new_work(file: str, space_id: int, settings: agent_files.Settings, agreed: str) -> dict:

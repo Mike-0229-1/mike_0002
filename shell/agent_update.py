@@ -180,7 +180,7 @@ def not_updated(stop: Stop) -> Stop:
     reason = "登入過期了，請再登入。" if stop.code in ("login_ended", "not_logged_in") else str(stop)
     code = "login_ended" if stop.code == "not_logged_in" else stop.code
     message = reason if code == "not_written" else f"已經存進專案，但是還沒更新到 Agent Builder：{reason}"
-    return Stop(code, message, stop.details, saved=True, reason=reason)
+    return Stop(code, message, stop.details, saved=True, reason=reason, more=stop.more)
 
 
 def plan_retry(desk: Desk, mine: Mine) -> Plan:

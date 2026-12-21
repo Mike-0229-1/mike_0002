@@ -35,13 +35,14 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable, ContextManager
 
-from . import (agent_again, agent_delete, agent_edit, agent_link, agent_make, agent_send, agent_shared, agent_space,
-               my_tools)
+from . import (agent_again, agent_delete, agent_edit, agent_files, agent_link, agent_make, agent_send, agent_shared, agent_space,
+               my_tools, project_agents_list)
 from .agent_update import FirstChange, Missing
 from .agent_work import CHOOSE_FIRST, Asked, Desk, Plan, Stop, stops
 from .mitac import MitacClient
 from .page_agents import Found
 
+MAKE, EDIT = "＋ 建立 agent", "修改"   # the buttons of step 2 that are not "send" of a row
 PLAN_SECONDS = 600   # a plan is good for 10 minutes, and only in memory
 PLANS: dict[str, Callable[[Desk, str | None], Plan]] = {
     "create": agent_make.plan_create,
@@ -107,7 +108,8 @@ class ProjectAgents:
         try:
             plan = self._run(look)
         except Stop as stop:
-            return stop.result(None)
+            pressed = {"create": MAKE, "edit": EDIT}.get(do)   # a plan changes nothing
+            return self._with_next_step(stop.result(None), file, True, pressed)
         return self._shown(plan)
 
     def _shown(self, plan: Plan) -> dict:
@@ -162,6 +164,7 @@ class ProjectAgents:
         if not self._lock.acquire(blocking=False):
             return Stop("busy").result(file)
         try:
+            before = self._text_of(file)
             self._running = {"do": do, "file": file, "name": name}
             try:
                 result = self._run(action)
@@ -170,11 +173,35 @@ class ProjectAgents:
                 result = stop.result(self._running["file"] if can_go_on else None)
                 if stop.plan:
                     result["plan"] = self._shown(stop.plan)
+                now = self._running["file"]
+                result = self._with_next_step(result, now, before == self._text_of(now))
             self._last = {**result, "do": do, "kind": kind}
             return {**result, "kind": kind}
         finally:
             self._running = None
             self._end()
+
+    def _text_of(self, file: str | None) -> bytes | None:
+        try:
+            return agent_files.bytes_or_none(agent_files.settings_path(self._root, file)) if file else None
+        except OSError:
+            return None
+
+    def _with_next_step(self, result: dict, file: str | None, unchanged: bool, pressed: str | None = None) -> dict:
+        """Only the teacher can help with no_model. So the window also says if the Agent 設定 changed, and which button
+        the student presses later: pressed, or the one that the row of the file has now."""
+        if result["code"] != "no_model":
+            return result
+
+        def button(desk: Desk) -> str:
+            rows = project_agents_list.from_files(desk.place, desk.agents())
+            row = next((row for row in rows if row["file"] == file), {"buttons": []})
+            return next((one["text"] for one in row["buttons"] if one["do"] == "send"), MAKE)
+        try:
+            pressed = pressed or (self._run(button) if file else MAKE)
+        except Stop:
+            pressed = MAKE
+        return {**result, "no_model": {**result["no_model"], "unchanged": unchanged, "button": pressed}}
 
     def _end(self) -> None:
         try:

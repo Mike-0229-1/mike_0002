@@ -58,7 +58,7 @@ MESSAGES = {
     "half_deleted": "沒有刪掉，但是它現在不能聊天。請按「繼續刪除」，或按「接回去」。",
 }
 # The student can press again with no other step first.
-RETRY = {"busy", "model_unknown", "agent_unhealthy", "too_many", "network", "not_sure", "platform_error",
+RETRY = {"busy", "no_model", "model_unknown", "agent_unhealthy", "too_many", "network", "not_sure", "platform_error",
          "not_written", "not_applied", "tools_stuck", "tools_unreachable", "old_project", "chat_running", "cannot_tell"}
 # The student must choose something else first, so another window comes (project_agents.plan_of).
 CHOOSE_FIRST = {"first_change", "gone", "other_agent"}
@@ -69,17 +69,18 @@ class Stop(Exception):
 
     def __init__(self, code: str, message: str | None = None, details: dict | None = None,
                  fields: dict[str, str] | None = None, saved: bool = False, reason: str | None = None,
-                 plan: Plan | None = None):
+                 plan: Plan | None = None, more: dict | None = None):
         """saved: the words of the student are in the project already, so only 再試一次 is left to do.
         reason: the message without what the row of the agent says anyway.
-        plan: what the student sees next, to choose between two versions."""
+        plan: what the student sees next, to choose between two versions.
+        more: other fields of the result."""
         super().__init__(message or MESSAGES[code])
         self.code, self.details, self.fields, self.saved, self.reason = code, details, fields, saved, reason
-        self.plan = plan
+        self.plan, self.more = plan, more or {}
 
     def result(self, file: str | None) -> dict:
         return {"ok": False, "code": self.code, "message": str(self), "details": self.details,
-                "retry": self.saved or self.code in RETRY, "file": file,
+                "retry": self.saved or self.code in RETRY, "file": file, **self.more,
                 **({"fields": self.fields} if self.fields else {}),
                 **({"saved": True, "reason": self.reason} if self.saved else {})}
 
@@ -302,7 +303,9 @@ def default_model(client: MitacClient, space_id: int) -> tuple[int, str]:
     provider, model = space.get("default_llm_provider_id"), space.get("default_llm_model_name")
     if not provider or not model:
         name = f"是「{space['name']}」，編號 {space_id}" if space.get("name") else f"的編號是 {space_id}"
-        raise Stop("no_model", f"{MESSAGES['no_model']}Space {name}。")   # the student tells it to the teacher
+        title = f"{space['name']}（{space_id}）" if space.get("name") else f"編號 {space_id}"
+        raise Stop("no_model", f"{MESSAGES['no_model']}Space {name}。",   # the student tells it to the teacher
+                   more={"no_model": {"space": title}})
     return provider, model
 
 

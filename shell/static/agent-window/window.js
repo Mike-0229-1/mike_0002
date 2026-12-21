@@ -221,11 +221,23 @@ function showFailure(result, retry){
   const again = button("再試一次", retry, "main");
   const title = !name || !result.kind ? current.cannot : current.failed ? current.failed(result) : result.kind === "update" ? `「${name}」還沒更新好` : `「${name}」還沒有建立`;
   show(title, [...(form && current.showsForm ? [form.element] : []),
-               ...(result.saved ? [main(result.message), ...details(result.details)] : [failedBox(result)])],
+               ...(result.no_model ? noModel(result.no_model) : result.saved ? [main(result.message), ...details(result.details)] : [failedBox(result)])],
        result.retry ? [close, again] : [close], {focus: close});
 }
 
+// Only the teacher can help. The student needs the number of the Space, and what to press after that.
+const NO_MODEL = "這個 Space 還沒有設定模型，請告訴老師。";
+const afterTeacher = ({unchanged, button}) => [
+  el("p", {}, unchanged ? "專案裡的 Agent 設定沒有改變。" : "Agent 設定已經存進專案。", el("br"), `老師設定好以後，請再按一次「${button}」。`)];
+
+function noModel(help){
+  return [main(NO_MODEL), el("dl", {class: "review"}, el("div", {}, el("dt", {}, "Space"), el("dd", {}, help.space))),
+          ...afterTeacher(help)];
+}
+
 function failedBox(result){
+  if (result.no_model) return el("div", {class: "failed", role: "alert"}, el("p", {}, NO_MODEL),
+                                 el("p", {}, `Space：${result.no_model.space}`), ...afterTeacher(result.no_model));
   return el("div", {class: "failed", role: "alert"}, el("p", {}, result.message || "VCStage 出錯了。請再按一次。"),
             ...details(result.details));
 }
