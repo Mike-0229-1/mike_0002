@@ -3,7 +3,7 @@
 //   - the chat: one Agent Builder Session per conversation. The platform keeps every
 //     Session and its 對話記錄 (docs/adr/0002); the backend keeps only the current id.
 //     The 對話清單 lists them; "新對話" drops the id so the next message makes a new one.
-//   - the connection chip in the header, which opens the agent settings in the dock.
+//   - the connection chip in the header, which opens the connection settings in the dock.
 //   - the re-login card: after a restart only the password is gone, so the student
 //     types it here instead of going through the settings again.
 
@@ -59,7 +59,7 @@ function syncConn(){
   for (const id of ["conn-dot", "conn-dot2"]) document.getElementById(id).className = "dot " + s;
   document.getElementById("conn-dot2").title = CONN_TEXT[s];
   document.getElementById("conn-text").textContent = CONN_TEXT[s];
-  document.getElementById("dock-title").textContent = SETTINGS_OPEN ? "Agent 設定" : "Remote Agent";
+  document.getElementById("dock-title").textContent = SETTINGS_OPEN ? "連線設定" : "Remote Agent";
   const needsLogin = s === "relogin" && !SETTINGS_OPEN;
   document.body.classList.toggle("needs-login", needsLogin);
   renderRelogin(needsLogin);
@@ -242,7 +242,7 @@ async function doRelogin(){
 // ---------- chat
 function errorHint(code){
   if (code === "auth" || code === "config")
-    return `${code === "config" ? otherAgents() : ""}<br><a href="#" onclick="openSettings();return false">打開 Agent 設定</a>`;
+    return `${code === "config" ? otherAgents() : ""}<br><a href="#" onclick="openSettings();return false">打開連線設定</a>`;
   if (code === "network") return `<br>請確認這台電腦連得到學校的伺服器。`;
   return "";
 }
@@ -256,7 +256,7 @@ function activityText(m){
 
 function renderChatLog(){
   if (LIST_ERROR) return `<div class="card error"><div class="r">${esc(LIST_ERROR)}</div>${errorHint("auth")}</div>`;
-  if (NO_AGENT && !SENDING) return `<div class="empty">還沒有 agent。請打開「Agent 設定」，完成第 2 步。${errorHint("auth")}</div>`;
+  if (NO_AGENT && !SENDING) return `<div class="empty">還沒有 agent。請打開「連線設定」，完成第 2 步。${errorHint("auth")}</div>`;
   if (!CHAT.length)
     return `<div class="empty">在這裡和${STATUS && STATUS.agent ? `「${esc(STATUS.agent)}」聊` : "你在 Agent Builder 做的 agent 對話"}。它改了 <code>stage/</code> 裡的檔案，中間的舞台會自動更新。</div>`;
   return CHAT.map((m, i) => {
