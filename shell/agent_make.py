@@ -12,7 +12,7 @@ from typing import Callable
 
 from . import agent_files, agent_link, agent_list, agent_names, chat_partner
 from .agent_files import ALL_TOOLS, Place, same_text
-from .agent_steps import NO_ANSWER, Steps, is_refusal, platform_name
+from .agent_steps import NO_ANSWER, Steps, is_refusal, made_names, platform_name
 from .agent_tools import find_tools
 from .agent_tools_send import Sending, check_tools
 from .agent_update import Mine
@@ -189,7 +189,7 @@ def make_in_place(desk: Desk, plan: Plan, mine: Mine, given: dict, action: Calla
 
     The old agent does not change. The 建立記錄 and the 名單 change only at the end. given["fields"]: the words that the
     student typed in 修改 before this window. action(desk, plan, given, agreed): the press, to do it again after the question of agent_names.check().
-    old_app: the new agent gets this App when it has no agent."""
+    old_app: the new agent gets this App when VCStage made it and it has no agent."""
     record, place = mine.record, desk.place
     settings = settings_from(given["fields"]) if given.get("fields") else mine.settings
     agent_names.check_own(desk, mine.file, record, settings.name,
@@ -202,7 +202,8 @@ def make_in_place(desk: Desk, plan: Plan, mine: Mine, given: dict, action: Calla
             agent_files.replace(desk.root, mine.file, settings, mine.version)
         except agent_files.FileChanged:
             raise Stop("file_changed")
-    work = {**new_work(mine.file, record["space_id"], settings, agreed), "replaces": replaces, "old_app": old_app}
+    work = {**new_work(mine.file, record["space_id"], settings, agreed), "replaces": replaces, "old_app": old_app,
+            "old_app_names": sorted(made_names(record))}
     agent_files.remove_work(place, mine.file, record["space_id"])   # an update of the old agent. put_work would keep its fields
     agent_files.put_work(place, work)
     try:
@@ -374,8 +375,8 @@ class Making(Steps):
         raise cannot_match(name)
 
     def _make_app(self) -> None:
-        """重新建立 keeps the App of the agent that is gone, but only when it has no agent. Look each time: another
-        agent can get it while the work is half done."""
+        """重新建立 keeps the App of the agent that is gone, but only when VCStage made it and it has no agent. Look each
+        time: another agent can get it while the work is half done."""
         old = self._work.get("old_app")
         if old is not None and self._work.get("app_id") in (None, old) and not self._work.get("app_asked"):
             app = self._free_app(old)
@@ -387,7 +388,9 @@ class Making(Steps):
             app = self._client.get_app(self._space, number, MAKE_APP)
         except NotFoundError:
             return None
-        return app if app.get("parent_agent_id") in (None, self._work["agent_id"]) else None
+        parent = app.get("parent_agent_id")
+        is_free = parent is None and app["name"] in self._work.get("old_app_names", ())   # the number is not enough
+        return app if is_free or parent == self._work["agent_id"] else None
 
     def _attach(self) -> None:
         if self._is_attached():

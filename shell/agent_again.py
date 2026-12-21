@@ -29,7 +29,7 @@ def plan(desk: Desk, do: str, file: str, code: str) -> Plan:
 def make_again(desk: Desk, plan: Plan, given: dict, agreed: str = "") -> dict:
     mine = still_missing(desk, plan)
     return agent_make.make_in_place(desk, plan, mine, given, make_again, agreed,
-                                    old_app=agent_app.known_apps(desk, mine.record)[0])
+                                    old_app=agent_app.known_apps(desk, mine.record)[0])   # only when VCStage made it
 
 
 def make_without_copy(desk: Desk, plan: Plan, given: dict, agreed: str = "") -> dict:

@@ -40,11 +40,12 @@ def sure():
 def check(desk: Desk, work: dict, goes_on: bool) -> dict | None:
     """The App of the agent, or None when it has none any more. Missing: the platform does not have the agent.
 
-    work: what agent_delete.new_work() gives. goes_on: 繼續刪除, so VCStage maybe took the agent out of the App."""
+    work: what agent_delete.new_work() gives. It gets the App of an interrupted 修好它 when the agent is there. goes_on: 繼續刪除, so VCStage maybe took the agent out of the App."""
     client = desk.client
     check_not_answering(desk, work)
     with sure():
         agent = read_agent(client, work)
+        use_prepared(client, work)
         app = own_app(client, work, agent, goes_on)
         check_other_apps(client, work, app)
         check_other_agents(client, work)
@@ -65,6 +66,16 @@ def read_agent(client: MitacClient, work: dict) -> dict:
         if stop.code == "other_agent":
             raise Stop("other_agent", "平台上這個編號是另一個 agent，所以沒有刪除。")
         raise
+
+
+def use_prepared(client: MitacClient, work: dict) -> None:
+    """An interrupted 修好它 can have put the agent into its new App. The 建立記錄 does not know that App yet."""
+    prepared = work.get("prepared") or {}
+    if prepared.get("app_id") in (None, work["app_id"]):
+        return
+    app = read_app(client, {**work, "app_id": prepared["app_id"]})
+    if app and app["name"] == prepared["app_name"] and app.get("parent_agent_id") == work["agent_id"]:
+        work.update(app_id=app["id"], app_name=app["name"])
 
 
 def own_app(client: MitacClient, work: dict, agent: dict, goes_on: bool) -> dict | None:

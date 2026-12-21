@@ -551,6 +551,130 @@ def test_vcstage_stops_before_a_step_and_the_delete_goes_on(made, stop_at):
     assert made.is_deleted(made.press())
 
 
+# --- the App of the agent is not one that VCStage made: it stays, with its chats
+
+
+def move(made, name="my_quiz"):
+    """The student puts the agent into an App of their own, in Agent Builder."""
+    del made.platform.apps[made.app]["parent_agent_id"]
+    made.platform.apps[900] = {"id": 900, "name": name, "parent_agent_id": made.number}
+
+
+def learn(made, how):
+    """VCStage finds out which App the agent has now."""
+    if how == "an update":
+        result = made.save(**NEW)
+    else:
+        made.platform.failures["sessions"] = (404, {})
+        result = made.project.answer(made.project.plan("send", made.file), "repair")
+        made.platform.failures.clear()
+    assert result["ok"] and made.record["app_id"] == 900 == made.project.names()["agents"][0]["app_id"]
+
+
+def only_the_agent_is_gone(made, result):
+    assert result["ok"], result
+    assert made.number not in made.platform.agents and made.app in made.platform.apps   # nobody deletes the old one either
+    assert "parent_agent_id" not in made.platform.apps[900]
+    assert [path for method, path in made.sent() if method == "DELETE"] == [f"/api/v1/spaces/2/agents/{made.number}"]
+    [note] = result["notes"]
+    assert "聊天項目" in note and "留" in note and made.platform.apps[900]["name"] in note and "App" not in note
+    assert made.record is None and made.works() == [] and made.project.names()["agents"] == []
+    return True
+
+
+@pytest.mark.parametrize("how", ["an update", "a repair"])
+def test_an_app_that_the_student_made_stays_when_the_agent_is_deleted(made, how):
+    move(made)
+    learn(made, how)
+    assert made.project.names()["agents"][0]["app_name"] == "my_quiz"
+    assert this_computer().post("/api/chat/partner", json={"app_id": 900}).status_code == 200
+    assert this_computer().get("/api/chat/partner").json()["partner"]["app_id"] == 900
+    assert "配司康" in this_computer().post("/api/chat", json={"message": "你好"}).text
+    made.platform.sent.clear()
+    assert only_the_agent_is_gone(made, made.press())
+
+
+@pytest.mark.parametrize("name", ["my_quiz", "pirate_homework", "other_k3f9_aaaa1111"])
+def test_a_record_that_has_the_name_of_an_app_of_the_student_is_not_certain(made, name):
+    """An older VCStage wrote the name of each App there."""
+    move(made, name)
+    agent_files.write_record(made.project.root, made.file, {**made.record, "app_id": 900, "app_name": name})
+    assert only_the_agent_is_gone(made, made.press())
+
+
+def test_an_app_of_the_student_stays_when_the_delete_goes_on(made):
+    move(made)
+    learn(made, "an update")
+    made.platform.failures["DELETE", f"/agents/{made.number}"] = (401, {})
+    login = server.STATE.client
+    assert made.press()["code"] == "login_ended"
+    server.STATE.client = login
+    made.platform.failures.clear()
+    made.platform.sent.clear()
+    assert only_the_agent_is_gone(made, made.press())
+
+
+def test_an_app_of_the_student_gets_the_agent_back(made):
+    move(made)
+    learn(made, "an update")
+    made.platform.failures["DELETE", f"/agents/{made.number}"] = (500, {})
+    assert not made.press()["ok"]
+    assert made.platform.apps[900]["parent_agent_id"] == made.number and made.works() == []
+
+
+def test_the_app_of_vcstage_is_deleted_when_the_agent_comes_back_to_it(made):
+    move(made)
+    learn(made, "an update")
+    del made.platform.apps[900]
+    made.platform.apps[made.app]["parent_agent_id"] = made.number
+    assert made.save(**{**NEW, "purpose": "again"})["ok"]
+    assert made.is_deleted(made.press())
+
+
+# --- after an interrupted 修好它
+
+
+def interrupted_repair(made, how):
+    """修好它 made a new App, and then it stopped."""
+    del made.platform.apps[made.app]
+    made.platform.failures["sessions"] = (404, {})
+    plan = made.project.plan("send", made.file)
+    if how == "no answer for the App":
+        made.platform.lose_answer = ("POST", "/apps")
+        made.platform.refuse = lambda method, path, body: (500, {}) if method == "GET" and any(
+            one[1].endswith("/apps") for one in made.platform.sent) else None
+    elif how == "before the attach":
+        made.platform.failures["POST", "/attach_agent"] = (500, {})
+    else:
+        made.platform.lose_answer = ("POST", "/attach_agent")
+        made.platform.refuse = lambda method, path, body: (500, {}) if method == "GET" and any(
+            one[1].endswith("/attach_agent") for one in made.platform.sent) else None
+    assert not made.project.answer(plan, "repair")["ok"]
+    made.platform.lose_answer, made.platform.refuse = None, lambda method, path, body: None
+    made.platform.failures.clear()
+    made.platform.sent.clear()
+    [number] = [app for app in made.platform.apps if app != 81]
+    assert [work["kind"] for work in made.works()] == ["prepare"]
+    assert (made.platform.apps[number].get("parent_agent_id") is not None) is (how == "after the attach")
+    return number
+
+
+@pytest.mark.parametrize("how", ["no answer for the App", "before the attach", "after the attach"])
+def test_the_app_of_an_interrupted_repair_goes_away_with_the_agent(made, monkeypatch, how):
+    monkeypatch.setattr(server.STATE.agents, "_sleep", lambda _seconds: None)
+    number = interrupted_repair(made, how)
+    result = made.press()
+    assert made.is_deleted(result) and number not in made.platform.apps and result["notes"] == []
+
+
+@pytest.mark.parametrize("change", ["another agent", "another name"])
+def test_an_app_of_an_interrupted_repair_that_is_not_certain_stays(made, change):
+    number = interrupted_repair(made, "before the attach")
+    made.platform.apps[number].update({"parent_agent_id": another(made)} if change == "another agent" else {"name": "mine"})
+    result = made.press()
+    assert result["ok"] and number in made.platform.apps and made.works() == [] and "留" in result["notes"][0]
+
+
 # --- the platform does not have it any more
 
 
@@ -573,7 +697,8 @@ def test_an_app_with_another_agent_or_another_name_stays(made):
 def test_an_app_with_another_name_stays(made):
     del made.platform.agents[made.number]
     app_of(made, parent_agent_id=None, name="somebody_else")
-    assert made.press()["ok"] and made.app in made.platform.apps
+    result = made.press()
+    assert result["ok"] and made.app in made.platform.apps and "聊天項目「somebody_else」" in result["notes"][0]
 
 
 def test_an_agent_that_goes_away_while_the_window_is_open(made):

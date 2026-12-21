@@ -8,15 +8,17 @@ When the agent cannot be deleted, it goes back into its App.
 
 from __future__ import annotations
 
-from . import agent_app, agent_delete_check, agent_files, agent_list, agent_names, agent_shared, chat_partner
+from . import (agent_app, agent_delete_check, agent_files, agent_list, agent_names, agent_ready, agent_shared,
+               chat_partner)
 from .agent_delete_check import numbers, read_agent
-from .agent_steps import LOOK_AGAIN_SECONDS, is_refusal
+from .agent_steps import LOOK_AGAIN_SECONDS, is_refusal, made_names
 from .agent_update import FirstChange, Mine, Missing, find_mine
 from .agent_work import Desk, Plan, Stop, check_file_name, explain, stops
 from .mitac import AuthError, MitacError, NotFoundError
 from .platform_errors import DELETE_AGENT
 from .project_agents_list import read_rows, with_pages
 
+NOT_MADE_HERE = "聊天項目「{}」還留在 Agent Builder，因為不能確定它是 VCStage 做的。不要它時，請到 Agent Builder 刪。"
 NO_RIGHT = "你的帳號現在不能刪除 agent，請告訴老師。"
 
 
@@ -91,11 +93,16 @@ def plan_put_back(desk: Desk, file: str) -> Plan:
 
 def new_work(desk: Desk, mine: Mine) -> dict:
     """Nobody saves it yet. attached: the agent was in its App, so it must go back there when the delete fails.
-    before: the half-done work that comes back then, for example 再試一次."""
+    before: the half-done work that comes back then, for example 再試一次. made_names: only an App with one of these
+    names is of VCStage, so only that one is deleted. prepared: the App of an interrupted 修好它."""
     record = mine.record
+    prepare = agent_files.find_prepare(desk.place, record["space_id"], record["agent_id"])
+    prepared = {key: prepare.get(key) for key in ("app_id", "app_name")} if prepare else None
     return {"kind": "delete", "file": mine.file, **{key: record[key] for key in (
         "space_id", "agent_id", "platform_name", "app_id", "sent")},
-        "app_name": record.get("app_name", record["platform_name"]), "known_apps": agent_app.known_apps(desk, record),
+        "app_name": record.get("app_name", record["platform_name"]),
+        "made_names": sorted(made_names(record) | ({prepared["app_name"]} if prepared else set())),
+        "prepared": prepared, "known_apps": agent_app.known_apps(desk, record),
         "attached": False, "agent_deleted": False, "before": mine.work}
 
 
@@ -274,7 +281,7 @@ def clean_up(desk: Desk, work: dict) -> dict:
     name = work["sent"]["name"]
     try:
         with stops(desk.client, work["space_id"]):
-            notes = delete_app(desk, work)
+            notes = [*delete_app(desk, work), *delete_prepared(desk, work)]
             clean_files(desk, work)
     except Stop as stop:
         raise Stop(stop.code, f"平台上的「{name}」已經刪掉了，但是還沒收拾完。請按「繼續刪除」。原因：{stop}", stop.details)
@@ -282,11 +289,13 @@ def clean_up(desk: Desk, work: dict) -> dict:
 
 
 def delete_app(desk: Desk, work: dict) -> list[str]:
-    """Only the App of this agent, and only when no other agent is in it."""
+    """Only the App of this agent, only when VCStage made it, and only when no other agent is in it."""
     client, space = desk.client, work["space_id"]
     app = agent_delete_check.read_app(client, work) if work["app_id"] is not None else None
-    if app is None or app["name"] != work["app_name"]:
+    if app is None:
         return []
+    if app["name"] not in work.get("made_names", made_names(work)):
+        return [] if app.get("parent_agent_id") else [NOT_MADE_HERE.format(app["name"])]
     try:
         inside = numbers(app.get("agents"))
     except agent_delete_check.Unclear:
@@ -300,6 +309,18 @@ def delete_app(desk: Desk, work: dict) -> list[str]:
     return []
 
 
+def delete_prepared(desk: Desk, work: dict) -> list[str]:
+    """The App of an interrupted 修好它, by the same rules. clean_files() takes its work out."""
+    prepare = agent_files.find_prepare(desk.place, work["space_id"], work["agent_id"])
+    if prepare is None:
+        return []
+    try:
+        number = agent_ready.made_app(desk, prepare)
+    except Stop:   # there is one with this name, and it is not as VCStage made it
+        return [NOT_MADE_HERE.format(prepare["app_name"])]
+    return delete_app(desk, {**work, "app_id": number, "made_names": [prepare["app_name"]]})
+
+
 def clean_files(desk: Desk, work: dict) -> None:
     """The work goes last: until then 繼續刪除 does the rest. The Agent 設定 stays."""
     root, file, place = desk.root, work["file"], desk.place
@@ -310,6 +331,8 @@ def clean_files(desk: Desk, work: dict) -> None:
         agent_files.delete_record(root, file)
     if is_of_work(agent_files.find_made(place, work["space_id"], file), work):
         agent_files.forget_made(place, work["space_id"], file)
+    if agent_files.find_prepare(place, work["space_id"], work["agent_id"]):
+        agent_files.remove_prepare(place, work["space_id"], work["agent_id"])
     agent_files.remove_work(place, file, work["space_id"])
 
 

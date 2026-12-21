@@ -310,22 +310,22 @@ def default_model(client: MitacClient, space_id: int) -> tuple[int, str]:
 
 
 def write_agent(client: MitacClient, place: Place, file: str, record: dict, replaces: dict | None = None,
-                agreed: str = "") -> None:
+                agreed: str = "", app_name: str | None = None) -> None:
     """The files, and then the work is done. The work goes last: until then the next press writes the rest."""
-    write_files(client, place, file, record, replaces, agreed)
+    write_files(client, place, file, record, replaces, agreed, app_name)
     agent_files.remove_work(place, file, record["space_id"])
 
 
 def write_files(client: MitacClient, place: Place, file: str, record: dict, replaces: dict | None = None,
-                agreed: str = "") -> None:
+                agreed: str = "", app_name: str | None = None) -> None:
     """The 建立記錄, the agent 名單 and made-agents.json. replaces: the numbers of the agent that a new one takes the
-    place of. Its entry in the 名單 becomes the one of the new agent. agreed: see with_agent()."""
+    place of. Its entry in the 名單 becomes the one of the new agent. agreed and app_name: see with_agent()."""
     root = place.root
     parents = parents_of(client, record["space_id"], agent_list.load(root / "agents.json"))
     # git can bring another 建立記錄 during the work. The entry of that agent is also the one of this file.
     before = [one for one in (replaces, agent_files.read_record(root, file)) if one]
     agent_files.write_record(root, file, record)
-    agent_list.update(root / "agents.json", lambda agents: with_agent(agents, record, parents, before, agreed))
+    agent_list.update(root / "agents.json", lambda agents: with_agent(agents, record, parents, before, agreed, app_name))
     agent_files.put_made(place, file, record)
 
 
@@ -349,14 +349,17 @@ def parents_of(client: MitacClient, space_id: int, agents: dict | None) -> dict[
 
 
 def with_agent(agents: dict | None, record: dict, parents: dict[int, dict], before: Iterable[dict] = (),
-               agreed: str = "") -> dict:
+               agreed: str = "", app_name: str | None = None) -> dict:
     """The agent 名單 with the agent of the record. Only the first agent of a new 名單 is also the default.
 
     After 改名 the old name becomes one of its other names, and the default follows. The name is no other name of
     another agent any more: agent_names.check() asked the student before the work.
     before: the numbers of the agents whose entry the new one takes over. agreed: agent_list.key_of() of the connected
-    agent that a new one takes the place of. Without it, a name that another agent has is a Stop."""
+    agent that a new one takes the place of. Without it, a name that another agent has is a Stop.
+    app_name: of the App on the platform. The 建立記錄 has only the name of the App that VCStage made (agent_app.py)."""
     new = agent_files.list_entry(record)
+    if app_name:
+        new["app_name"] = app_name
     name = new["name"]
     if agents is None:
         return {"space_id": record["space_id"], "default": name, "agents": [new]}
@@ -376,6 +379,8 @@ def with_agent(agents: dict | None, record: dict, parents: dict[int, dict], befo
     entries = [entry if number == mine else agent_list.without_name(entry, name) for number, entry in enumerate(entries)]
     if mine is not None:
         old = entries[mine]
+        if not app_name and old["app_id"] == new["app_id"]:
+            new["app_name"] = old["app_name"]
         others = [old["name"], *old.get("other_names", []), *(there or {}).get("other_names", [])]
         entries[mine] = agent_list.with_other_names({**old, **new}, others)
         if default == old["name"]:

@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from . import agent_app, agent_files, agent_list, agent_names, agent_ready
-from .agent_steps import platform_name
+from .agent_steps import NAME_FRONT, platform_name
 from .agent_update import Mine, find_mine, read_mine
 from .agent_work import Desk, Plan, Stop, parents_of, stops, success, with_agent, write_files
 from .mitac import AuthError, MitacError
@@ -29,7 +29,7 @@ def plan(desk: Desk, mine: Mine) -> Plan | None:
     if has_agent and app["id"] == agent_app.known_apps(desk, record)[0]:
         return None
     work = agent_files.find_prepare(desk.place, record["space_id"], record["agent_id"]) or {}
-    new_name = None if app else work.get("app_name") or platform_name(record["platform_name"][:agent_ready.NAME_FRONT])
+    new_name = None if app else work.get("app_name") or platform_name(record["platform_name"][:NAME_FRONT])
     name = record["sent"]["name"]
     return Plan("repair", {"file": mine.file, "name": name, "app_name": new_name, "again": bool(app) and not has_agent},
                 {"repair": repair}, do="send", kind="prepare", place=desk.place, file=mine.file, name=name,
@@ -53,7 +53,7 @@ def repair(desk: Desk, plan: Plan, _given: dict) -> dict:
             app = client.get_app(space, preparing.run(may_make=plan.seen["app_name"] is not None))
             notes = preparing.notes
         record = agent_app.moved(mine.record, app)
-        write_files(client, desk.place, mine.file, record)   # a half-done update stays: 再試一次 comes next
+        write_files(client, desk.place, mine.file, record, app_name=app["name"])   # a half-done update stays: 再試一次 comes next
         agent_files.remove_prepare(desk.place, space, agent_id)   # last: until then a second press finds the App again
     return success(mine.file, record, [*([] if app["id"] == known[0] else [agent_app.OLD_CHATS]), *notes])
 

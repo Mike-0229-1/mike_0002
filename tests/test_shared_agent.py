@@ -270,6 +270,21 @@ def test_another_agent_with_the_number_stays_as_it_is(made):
     assert made.is_new(made.press(plan, "again")) and old_agent(made) == before
 
 
+@pytest.mark.parametrize("code", ["gone", "other_agent"])
+def test_an_app_with_the_same_number_and_another_name_is_not_used(made, code):
+    """Another platform or somebody else can have this number."""
+    if code == "gone":
+        take_away(made, "free")
+    else:
+        made.agent.update(name="somebody_else")
+        del made.platform.apps[made.app]["parent_agent_id"]
+    made.platform.apps[made.app]["name"] = "app_of_a_stranger"
+    before = json.dumps(made.platform.apps[made.app])
+    plan = made.send()
+    assert plan["other"] is (code == "other_agent")
+    assert made.is_new(made.press(plan, "again")) and json.dumps(made.platform.apps[made.app]) == before
+
+
 def test_an_agent_that_is_back_is_not_made_again(made):
     agent = made.agent
     take_away(made, "of another agent")
@@ -446,6 +461,28 @@ def test_an_app_without_an_agent_gets_it_back(made):
     assert (plan["window"], plan["app_name"], plan["again"]) == ("repair", None, True)
     result = made.press(plan, "repair")
     assert is_repaired(made, result, made.app) and result["notes"] == []
+
+
+def test_a_free_app_with_another_name_does_not_get_the_agent(made):
+    break_app(made, "free")
+    made.platform.apps[made.app]["name"] = "app_of_a_stranger"
+    plan = made.nothing_changed(made.send)
+    assert (plan["window"], plan["again"]) == ("repair", False) and plan["app_name"]
+    assert is_repaired(made, made.press(plan, "repair"), max(made.platform.apps))
+    assert "parent_agent_id" not in made.platform.apps[made.app]
+
+
+def test_the_app_of_an_interrupted_repair_that_got_another_agent_is_left_alone(made):
+    break_app(made)
+    made.platform.failures["POST", "/attach_agent"] = (500, {})
+    assert not made.press(made.send(), "repair")["ok"]
+    made.platform.failures.pop(("POST", "/attach_agent"))
+    [first] = [number for number in made.platform.apps if number != 81]
+    made.platform.apps[first]["parent_agent_id"] = 88
+    before = json.dumps(made.platform.apps[first])
+    result = made.press(made.send(), "repair")
+    assert json.dumps(made.platform.apps[first]) == before
+    assert is_repaired(made, result, max(made.platform.apps)) and result["app_id"] != first
 
 
 def test_an_app_that_goes_away_before_the_press_needs_a_new_answer(made):
