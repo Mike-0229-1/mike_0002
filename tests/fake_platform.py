@@ -51,6 +51,10 @@ class FakePlatform:
         self.failures: dict = {}
         self.retry_after: str | None = None
         self.lose_answer: tuple[str, str] | None = None  # (method, end of the path): it is done, but no answer leaves
+        self.lose_request: tuple[str, str] | None = None   # the same, but the platform did not get the call
+        self.connected_mcps: set[int] = set()    # the MCP servers that this account has authorized
+        self.refuse = lambda method, path, body: None   # a rule of the test: it gives (status, body), or None to go on
+        self.store = lambda item: item           # what the platform keeps of a new agent or App, or of a change
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
@@ -72,6 +76,12 @@ class FakePlatform:
 
     def _do(self, method: str, path: str, query: dict, body: dict | None) -> tuple[int, object]:
         """Do one call for an agent, an App, the Space or an MCP server. It gives the status and the body."""
+        if path == "/api/v1/spaces":
+            return 200, {"spaces": [self.space]}
+        if path == "/api/v1/identity/oauth/connectable":
+            return 200, {"w1": [], "mcp": [{"server_id": item["id"], "server_name": item["mcp_name"],
+                                            "connected": item["id"] in self.connected_mcps}
+                                           for item in self.mcp_servers]}
         parts = path.split("/")[5:]   # after /api/v1/spaces/{space}
         kind, number, more = [*parts, "", "", ""][:3]
         if not kind:
@@ -86,7 +96,7 @@ class FakePlatform:
                 return 200, {kind: [self._basic(item) for item in items.values() if self._matches(item, query)]}
             if any(item["name"] == body["name"] for item in items.values()):
                 return 409, {"detail": f"{body['name']} already exists", "error_type": "DuplicateResourceError"}
-            new = {**body, "id": max([100, *self.agents, *self.apps]) + 1}
+            new = {**self.store(body), "id": max([100, *self.agents, *self.apps]) + 1}
             items[new["id"]] = new
             return 200, new
         item = items.get(int(number))
@@ -94,7 +104,7 @@ class FakePlatform:
         if item is None or more == "parent_agent" and parent is None:
             return 404, {"detail": f"{kind} {number} not found", "error_type": "ResourceNotFound"}
         if method == "PUT":
-            item.update(body)
+            item.update(self.store(body))
         elif more == "attach_agent":
             if body["agent_id"] not in self.agents:
                 return 404, {"detail": "agent not found", "error_type": "ResourceNotFound"}
@@ -164,13 +174,21 @@ class FakePlatform:
                 if self.fails(*[key for key in platform.failures
                                 if isinstance(key, tuple) and key[0] == method and path.endswith(key[1])]):
                     return
-                status, answer = platform._do(method, path, parse_qs(urlsplit(self.path).query), body)
-                lost = platform.lose_answer
-                if lost and method == lost[0] and path.endswith(lost[1]):
-                    self.close_connection = True
-                    self.connection.shutdown(socket.SHUT_RDWR)
+                if self.is_lost(platform.lose_request, method, path):
+                    return
+                status, answer = platform.refuse(method, path, body) \
+                    or platform._do(method, path, parse_qs(urlsplit(self.path).query), body)
+                if self.is_lost(platform.lose_answer, method, path):
                     return
                 self.send_json(answer, status)
+
+            def is_lost(self, call, method, path):
+                """Close the connection with no answer, when the test wants it for this call."""
+                if call is None or method != call[0] or not path.endswith(call[1]):
+                    return False
+                self.close_connection = True
+                self.connection.shutdown(socket.SHUT_RDWR)
+                return True
 
             def create(self, session_id):
                 platform.calls.append("create")
