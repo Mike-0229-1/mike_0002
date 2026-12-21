@@ -71,7 +71,7 @@ def apps_of(platform, number):  # noqa: F811
 
 def ask_page(name):
     """Which App a question of the page goes to."""
-    return server.agent_for_question(server.STATE.client, server.read_agents(), name)[2]
+    return server.agent_for_question(server.read_agents(), name)[2]
 
 
 # --- 從 Space 選一個 and 換一個 agent

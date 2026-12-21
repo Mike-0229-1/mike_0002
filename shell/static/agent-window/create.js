@@ -56,7 +56,7 @@ WINDOWS.create = {
   done(result){
     if (!result.file) return WINDOWS.choose.done(result);   // 用那一個
     const close = button("關閉", () => leave());
-    show(`「${name}」建好了，現在可以找它。`, [...(result.notes || []).map(note => el("p", {}, note)), ...details(result.details)],
+    show(`「${name}」建好了${nowAsk(result)}`, [...(result.notes || []).map(note => el("p", {}, note)), ...details(result.details)],
          [close, button("和它聊", () => leave("chat"), "main")],
          {hint: MOCK ? "模擬完成，沒有真的建立。" : "請把 agents/ 和 agents.json 一起 commit。", focus: close});
   },

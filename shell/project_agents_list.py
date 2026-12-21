@@ -302,6 +302,21 @@ def with_platform(client, place: Place, agents: dict, why_missing: Callable[[obj
     return {"agents": [row.shown() for row in rows], "note": note, "details": details}
 
 
+def problem_on_platform(client, place: Place, agents: dict, name: str, known: str) -> str | None:
+    """Why the agent with this name cannot answer: no_access | gone | app_gone | not_ready | space_closed, or None when
+    the platform does not say it. known: what it just said about the App, no_access or not_found."""
+    space = agents["space_id"]
+    try:
+        row = row_of(read_rows(place, agents), name)
+        apps = {app["id"]: app for app in client.list_apps(space)}
+        look(client, space, row, apps, lambda *_: known, None)
+    except (ForbiddenError, NotFoundError):
+        return "space_closed"
+    except (MitacError, OSError):   # OSError: another program has made-agents.json
+        return None
+    return next((state for state in ("no_access", "gone", "app_gone", "not_ready") if state in row.states), None)
+
+
 def look(client, space: int, row: Row, apps: dict[int, dict], why_missing, my_tools: list[str] | None) -> None:
     """Add the states of one agent that only the platform knows."""
     app = apps.get(row.app_id)

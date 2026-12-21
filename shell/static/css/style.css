@@ -253,6 +253,13 @@ body.needs-login .whobar{display:none}
                border-top:1px solid var(--line);padding:9px 12px;cursor:pointer;overflow-wrap:anywhere}
 .talkto button:first-child{border-top:0}
 .composer input:disabled{opacity:.55}
+/* 這個網頁需要…: page-hint.js puts it above the messages, or above the settings */
+#page-hint{flex:none;max-height:60vh;overflow-y:auto}
+.card.need{border-color:var(--accent);margin:12px 2px 0;padding:12px 14px;overflow-wrap:anywhere}
+.need h2{display:block;margin-bottom:4px}
+.need .say-this{margin-top:8px;padding:9px 12px;border:1px solid var(--line2);border-radius:8px;color:var(--ink);user-select:all}
+.need .row{margin-top:10px;gap:8px}
+body:is(.needs-login,.elsewhere) #page-hint{display:none}
 .sesshead{display:flex;align-items:center;gap:8px;padding:8px 2px 0}
 .sessbtn{background:var(--panel);border:1px solid var(--line2);border-radius:7px;color:var(--ink2);
          padding:5px 11px;font-size:12.5px;cursor:pointer}

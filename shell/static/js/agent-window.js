@@ -10,7 +10,7 @@ let WINDOW_OPENER = "";              // the id of the button that opened it, for
 const makeAgent = () => openAgentWindow("create");   // ＋ 建立 agent
 
 // what: the "do" of a button from the backend (project_agents_list.BUTTONS). The backend decides what the window shows.
-// more: {name, agent_id, want} for connect, and the name for create (agent_work.Asked).
+// more: {name, agent_id, want} for connect, and the name for create (agent_work.Asked). page: 1 from a hint (page-hint.js).
 // Read the address first: after a restart of VCStage the window has another port.
 async function openAgentWindow(what, file, more = {}){
   WINDOW_OPENER = document.activeElement?.id || "";
@@ -53,6 +53,7 @@ async function reopenAgentWindow(){
 
 // An answer came: the list, the 名單 in step 2 and the first 聊天對象 can be new.
 async function agentsChanged(){
+  loadPageHint(true);
   if (!SET.dirty) SET.apps = null;   // the Space has a new App
   await syncAgent();
   if (SETTINGS_OPEN) await refreshSettings();

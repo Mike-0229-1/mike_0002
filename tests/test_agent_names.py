@@ -4,6 +4,7 @@ the window, the list and the question of a page."""
 import json
 
 import pytest
+from clients import this_computer
 from test_connect_agent import add, entry, use, write_list
 from test_edit_agent import Made
 from window_project import FIELDS, folder, listed, platform, project, row  # noqa: F401 (fixtures)
@@ -31,8 +32,11 @@ def pages(project, asks, titles=None):  # noqa: F811
 
 
 def ask_page(name):
-    """Which App a question of a page goes to."""
-    return server.agent_for_question(server.STATE.client, server.read_agents(), name)[2]
+    """A page asks a question. It gives the App of the agent that answered."""
+    answer = this_computer().post("/api/agent/ask", json={"question": "q", **({"agent": name} if name else {})})
+    assert answer.status_code == 200, answer.text
+    agents = json.loads(server.AGENTS_FILE.read_text(encoding="utf-8"))["agents"]
+    return next(one["app_id"] for one in agents if one["name"] == answer.json()["agent"])
 
 
 def by_name(project):  # noqa: F811
@@ -65,6 +69,16 @@ def test_after_a_new_name_the_pages_with_the_old_one_ask_the_same_agent(made):
     assert (one["name"], one["other_names"], made.project.names()["default"]) == (NEW, [OLD], NEW)
     assert (one["agent_id"], made.record["sent"]["name"]) == (made.number, NEW)
     assert result["rename"] == {"text": "還有 3 頁寫著舊名字。請複製這句話，貼給 Coding Agent：", "say": SAY}
+
+
+def test_a_new_name_in_the_list_of_step_2_keeps_the_old_one_too(made):
+    pages(made.project, {"shop.html": TEACHER})
+    write_list(made.project, entry(88))
+    saved = this_computer().post("/api/agents", json={"space_id": 2, "default": "小考", "agents": [
+        {"name": "小考", "old_name": TEACHER, "purpose": "", "app_id": 1088, "app_name": "quiz"}]})
+    assert saved.status_code == 200, saved.text
+    assert ask_page(TEACHER) == ask_page("小考") == 1088
+    assert row("小考", False)["rename"]["text"] == f"有 1 頁寫的是另一個名字「{TEACHER}」"
 
 
 def test_the_window_knows_the_pages_of_the_old_name(made):

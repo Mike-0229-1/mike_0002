@@ -457,11 +457,9 @@ def test_a_save_that_leaves_it_alone_works_as_before(made):
     assert made.read() == a_list(MADE, {**PIRATE, "name": "海盜船長", "other_names": ["海盜店長"]}, TEACHER, default="點心師傅")
 
 
-def test_a_page_with_the_old_name_still_finds_the_agent_after_a_new_name(made):
-    def ask(name):
-        return server.agent_for_question(server.STATE.client, server.read_agents(), name)[2]
+def test_the_old_name_stays_as_another_name_until_it_comes_back(made):
     made.save(as_sent(MADE), as_sent(PIRATE, name="海盜船長"), default="海盜船長")
-    assert ask("海盜店長") == ask("海盜船長") == ask(None) == 76
+    assert made.read()["agents"][1]["other_names"] == ["海盜店長"]
     made.save(as_sent(MADE), as_sent({**PIRATE, "name": "海盜船長"}, name="海盜店長"))   # back to the first name
     assert made.read() == a_list(MADE, {**PIRATE, "other_names": ["海盜船長"]})
 

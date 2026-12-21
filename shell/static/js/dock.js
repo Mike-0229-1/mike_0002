@@ -212,6 +212,7 @@ function showElsewhere(){
 function openSettings(){
   SETTINGS_OPEN = true;
   document.body.classList.add("settings-open");
+  placePageHint();
   setDockClosed(false);
   syncConn();
   SET.spaceFind = ""; SET.spaceSaid = null;
@@ -220,6 +221,7 @@ function openSettings(){
 function closeSettings(){
   SETTINGS_OPEN = false;
   document.body.classList.remove("settings-open");
+  placePageHint();
   syncConn();
   if (isConfigured()) document.getElementById("dmsg").focus();
 }
