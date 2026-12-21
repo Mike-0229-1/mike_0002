@@ -134,6 +134,20 @@ def test_a_project_with_a_list_keeps_its_default_and_its_chat_until_the_student_
     assert partner() == "海盜店長" and ask_page().json()["agent"] == "出題老師"
 
 
+def test_chat_with_the_new_agent_during_a_reply_works_after_the_reply(project, platform, monkeypatch):
+    """和它聊 in the window during a reply: nobody takes over in the middle, and VCStage still knows who comes next."""
+    (project.root / "agents.json").write_text(json.dumps(
+        {"space_id": 2, "default": "出題老師", "agents": [QUIZ]}), encoding="utf-8")
+    assert project.make(space_id=None)["ok"]
+    refused = []
+    platform.on_question = lambda: refused.append(
+        this_computer().post("/api/chat/partner", json=listed()["window"]["made"]))
+    assert chat() == ("配司康", None)
+    assert (refused[0].status_code, refused[0].json()["code"], partner()) == (409, "chat_running", "出題老師")
+    talk_to_made()
+    assert partner() == "海盜店長"
+
+
 def test_a_project_with_only_env_can_make_one_after_a_save(project, platform, monkeypatch):
     monkeypatch.setenv("MITAC_SPACE_ID", "2")
     monkeypatch.setenv("MITAC_APP_ID", "81")

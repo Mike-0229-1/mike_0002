@@ -1086,6 +1086,16 @@ def why_no_connection_test() -> str | None:
     return None
 
 
+def who_gets_the_connection_test() -> str | None:
+    """The name of the 聊天對象, or None: an old project has no names, and the test itself says what is wrong."""
+    try:
+        agents = read_agents()
+    except HTTPException:
+        return None
+    agent = agents and chat_partner.find(this_place(), agents, remember=False)
+    return agent["name"] if agent and agent["state"] != chat_partner.GONE and agent["app_id"] is not None else None
+
+
 async def ask_for_connection_test(question: str, page: WaitingPage, on_start, on_item) -> None:
     """Ask the agent of the chat once for 測試連線, in a temporary Session. It runs on the thread of the 我的工具 page."""
     c = STATE.client
@@ -1132,7 +1142,8 @@ def main() -> None:
         from . import mock
         AGENTS_FILE = mock.copy_agents(ROOT) / "agents.json"
     tool_port, problem = start_tool_port()
-    connection = ToolConnection(tool_port, problem, why_no_connection_test, ask_for_connection_test)
+    connection = ToolConnection(tool_port, problem, why_no_connection_test, ask_for_connection_test,
+                                who_gets_the_connection_test)
     ports = [port for port in (tool_port, start_tools_page(args.port, connection), start_agent_window(args.port))
              if port is not None]
     url = f"http://127.0.0.1:{args.port}/"

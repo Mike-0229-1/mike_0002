@@ -201,13 +201,25 @@ def test_the_test_asks_the_partner_of_the_chat(run_app, platform, monkeypatch):
     platform.on_question = lambda: call_tool_port(run_app.root)
 
     def while_open():
+        assert connection()["partner"] == "海盜"   # the page says who gets the test, before the student presses
         this_computer().post("/api/chat/partner", json={"app_id": 81})
+        assert connection()["partner"] == "老師"
         assert press_test().json()["state"] == "connected"
         assert asked == [81]
         server.AGENTS_FILE.write_text(json.dumps({"space_id": 2, "default": "海盜", "agents": agents[:1]}), encoding="utf-8")
         answer = press_test().json()
         assert answer["ok"] is False and "「老師」不在了。請換一個人聊" in answer["message"]
+        assert connection()["partner"] is None
         assert asked == [81]   # nobody takes its place
+
+    run_app(while_open)
+
+
+def test_a_project_with_no_names_and_a_broken_list_show_no_name(run_app):
+    def while_open():
+        assert connection()["partner"] is None   # only the App of .env
+        server.AGENTS_FILE.write_text("{", encoding="utf-8")
+        assert connection()["partner"] is None
 
     run_app(while_open)
 

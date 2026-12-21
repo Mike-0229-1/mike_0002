@@ -95,6 +95,7 @@ def take_lock(path: Path) -> IO:
 
 
 def make_app(agents: AgentWork) -> FastAPI:
+    answers: dict[str, dict | None] = {}   # the request of the window: its answer, or None while the work runs
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=STATIC))
 
@@ -115,8 +116,21 @@ def make_app(agents: AgentWork) -> FastAPI:
     @app.post("/window/answer")
     async def answer(request: Request):
         """The button that the student pressed: {"choice": "make", "fields", "space_id"} or {"choice": "resume", "file"}.
+        request: a name that the window chose, to find the answer again when it did not arrive.
         The work goes on when the student closes the window."""
         given = await read_object(request)
+        name = text(given.get("request"))
+        if not name:
+            return await do_what_it_asks(given)
+        answers[name] = None
+        try:
+            answers[name] = await do_what_it_asks(given)
+        except BaseException:   # an error of VCStage: nothing runs any more
+            answers.pop(name, None)
+            raise
+        return answers[name]
+
+    async def do_what_it_asks(given: dict) -> dict:
         if given.get("choice") == "make":
             return await make(agents, given)
         if given.get("choice") == "resume":
@@ -126,8 +140,13 @@ def make_app(agents: AgentWork) -> FastAPI:
         return failure("not_ready_yet", "這個還沒做好。什麼都沒有改。")
 
     @app.get("/window/work")
-    def work():
-        return agents.work()
+    def work(request: str | None = None):
+        """What runs now, and the last result. With a request, also {"answer": ...} of only this one. The answer is
+        None while it runs. The whole "request" is None when VCStage did not get it."""
+        if request is None:
+            return agents.work()
+        mine = {"answer": answers[request]} if request in answers else None
+        return {**agents.work(), "request": mine}
 
     return app
 

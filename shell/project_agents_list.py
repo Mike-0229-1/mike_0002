@@ -218,8 +218,15 @@ def look(client, space: int, row: Row, apps: dict[int, dict], why_missing) -> No
         if not app:
             row.states.add("gone")
         return
-    if not app or app.get("parent_agent_id", row.agent_id) != row.agent_id:
-        row.states.add(not_ready)
+    try:
+        if not app or parent_of(client, space, app, row.agent_id) != row.agent_id:
+            row.states.add(not_ready)
+    except AuthError:
+        raise
+    except MitacError as error:   # nobody knows it, so the row stays as the files say
+        row.notes.append(NO_ANSWER)
+        row.details = error.details
+        return
     try:
         agent = client.get_agent(space, row.agent_id)
     except AuthError:
@@ -237,6 +244,20 @@ def look(client, space: int, row: Row, apps: dict[int, dict], why_missing) -> No
             row.states.add("other_agent")
         elif row.record and was_changed(agent, row):
             row.states.add("platform_changed")
+
+
+def parent_of(client, space: int, app: dict, expected: int) -> int | None:
+    """The agent that this App of the App list has, or None.
+
+    An App with no agent has no parent_agent_id. Maybe the list never has it, so then the App itself tells."""
+    if "parent_agent_id" in app:
+        return app["parent_agent_id"]
+    try:
+        return client.parent_agent(space, app["id"])["id"]
+    except NotFoundError:
+        return None
+    except ForbiddenError:   # this account cannot read the agent, but it can use the App
+        return expected
 
 
 def was_changed(agent: dict, row: Row) -> bool:

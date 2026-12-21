@@ -175,6 +175,49 @@ def test_the_check_adds_what_the_platform_says(project, state, change):
     assert project.platform.sent == []   # the list changes nothing
 
 
+def list_without_the_agents(platform):
+    """The App list of the platform does not say which agent an App has."""
+    platform.refuse = lambda method, path, body: (200, {"apps": [
+        {"id": app["id"], "name": app["name"]} for app in platform.apps.values()]}) if path.endswith("/apps") else None
+
+
+def test_an_app_list_without_the_agents_asks_the_app(project):
+    project.make()
+    list_without_the_agents(project.platform)
+    assert (only(check=True)["state"], only(check=True)["notes"]) == ("latest", [])
+    project.platform.agents[105] = {"id": 105, "name": "other"}
+    for parent in ({"parent_agent_id": 105}, {}):   # another agent, or none
+        project.platform.apps[90] = {"id": 90, "name": "snack_k3f9a2c7", **parent}
+        agent = only(check=True)
+        assert (agent["state"], agent["can_chat"]) == ("app_gone", False)
+
+
+def test_a_connected_app_with_no_agent_cannot_chat(project):
+    project.make()
+    (project.root / "agents" / "snack.record.json").unlink()
+    (project.root / "agents" / "snack.md").unlink()
+    del project.platform.apps[90]["parent_agent_id"]
+    assert (only(check=True)["state"], only(check=True)["can_chat"]) == ("not_ready", False)
+
+
+@pytest.mark.parametrize("status", [429, 500])
+def test_an_app_that_does_not_say_its_agent_shows_the_files(project, status):
+    project.make()
+    list_without_the_agents(project.platform)
+    project.platform.failures["GET", "/parent_agent"] = (status, {"detail": "down"})
+    agent = only(check=True)
+    assert (agent["state"], agent["can_chat"], len(agent["notes"])) == ("latest", True, 1)
+    assert "現在連不到平台" in agent["notes"][0] and agent["details"]["platform_says"] == "down"
+
+
+def test_an_agent_that_the_account_cannot_read_still_chats_without_the_agents_in_the_list(project):
+    project.make()
+    list_without_the_agents(project.platform)
+    project.platform.failures.update({("GET", "/parent_agent"): (403, {}), ("GET", "/agents/104"): (403, {})})
+    agent = only(check=True)
+    assert (agent["state"], agent["can_chat"], agent["notes"]) == ("latest", True, ["你的帳號不能改它。"])
+
+
 def test_an_app_that_the_account_cannot_use(project):
     project.make()
     project.platform.apps.pop(90)

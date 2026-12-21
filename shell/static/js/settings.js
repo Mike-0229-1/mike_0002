@@ -164,7 +164,7 @@ function projectAgents(){
   return `<div class="sethead"><h3>Agent 設定</h3>
       <button class="save small" id="make-agent" onclick="makeAgent()" ${ready && SET.window.url ? "" : "disabled"}>＋ 建立 agent</button></div>
     ${SET.window.problem ? `<div class="note">${esc(SET.window.problem)}</div>` : ""}
-    <p class="talk-why" ${SENDING ? "" : "hidden"}>${WAIT_TO_SWITCH}</p>
+    <p class="talk-why" ${SENDING ? "" : "hidden"}>${esc(waitToSwitch())}</p>
     ${SET.projectNote ? `<div class="note">${esc(SET.projectNote)}${projectDetails("", SET.projectDetails)}</div>` : ""}
     ${rows ? `<ul class="made">${rows}</ul>`
       : SET.project === null ? `<p class="meta">讀取中&hellip;</p>`
@@ -202,7 +202,9 @@ function keepFocus(box, render){
 // During a reply nobody can change the agent of the chat. dock.js calls this when that changes.
 function syncTalkButtons(){
   document.querySelectorAll("#project-agents .talk").forEach(button => { button.disabled = busy(); });
-  document.querySelectorAll("#project-agents .talk-why").forEach(text => { text.hidden = !SENDING; });
+  document.querySelectorAll("#project-agents .talk-why").forEach(text => {
+    text.hidden = !SENDING; text.textContent = waitToSwitch();
+  });
 }
 
 // Read the list again: first from the files, then with what the platform says. Call it after each change of an agent.
