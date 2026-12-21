@@ -391,6 +391,65 @@ def test_tools_that_cannot_be_taken_out(project, platform):
     assert is_done(project, result) and tools_of(platform) == {"mcps": []}
 
 
+# The tool list cannot be read at the next press.
+NO_LIST = {"no authorization": lambda fake: fake.failures.update({("GET", "/3/tools"): (428, {})}),
+           "an error": lambda fake: fake.failures.update({("GET", "/3/tools"): (500, {"detail": "down"})}),
+           "not open any more": lambda fake: fake.mcp_tools.update({3: []}),
+           "no server any more": lambda fake: fake.mcp_servers.clear()}
+
+
+def stop_after(platform, is_last_call, first=lambda method, path, body: None):
+    """The platform does this call, and then nobody can read or change the agent. first: a rule that goes before."""
+    def refuse(method, path, body):
+        if is_last_call(method, path):
+            platform.failures.update({("GET", "/agents/101"): (500, {}), ("PUT", "/agents/101"): (500, {})})
+        return first(method, path, body)
+    platform.refuse = refuse
+
+
+@pytest.mark.parametrize("no_list", NO_LIST.values(), ids=NO_LIST.keys())
+def test_tools_that_break_the_agent_are_taken_out_also_without_the_tool_list(project, platform, no_list):
+    open_my_tools(platform)
+    stop_after(platform, lambda method, path: path.endswith("/health"), breaks_with_tools(platform))
+    first = project.make()
+    assert first["code"] == "not_sure" and tools_of(platform)["mcps"]
+    platform.failures.clear()
+    no_list(platform)
+    result = go_on(project, first)
+    assert is_done(project, result)
+    assert (result["notes"], tools_of(platform)) == ([project_agents.TOOLS_TAKEN_OUT], {"mcps": []})
+    record = agent_files.read_record(project.root, result["file"])
+    assert (record["mcp_id"], record["tool_names"], record["tools_waiting"]) == (None, [], True)
+
+
+@pytest.mark.parametrize("no_list", NO_LIST.values(), ids=NO_LIST.keys())
+def test_tools_from_before_the_interruption_are_in_the_record_without_the_tool_list(project, platform, no_list):
+    open_my_tools(platform)
+    stop_after(platform, lambda method, path: method == "PUT")
+    first = project.make()
+    assert first["code"] == "not_sure" and tools_of(platform)["mcps"]
+    platform.failures.clear()
+    no_list(platform)
+    result = go_on(project, first)
+    assert is_done(project, result) and result["notes"] == [] and "details" not in result
+    record = agent_files.read_record(project.root, result["file"])
+    assert (record["mcp_id"], record["tool_names"], record["made_mcp_entry"], record["tools_waiting"]) == (
+        3, ["list_my_tools", "use_my_tool"], True, False)
+
+
+def test_tools_that_never_arrived_wait_when_the_tool_list_cannot_be_read(project, platform):
+    open_my_tools(platform)
+    stop_after(platform, lambda method, path: method == "PUT",
+               lambda method, path, body: (500, {}) if method == "PUT" else None)
+    first = project.make()
+    assert first["code"] == "not_sure" and not tools_of(platform)
+    platform.failures.clear()
+    NO_LIST["no authorization"](platform)
+    result = go_on(project, first)
+    assert is_done(project, result) and result["notes"] == [project_agents.NOT_AUTHORIZED]
+    assert agent_files.read_record(project.root, result["file"])["tools_waiting"] is True
+
+
 def test_a_health_check_with_no_answer_keeps_the_tools(project, platform):
     open_my_tools(platform)
     platform.failures["GET", "/health"] = (500, {})
@@ -451,6 +510,7 @@ def test_a_space_with_no_model_gets_no_post(project, platform, change):
     assert project.agents.plan("create")["code"] == "no_model"
     first = project.make()
     assert (first["code"], platform.sent) == ("no_model", [])
+    assert first["message"] == "這個 Space 還沒有設定模型，請告訴老師。Space 是「Space」，編號 2。"
     platform.space.update(default_llm_provider_id=5, default_llm_model_name="model")
     assert is_done(project, go_on(project, first))
 

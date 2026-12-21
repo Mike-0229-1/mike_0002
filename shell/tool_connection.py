@@ -34,20 +34,25 @@ AskAgent = Callable[[str, WaitingPage, Callable[[], None], Callable[[dict], None
 
 class ToolConnection:
     """port: the running tool port, or None with the reason in problem.
-    cannot_test: why the student cannot test now, or None."""
+    cannot_test: why the student cannot test now, or None. partner: the name of the 聊天對象, or None."""
 
-    def __init__(self, port: Port | None, problem: str, cannot_test: Callable[[], str | None], ask: AskAgent):
+    def __init__(self, port: Port | None, problem: str, cannot_test: Callable[[], str | None], ask: AskAgent,
+                 partner: Callable[[], str | None]):
         self._port, self._problem, self._cannot_test, self._ask = port, problem, cannot_test, ask
+        self._partner = partner
         self._reached_before = False   # only during a test: port.reached from before it
         self._failed = False           # the last finished test did not pass
 
     def state(self) -> dict:
-        """state: off (with message) | waiting | connected. checks: what to look at after a failed test."""
+        """state: off (with message) | waiting | connected. checks: what to look at after a failed test.
+        partner: who the test asks, or None when nobody can say it."""
         if self._port is None:
-            return {"ok": True, "state": "off", "message": self._problem, "checks": [], "cannot_test": self._problem}
+            return {"ok": True, "state": "off", "message": self._problem, "checks": [], "cannot_test": self._problem,
+                    "partner": None}
         connected = self._port.reached or self._reached_before
         return {"ok": True, "state": "connected" if connected else "waiting",
-                "checks": CHECKS if self._failed and not connected else [], "cannot_test": self._cannot_test()}
+                "checks": CHECKS if self._failed and not connected else [], "cannot_test": self._cannot_test(),
+                "partner": self._partner()}
 
     async def test(self, has_left: Callable[[], Awaitable[bool]]) -> dict:
         """測試連線. The answer is the new state(), or a problem that says nothing about the tools."""

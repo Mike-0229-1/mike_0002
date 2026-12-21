@@ -40,7 +40,8 @@ function showConnection(connection){
   button.hidden = off;
   button.disabled = TESTING || !!connection.cannot_test;
   button.textContent = TESTING ? "測試中…" : "測試連線";
-  setText("connection-why", off ? connection.message : TESTING ? "正在請 agent 看一次工具清單。" : connection.cannot_test);
+  setText("connection-why", off ? connection.message : TESTING ? "正在請 agent 看一次工具清單。" : connection.cannot_test
+    || (connection.partner ? `會請「${connection.partner}」試一次` : ""));
   setText("connection-problem", TEST_PROBLEM);
   const checks = TESTING ? [] : connection.checks, box = document.getElementById("connection-checks");
   if (box.hidden === !checks.length) return;   // the list is always the same

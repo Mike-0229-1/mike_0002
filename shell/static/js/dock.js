@@ -25,7 +25,9 @@ let PARTNER_GONE = false;   // the 聊天對象 does not work any more: the stud
 let PARTNER_NOTE = "";      // why the last 換人 did not work, or that another tab did it
 let MENU_OPEN = false;      // the menu of 和誰聊
 let WHO_HTML = "";          // what renderWhoBar() wrote last
-const WAIT_TO_SWITCH = "等它說完，或先按「停止」，才能換人。";
+let NEXT_PARTNER = "";      // 和它聊 of the 確認視窗 during a reply: the name of who takes over after it
+const waitToSwitch = () => NEXT_PARTNER ? `等它說完，就會換成和「${NEXT_PARTNER}」聊。不想等的話，請按「停止」。`
+  : "等它說完，或先按「停止」，才能換人。";
 
 // ---------- 連線狀態
 // "ok": the platform and the chosen App answered (/api/connection). "checking": no answer yet.
@@ -102,7 +104,7 @@ function renderWhoBar(){
       aria-haspopup="menu" aria-expanded="${MENU_OPEN}" aria-controls="whomenu" aria-labelledby="who-lab who-now"
       onclick="toggleWhoMenu(!MENU_OPEN)" ${busy() ? "disabled" : ""}><span id="who-now">${usable ? esc(now.name) : "請選一個"}</span
       ><span aria-hidden="true">▾</span></button></div>
-    ${SENDING ? `<p>${WAIT_TO_SWITCH}</p>` : ""}${PARTNER_NOTE ? `<p role="status">${esc(PARTNER_NOTE)}</p>` : ""}
+    ${SENDING ? `<p>${esc(waitToSwitch())}</p>` : ""}${PARTNER_NOTE ? `<p role="status">${esc(PARTNER_NOTE)}</p>` : ""}
     ${now && now.state === "replaced" ? `<p>專案的「${esc(now.name)}」換成新的了。
       <button class="sessbtn" onclick="talkTo(PARTNER.partner.new)" ${busy() ? "disabled" : ""}>和新的聊</button></p>` : ""}
     <div class="whomenu" id="whomenu" role="menu" aria-labelledby="who-lab" ${MENU_OPEN ? "" : "hidden"}>${PARTNER.agents.map(item).join("")
@@ -133,17 +135,24 @@ function whoMenuKey(ev){
   items[(to + items.length) % items.length].focus();
 }
 
+// Say why nobody took over, in the chat and in the settings.
+function showPartnerNote(text){
+  PARTNER_NOTE = text;
+  renderWhoBar();
+  if (SETTINGS_OPEN){ SET.projectNote = text; renderProjectAgents(); }
+}
+
 // Change the 聊天對象 and show its newest Session. agent: {app_id, name}. The text in the message box stays.
 // It changes no page and nothing in agents.json. Gives true when the chat talks to this agent now.
 async function talkTo(agent){
   if (busy()) return false;
   MENU_OPEN = false;
   const r = await postJSON("/api/chat/partner", {app_id: agent.app_id, name: agent.name});
-  PARTNER_NOTE = r.ok ? "" : r.data.error || "換不了人。請再試一次。";
+  PARTNER_NOTE = "";
   await loadPartner();
-  renderWhoBar();
   if (r.status === 401) await loadStatus();
-  if (!r.ok){ if (SETTINGS_OPEN){ SET.projectNote = PARTNER_NOTE; renderProjectAgents(); } return false; }
+  if (!r.ok){ showPartnerNote(r.data.error || "換不了人。請再試一次。"); return false; }
+  renderWhoBar();
   if (PARTNER_GONE) SESSIONS_FOR = "";   // the same agent again: ask the platform again
   if (SETTINGS_OPEN) closeSettings();
   await syncAgent();

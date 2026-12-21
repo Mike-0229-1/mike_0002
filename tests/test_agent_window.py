@@ -155,6 +155,44 @@ def test_the_work_can_be_seen_while_it_runs_and_after(window, agents):
     assert look() == {"running": None, "last": {**MADE, "do": "create"}}
 
 
+# --- an answer that did not reach the window
+def look_for(window, request) -> dict:
+    return requests.get(window.url + "window/work", params={"request": request}, timeout=10,
+                        headers={"Sec-Fetch-Site": "same-origin"}).json()["request"]
+
+
+def test_the_window_finds_the_answer_of_its_own_request(window, agents):
+    assert look_for(window, "one") is None   # it did not arrive, so the window can send it
+    agents.go_on.clear()
+    student = threading.Thread(target=answer, args=(window,),
+                               kwargs={"choice": "make", "fields": FIELDS, "request": "one"})
+    student.start()
+    assert agents.started.wait(10)
+    assert look_for(window, "one") == {"answer": None}   # it runs
+    agents.go_on.set()
+    student.join(10)
+    assert look_for(window, "one") == {"answer": MADE}
+    assert look_for(window, "two") is None   # the result of other work is not the answer of this request
+
+
+def test_each_answer_belongs_to_its_request(window):
+    answer(window, choice="make", fields=FIELDS, request="one")
+    wrong = answer(window, choice="make", fields={**FIELDS, "name": ""}, request="two")
+    answer(window, choice="resume", file="agent_other", request="three")
+    assert look_for(window, "one") == {"answer": MADE}
+    assert look_for(window, "two") == {"answer": wrong} and wrong["code"] == "fields_wrong"
+    assert look_for(window, "three")["answer"]["file"] == "agent_other"
+
+
+def test_a_request_that_vcstage_could_not_finish_does_not_run_for_ever(window, agents, monkeypatch):
+    def broken(*_):
+        raise RuntimeError("a bug")
+    monkeypatch.setattr(agents, "resume", broken)
+    client = TestClient(agent_window.make_app(as_work(agents)), raise_server_exceptions=False)
+    assert client.post("/window/answer", json={"choice": "resume", "file": "agent_k3f9", "request": "one"}).status_code == 500
+    assert client.get("/window/work", params={"request": "one"}).json()["request"] is None
+
+
 # --- the outside of the window
 def test_only_vcstage_can_show_the_window(window):
     response = requests.get(window.url, timeout=10)

@@ -16,6 +16,7 @@ let working = false;
 let shown = null;     // the arguments of the last show(), to come back from the question
 let asking = false;
 let lost = false;     // VCStage did not answer, so the work can still run
+let request = null;   // the name of what the window sent last, to find its answer again
 
 // The only thing that the window tells VCStage. word: done, close or chat.
 function tell(word){ parent.postMessage(`agent-window:${word}`, "*"); }
@@ -86,14 +87,16 @@ function sendForm(){
 }
 
 async function send(body){
-  if (lost){
-    const now = await ask("GET", "/window/work");
-    if (now.running) return follow(now.running);
+  if (lost){   // send it again only when VCStage did not get it
+    const now = await lookFor(request);
+    if (now.code === LOST) return finish(now);
+    if (now.request) return follow(now);
   }
-  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, name, fields: body.fields || kept().fields,
+  request = Date.now().toString(36) + Math.random().toString(36).slice(2);
+  sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, request, name, fields: body.fields || kept().fields,
                                                space_id: body.space_id ?? kept().space_id}));
   showWorking();
-  finish(await ask("POST", "/window/answer", body));
+  finish(await ask("POST", "/window/answer", {...body, request}));
 }
 
 function kept(){
@@ -109,22 +112,29 @@ function showWorking(){
   show(DO === "send" ? `正在做完「${name}」` : title(), form ? [form.element] : [], buttons, {hint: "正在建立…"});
 }
 
-// After F5, or when VCStage did not answer: look until the work ends.
-async function follow(running){
-  if (running.name) name = running.name;
-  showWorking();
-  while (true){
-    await new Promise(done => setTimeout(done, 1000));
-    const now = await ask("GET", "/window/work");
-    if (now.code === LOST || !now.running) return finish(now.code === LOST ? now : now.last || noAnswer());
+const lookFor = name => ask("GET", "/window/work" + (name ? "?request=" + encodeURIComponent(name) : ""));
+
+// After F5, or when VCStage did not answer: look until the work ends. now: what lookFor() gave.
+// With now.request it is the work of this window. Without it, it is the work of another one.
+async function follow(now){
+  const mine = now.request ? request : null;
+  if (!(mine && now.request.answer)){
+    if (now.running && now.running.name) name = now.running.name;
+    showWorking();
   }
+  while (mine ? now.request && !now.request.answer : now.running){
+    await new Promise(done => setTimeout(done, 1000));
+    now = await lookFor(mine);
+    if (now.code === LOST) return finish(now);
+  }
+  finish((mine ? now.request && now.request.answer : now.last) || noAnswer());
 }
 
 // ---------- the result
 function finish(result){
   working = false;
   lost = result.code === LOST;
-  if (form) form.lock(false);
+  if (form) form.lock(lost);   // 再試一次 must be for the same words
   if (result.name) name = result.name;
   if (result.file) file = result.file;
   if (!lost){
@@ -183,12 +193,13 @@ async function begin(){
   const plan = await ask("POST", "/window/plan", {do: DO, file: FILE});
   const spaces = plan.ok && DO === "create" && plan.space_id === null ? plan.spaces : [];
   const noSpace = plan.ok && DO === "create" && plan.space_id === null && !spaces.length;
+  request = before.request || null;
+  const now = before.result ? null : await lookFor(request);
+  if (now && now.code === LOST) return showFailure(now, begin);
   if (plan.ok && DO === "create" && !noSpace && !form) form = makeForm(spaces, before, () => form.onType());
   if (plan.name) name = plan.name;
   if (before.result) return finish(before.result);   // F5: the student did not close the result yet
-  const now = await ask("GET", "/window/work");
-  if (now.running) return follow(now.running);
-  if (before.do && now.last) return finish(now.last);   // F5 while it worked, and now it is ready
+  if (now.request || now.running) return follow(now);   // F5 while it worked. Now it can be ready
   if (!plan.ok) return showFailure(plan, begin);
   if (DO === "send") return showResume(plan.message);
   if (noSpace) return showFailure({message: "你的帳號還沒有可以用的 Space。請問老師。", retry: true}, begin);

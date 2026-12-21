@@ -362,7 +362,8 @@ def default_model(client: MitacClient, space_id: int) -> tuple[int, str]:
                 raise Stop("model_unknown", details=error.details)
     provider, model = space.get("default_llm_provider_id"), space.get("default_llm_model_name")
     if not provider or not model:
-        raise Stop("no_model")
+        name = f"是「{space['name']}」，編號 {space_id}" if space.get("name") else f"的編號是 {space_id}"
+        raise Stop("no_model", f"{MESSAGES['no_model']}Space {name}。")   # the student tells it to the teacher
     return provider, model
 
 
@@ -382,12 +383,15 @@ class Making:
     def run(self) -> dict:
         self._model = default_model(self._client, self._space)
         mcp_id, reason = self._find_tools()
-        self._save(mcp_id=mcp_id, tool_names=MY_TOOL_NAMES if mcp_id is not None else [])
+        if "tools_before" not in self._work:   # else it says which vans-mcp this work sent to the agent
+            self._save(mcp_id=mcp_id, tool_names=MY_TOOL_NAMES if mcp_id is not None else [])
         self._make_agent()
         self._make_app()
         self._attach()
         agent = self._read_agent()
         self._compare(agent)
+        if self._sent_tools_before(agent):   # look at them, also when the tool list cannot be read now
+            mcp_id, reason, self._details = self._work["mcp_id"], None, None
         connected = mcp_id is not None and self._add_tools(agent, mcp_id)
         if reason:
             self._notes.append(reason)
@@ -592,6 +596,11 @@ class Making:
             return None, TOOLS_UNREACHABLE
         return (mcp_id, None) if set(MY_TOOL_NAMES) <= set(names) else (None, NOT_OPEN)
 
+    def _sent_tools_before(self, agent: dict) -> bool:
+        """Did an earlier try of this work send 我的工具, and are they still in the agent or did they break it?"""
+        return "tools_before" in self._work and (
+            bool(self._work.get("tools_refused")) or has_my_tools(agent.get("tools") or {}, self._work["mcp_id"]))
+
     def _add_tools(self, agent: dict, mcp_id: int) -> bool:
         """Connect 我的工具. True when the agent has it."""
         before = agent.get("tools") or {}
@@ -603,7 +612,7 @@ class Making:
             return False
         if merged != before:
             is_new = not any(entry.get("mcp_id") == mcp_id for entry in before.get("mcps") or [])
-            self._save(tools_before=before, made_mcp_entry=is_new)
+            self._save(mcp_id=mcp_id, tool_names=MY_TOOL_NAMES, tools_before=before, made_mcp_entry=is_new)
             problem = self._put_tools(merged)
             after = self._read_tools()
             lost = lost_tools(before, after)

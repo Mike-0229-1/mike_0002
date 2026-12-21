@@ -52,10 +52,15 @@ async function agentsChanged(){
 }
 
 // 和它聊 in the window. Nothing else changes who the chat talks to.
+// During a reply it waits, and says so: nobody can take over in the middle of a reply.
 async function chatWithMadeAgent(){
-  const r = await getJSON("/api/project-agents");
-  while (LOADING) await new Promise(done => setTimeout(done, 50));   // the 對話清單 is on its way
-  if (r.ok && r.data.window.made) await talkTo(r.data.window.made);
+  const r = await getJSON("/api/project-agents"), made = r.ok && r.data.window.made;
+  if (!made) return showPartnerNote(r.data.error || "換不了人。請再試一次。");
+  NEXT_PARTNER = made.name;
+  renderWhoBar(); syncTalkButtons();
+  while (busy()) await new Promise(done => setTimeout(done, 50));   // a reply, or the 對話清單 is on its way
+  NEXT_PARTNER = "";
+  await talkTo(made);
 }
 
 window.addEventListener("message", event => {
