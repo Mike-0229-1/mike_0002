@@ -17,7 +17,7 @@ from .agent_files import AgentFile, BrokenRecord, Place, Settings
 from .chat_partner import same_agent
 from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError
 from .project_agents import (MY_TOOL_NAMES, NO_VANS_MCP, NOT_AUTHORIZED, NOT_OPEN, TOOLS_UNCLEAR, TOOLS_UNREACHABLE,
-                             VANS_MCP_HOST, host_of)
+                             find_vans_mcp)
 
 
 def later(what: str) -> str:
@@ -73,13 +73,14 @@ class Row:
     states: set[str] = field(default_factory=set)
     text: str = ""             # the reason of a broken file or a broken 建立記錄
     notes: list[str] = field(default_factory=list)
+    details: dict | None = None   # the 詳細內容, when the platform gave an error for this agent
 
     def shown(self) -> dict:
         table = CONNECTED_STATES if self.file is None else MADE_STATES
         code = next(code for code in table if code in self.states)
         label, text = table[code]
         return {"file": self.file, "name": self.name, "purpose": self.purpose, "agent_id": self.agent_id,
-                "app_id": self.app_id, "state": code, "label": label, "text": text or self.text, "notes": self.notes,
+                "app_id": self.app_id, "state": code, "label": label, "text": text or self.text, "notes": self.notes, "details": self.details,
                 "can_chat": self.reachable and self.app_id is not None and not self.states & CANNOT_CHAT,
                 "can_continue": code == "half"}
 
@@ -172,32 +173,34 @@ def same_settings(one: dict, other: dict) -> bool:
 
 
 def with_platform(client, place: Place, agents: dict, why_missing: Callable[[object, int, int], str]) -> dict:
-    """The same list with what the platform says: {"agents": [...], "note": text or None}. AuthError goes out.
+    """The same list with what the platform says: {"agents": [...], "note": text or None, "details": of the note}.
+    AuthError goes out.
 
     why_missing(client, space, app): no_access | not_found | unknown, for an App that is not in the App list."""
     rows, space = read_rows(place, agents), agents["space_id"]
     here = [row for row in rows if row.reachable and row.app_id is not None]
-    note = None
+    note = details = None
     if here:
         try:
             apps = {app["id"]: app for app in client.list_apps(space)}
         except AuthError:
             raise
-        except (ForbiddenError, NotFoundError):
-            note = SPACE_CLOSED
+        except (ForbiddenError, NotFoundError) as error:
+            note, details = SPACE_CLOSED, error.details
             for row in here:
                 row.states.add("no_access")
-        except MitacError:
-            note = NO_ANSWER
+        except MitacError as error:
+            note, details = NO_ANSWER, error.details
         else:
             with ThreadPoolExecutor(max_workers=8) as pool:
                 list(pool.map(lambda row: look(client, space, row, apps, why_missing), here))
             waiting = [row for row in here if NO_TOOLS in row.notes]
             if waiting:
-                reason = why_no_tools(client, space)
+                reason, tools_details = why_no_tools(client, space)
                 for row in waiting:
+                    row.details = row.details or tools_details
                     row.notes[row.notes.index(NO_TOOLS)] = reason
-    return {"agents": [row.shown() for row in rows], "note": note}
+    return {"agents": [row.shown() for row in rows], "note": note, "details": details}
 
 
 def look(client, space: int, row: Row, apps: dict[int, dict], why_missing) -> None:
@@ -226,8 +229,9 @@ def look(client, space: int, row: Row, apps: dict[int, dict], why_missing) -> No
     except ForbiddenError:   # it can chat, but this account cannot read it
         if row.file is not None:
             row.notes.append(CANNOT_CHANGE)
-    except MitacError:
+    except MitacError as error:
         row.notes.append(NO_ANSWER)
+        row.details = error.details
     else:
         if row.platform_name and agent.get("name") != row.platform_name:
             row.states.add("other_agent")
@@ -245,15 +249,16 @@ def was_changed(agent: dict, row: Row) -> bool:
     return not any(all(agent_files.same_text(now[key], one[key]) for key in now) for one in known)
 
 
-def why_no_tools(client, space: int) -> str:
-    """Why an agent of this Space has no 我的工具 yet (section 6.4). The 建立記錄 says only that it has none."""
+def why_no_tools(client, space: int) -> tuple[str, dict | None]:
+    """Why an agent of this Space has no 我的工具 yet (section 6.4), and the 詳細內容 of an error.
+    The 建立記錄 says only that it has none."""
     try:
-        servers = [server["id"] for server in client.list_mcp_servers(space) if host_of(server.get("url")) == VANS_MCP_HOST]
-        if not servers:
-            return NO_VANS_MCP
-        tools = client.list_mcp_tools(space, min(servers))
+        mcp_id = find_vans_mcp(client, space)
+        if mcp_id is None:
+            return NO_VANS_MCP, None
+        tools = client.list_mcp_tools(space, mcp_id)
     except AuthError:
         raise
     except MitacError as error:
-        return NOT_AUTHORIZED if error.status == 428 else TOOLS_UNREACHABLE
-    return NO_TOOLS + later("建立以後才接上工具") if set(MY_TOOL_NAMES) <= set(tools) else NOT_OPEN
+        return (NOT_AUTHORIZED, None) if error.status == 428 else (TOOLS_UNREACHABLE, error.details)
+    return (NO_TOOLS + later("建立以後才接上工具") if set(MY_TOOL_NAMES) <= set(tools) else NOT_OPEN), None
