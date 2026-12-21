@@ -11,7 +11,7 @@ import json
 import os
 import secrets
 from pathlib import Path
-from typing import IO
+from typing import IO, Callable
 
 import anyio.to_thread
 from mcp.server.transport_security import TransportSecuritySettings
@@ -35,11 +35,15 @@ class ToolPort(LocalPort):
     def __init__(self, root: Path, lock: IO):
         self.code = secrets.token_urlsafe(32)
         self._lock = lock
+        self.reached = False   # a request with the right code arrived; tool_connection.py reads and clears it
         app = my_tools_mcp.make_server(root).streamable_http_app(
             stateless_http=True, json_response=True, custom_starlette_routes=[check_route(root)],
             # Guard has the rules for Host and Origin, so they are the same for each path
             transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
-        super().__init__(Guard(app, self.code))
+        super().__init__(Guard(app, self.code, self._saw_request))
+
+    def _saw_request(self) -> None:
+        self.reached = True
 
     def stop(self) -> None:
         super().stop()
@@ -92,7 +96,7 @@ def take_lock(path: Path) -> IO:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except (PermissionError, BlockingIOError) as error:
         lock.close()
-        raise AlreadyOpen("同一個資料夾已經開著另一個 VCStage，由先開的那一個提供「我的工具」。") from error
+        raise AlreadyOpen("同一個資料夾已經開著另一個 VCStage，「我的工具」由先開的 VCStage 提供。") from error
     except BaseException:
         lock.close()
         raise
@@ -100,14 +104,17 @@ def take_lock(path: Path) -> IO:
 
 
 class Guard:
-    """ASGI middleware: each request must come from a program on this computer that knows the code."""
+    """ASGI middleware: each request must come from a program on this computer that knows the code.
+    It calls on_allowed for each such request."""
 
-    def __init__(self, app, code: str):
-        self._app = app
+    def __init__(self, app, code: str, on_allowed: Callable[[], None]):
+        self._app, self._on_allowed = app, on_allowed
         self._code = code.encode()
 
     async def __call__(self, scope, receive, send) -> None:
         refused = None if scope["type"] == "lifespan" else self._refuse(Headers(scope=scope))
+        if refused is None and scope["type"] != "lifespan":
+            self._on_allowed()
         await (refused or self._app)(scope, receive, send)
 
     def _refuse(self, headers: Headers) -> JSONResponse | None:

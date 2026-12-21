@@ -4,11 +4,21 @@
 <title>我的工具</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/css/style.css">
-<link rel="stylesheet" href="/static/tools/tools.css"></head>
+<link rel="stylesheet" href="/static/tools/tools.css">
+<link rel="stylesheet" href="/static/tools/connection.css"></head>
 <!-- The 我的工具 page (docs/adr/0009). shell/my_tools_page.py serves it on its own port, and VCStage shows it in a
      frame. No program of a tool is in this file: page.js asks for the tools. -->
 <body>
-<header><h1>我的工具</h1></header>
+<header>
+  <h1>我的工具</h1>
+  <div id="connection" role="group" aria-label="工具連線" hidden>
+    <span class="dot" id="connection-dot"></span><span id="connection-state" role="status"></span>
+    <button class="save ghost small" id="connection-test" type="button" aria-describedby="connection-why">測試連線</button>
+    <span id="connection-why"></span>
+  </div>
+</header>
+<div class="note" id="connection-problem" role="status" hidden></div>
+<div class="note" id="connection-checks" role="status" hidden></div>
 <div class="note" id="problem" role="status" hidden></div>
 <div id="no-tools" hidden></div>
 <div id="tool-list" role="group" aria-label="工具清單"></div>
@@ -22,5 +32,6 @@
 <script src="/static/tools/places.js"></script>
 <script src="/static/tools/agent-side.js"></script>
 <script src="/static/tools/code-side.js"></script>
+<script src="/static/tools/connection.js"></script>
 <script src="/static/tools/page.js"></script>
 </body></html>

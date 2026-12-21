@@ -15,6 +15,7 @@ from typing import Iterator
 from shell import db
 from shell.mitac import (AUTH_KINDS, ForbiddenError, NotFoundError, ReplyStream, chat_history, delta_item,
                          message_parts, session_list, thinking_item, tool_item)
+from shell.tool_connection import LIST_TOOL, QUESTION
 
 STEP_SECONDS = 0.05   # 模擬回覆每一段之間的等待
 THINK_STEPS = 20      # 每個 agent 動態停留幾段（20 x 0.05 = 1 秒）
@@ -123,6 +124,10 @@ class MockClient:
 
     def _reply(self, s: dict | None, reply: str, text: str, stopped: threading.Event,
                after_stop: bool) -> Iterator[dict]:
+        if text == QUESTION:   # 「測試連線」：只看清單，不新增筆記。模擬模式沒有 VansPod，所以不會接通
+            yield tool_item(LIST_TOOL)
+            yield delta_item("好")
+            return
         # agent 動態：先思考，再用「我的工具」新增筆記，再思考，然後才回覆文字
         yield thinking_item()
         if stopped.wait(STEP_SECONDS * THINK_STEPS):
