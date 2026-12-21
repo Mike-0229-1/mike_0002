@@ -44,6 +44,8 @@ MESSAGES = {
     "gone": "平台上找不到它，可能被刪掉了。什麼都沒有改。",
     "other_agent": "平台上這個編號是另一個 agent。VCStage 不會動它，什麼都沒有改。",
     "plan_old": "這個視窗開太久了。請再看一次。",
+    "wrong_choice": "找不到你選的那一個。請再選一次。",
+    "app_gone": "它是這個專案做的，要先修好才能聊天。請在清單按「修好它」。",
     "not_yours": "它是別的地方做的，所以這裡不能改，也不能刪。要改請到 Agent Builder。",
     "need_auth": "「vans-mcp 全部」要先授權，所以什麼都沒有送。請先做第 3 步授權，或改選「我的工具」。",
     "tools_unreachable": "現在讀不到 vans-mcp 有哪些工具，所以什麼都沒有送。請等一下再按一次，或改選「我的工具」。",
@@ -80,10 +82,6 @@ class Stop(Exception):
                 "retry": self.saved or self.code in RETRY, "file": file,
                 **({"fields": self.fields} if self.fields else {}),
                 **({"saved": True, "reason": self.reason} if self.saved else {})}
-
-
-def not_ready_yet(what: str) -> Stop:
-    return Stop("not_ready_yet", f"這個還沒做好：{what}。什麼都沒有改。")
 
 
 def cannot_match(name: str) -> Stop:

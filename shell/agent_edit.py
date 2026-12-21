@@ -15,7 +15,7 @@ from .agent_tools import NEEDS_CONFIRMATION, needs_confirmation
 from .agent_tools_send import check_tools
 from .agent_update import Mine, check_model, find_mine, not_updated, read_mine, update
 from .agent_versions import is_unsent, new_plan, plan_different
-from .agent_work import CHOOSE_FIRST, Desk, Plan, Stop, not_ready_yet, settings_from, stops
+from .agent_work import CHOOSE_FIRST, Desk, Plan, Stop, settings_from, stops
 
 
 def plan(desk: Desk, file: str | None) -> Plan:
@@ -43,7 +43,7 @@ def save(desk: Desk, plan: Plan, given: dict, agreed: str = "") -> dict:
     if mine.version != plan.seen["file"] and mine.settings not in (settings, plan.seen["settings"]):
         raise file_moved(plan, mine)
     if mine.record["agent_id"] != plan.seen["agent_id"]:   # the 建立記錄 is of another agent now
-        raise not_ready_yet("建立記錄剛剛換成另一個 agent")
+        raise Stop("plan_old")
     agent_names.check_own(desk, mine.file, mine.record, settings.name,
                           lambda desk, agreed: save(desk, plan, given, agreed), "edit", agreed)
     space_id, late = mine.record["space_id"], None
@@ -54,7 +54,7 @@ def save(desk: Desk, plan: Plan, given: dict, agreed: str = "") -> dict:
                 check_tools(desk.client, space_id, settings.tools, mine.record["mcp_id"])
     except Stop as stop:
         # The platform has another agent or none, or it cannot give vans-mcp 全部: the student can choose again.
-        if stop.code in ("not_ready_yet", "need_auth", "tools_unreachable", *CHOOSE_FIRST):
+        if stop.code in ("need_auth", "tools_unreachable", *CHOOSE_FIRST):
             raise
         late = stop   # no answer, or the login ended: the words still go into the file
     else:

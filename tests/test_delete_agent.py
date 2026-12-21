@@ -181,8 +181,8 @@ def test_the_first_change_of_an_agent_of_a_member_asks_before(made):
     (made.project.root / ".vcstage" / "made-agents.json").unlink()
     plan = made.nothing_changed(made.ask)
     assert (plan["window"], plan["to_delete"]) == ("shared", True)
-    assert made.nothing_changed(lambda: made.project.answer(plan, "own"))["code"] == "not_ready_yet"
-    assert made.nothing_changed(lambda: made.project.answer(plan, "delete"))["code"] == "not_ready_yet"
+    assert made.nothing_changed(lambda: made.project.answer(plan, "own"))["code"] == "wrong_choice"
+    assert made.nothing_changed(lambda: made.project.answer(plan, "delete"))["code"] == "wrong_choice"
     result = made.project.answer(plan, "share")
     assert (result["ok"], result["shared"]) == (True, True) and made.sent() == []
     assert made.ask()["window"] == "delete" and made.is_deleted(made.press())

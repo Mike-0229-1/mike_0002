@@ -11,7 +11,7 @@ from typing import Callable
 
 from . import agent_files, space_agents
 from .agent_steps import LOOK_AGAIN_SECONDS, NO_ANSWER, Steps, platform_name
-from .agent_work import Desk, Plan, Stop, not_ready_yet, stops
+from .agent_work import Desk, Plan, Stop, stops
 from .chat_partner import same_agent
 from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError, TooManyError
 from .platform_errors import ATTACH, MAKE_APP
@@ -29,7 +29,7 @@ def plan(desk: Desk, agents: dict, agent_id: int, name: str | None, connect: Cal
         app = space_agents.app_of(client, space, agent_id, known_apps(agents))
     if app is None and any(isinstance(record, dict) and (record["space_id"], record["agent_id"]) == (space, agent_id)
                            for record in agent_files.read_records(desk.root).values()):
-        raise not_ready_yet("從這裡修好這個專案做的 agent。請在清單按「修好它」")
+        raise Stop("app_gone")
     for_chat = name is None
     if for_chat:
         entry = next((one for one in agents["agents"] if same_agent(one, {"agent_id": agent_id, "app_id": None})), None)

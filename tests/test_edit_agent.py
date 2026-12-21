@@ -391,7 +391,7 @@ def test_a_plan_has_only_its_own_choices(made):
     plan = made.plan()
     for choice in ("make", "go_on", "delete", ""):
         result = made.nothing_changed(lambda: made.project.answer(plan, choice, fields=FIELDS))
-        assert result["code"] == "not_ready_yet"
+        assert result["code"] == "wrong_choice"
 
 
 def test_an_agent_that_the_account_cannot_read_has_no_button_that_changes_it(made, platform):
@@ -415,4 +415,4 @@ def test_a_record_that_is_of_another_agent_now_changes_nothing(made, platform):
     path = agent_files.record_path(made.project.root, made.file)
     path.write_text(json.dumps({**made.record, "agent_id": other}), encoding="utf-8")
     agent_files.put_made(server.this_place(), made.file, made.record)
-    assert made.nothing_changed(lambda: made.save(plan, **NEW))["code"] == "not_ready_yet"
+    assert made.nothing_changed(lambda: made.save(plan, **NEW))["code"] == "plan_old"

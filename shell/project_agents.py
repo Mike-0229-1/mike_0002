@@ -38,7 +38,7 @@ from typing import Callable, ContextManager
 from . import (agent_again, agent_delete, agent_edit, agent_link, agent_make, agent_send, agent_shared, agent_space,
                my_tools)
 from .agent_update import FirstChange, Missing
-from .agent_work import CHOOSE_FIRST, Asked, Desk, Plan, Stop, not_ready_yet, stops
+from .agent_work import CHOOSE_FIRST, Asked, Desk, Plan, Stop, stops
 from .mitac import MitacClient
 from .page_agents import Found
 
@@ -101,7 +101,7 @@ class ProjectAgents:
 
         def look(desk: Desk) -> Plan:
             if do not in PLANS:
-                raise not_ready_yet("這個動作")
+                raise Stop("wrong_choice")
             desk.client   # a window opens only with a login
             return plan_of(replace(desk, asked=asked), do, file)
         try:
@@ -126,7 +126,7 @@ class ProjectAgents:
         if plan is None:
             return Stop("plan_old").result(None)
         if choice not in plan.choices:
-            return not_ready_yet("這個選擇").result(None)
+            return Stop("wrong_choice").result(None)
 
         def press(desk: Desk) -> dict:
             if desk.has_login and desk.place != plan.place:
@@ -166,7 +166,7 @@ class ProjectAgents:
             try:
                 result = self._run(action)
             except Stop as stop:
-                can_go_on = stop.code not in ("not_ready_yet", "no_such_file")
+                can_go_on = stop.code not in ("plan_old", "no_such_file")
                 result = stop.result(self._running["file"] if can_go_on else None)
                 if stop.plan:
                     result["plan"] = self._shown(stop.plan)

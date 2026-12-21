@@ -572,7 +572,7 @@ def test_a_plan_has_only_the_choices_of_its_window(made):
     made.write(**NEW)
     plan = open_row(made)
     for choice in ("use_project", "use_platform", "save", "go_on"):
-        assert made.nothing_changed(lambda: press(made, plan, choice))["code"] == "not_ready_yet"
+        assert made.nothing_changed(lambda: press(made, plan, choice))["code"] == "wrong_choice"
 
 
 # --- the rules

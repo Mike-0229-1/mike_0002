@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Callable
 
 from . import agent_delete, agent_make, agent_versions, project_agents_list
-from .agent_work import Desk, Plan, check_file_name, no_such_file, not_ready_yet
+from .agent_work import Desk, Plan, check_file_name, no_such_file
 
 
 def plan_broken(desk: Desk, file: str) -> Plan:
@@ -37,6 +37,4 @@ def plan(desk: Desk, file: str | None) -> Plan:
     row = next((row for row in rows if row["file"] == file), None)
     if row is None:
         raise no_such_file(file)
-    if row["state"] not in WINDOWS:
-        raise not_ready_yet("這個狀態的按鈕")
     return WINDOWS[row["state"]](desk, file)
