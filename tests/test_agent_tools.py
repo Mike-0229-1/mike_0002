@@ -184,9 +184,10 @@ def test_the_window_changes_nothing(waiting, project):
 
 
 def test_an_agent_that_somebody_changed_on_the_platform_gets_nothing(waiting, project, platform):
+    plan = project.plan("send", waiting.file)
     platform.agents[waiting.number]["instruction"] = "組員改的"
     before = project.files()
-    assert waiting.connect()["code"] == "not_ready_yet"
+    assert project.answer(plan, "go_on")["code"] == "platform_moved"
     assert project.files() == before and waiting.sent() == []
 
 

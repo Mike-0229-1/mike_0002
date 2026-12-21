@@ -13,9 +13,9 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from . import agent_files, my_tools_elsewhere
+from .agent_compare import last_sent, same_settings, was_changed
 from .agent_files import AgentFile, BrokenRecord, Place, Settings
 from .agent_tools import TOOLS_UNCLEAR, find_tools
-from .agent_update import was_changed
 from .chat_partner import same_agent
 from .mitac import AuthError, ForbiddenError, MitacError, NotFoundError
 from .page_agents import EXAMPLE, Found, Page
@@ -33,15 +33,15 @@ MADE_STATES = {
     "file_gone": ("Agent 設定不見了", "檔案被刪掉或改名了。請 Coding Agent 找回來。"),
     "broken": ("檔案寫錯", ""),
     "other_space": ("還沒送出", "它在別的 Space。" + later("在這個 Space 再建立一個")),
-    "not_sent": ("還沒送出", "Agent 設定寫好了，還沒有建立。" + later("用寫好的檔案建立")),
+    "not_sent": ("還沒送出", "Agent 設定寫好了，還沒有建立。"),
     "no_access": ("你的帳號看不到它", "請問組員，或換一個人聊。"),
     "gone": ("平台上找不到", "它可能被刪掉了。" + later("重新建立")),
     "other_agent": ("不是同一個", "平台上這個編號是另一個 agent。VCStage 不會動它。" + later("建立新的")),
     "app_gone": ("現在不能聊天", "要先修好才能聊天。" + later("修好它")),
-    "platform_changed": ("平台上改過了", "平台上的和你上次送出的不一樣。" + later("看差別")),
+    "platform_changed": ("平台上改過了", "平台上的和你上次送出的不一樣。"),
     "half_updated": ("上次沒有更新成功", "已經存進專案，還沒更新到 Agent Builder。"),
     "tools_waiting": ("還沒接上工具", ""),   # the reason is in the notes
-    "changed": ("有修改，還沒送出", "檔案改過，還沒更新到 Agent Builder。" + later("看差別並更新")),
+    "changed": ("有修改，還沒送出", "檔案改過，還沒更新到 Agent Builder。"),
     "not_listed": ("還沒接上", "平台上有它，但是網頁還找不到它。" + later("接上")),
     "latest": ("", ""),
 }
@@ -59,10 +59,12 @@ CONNECTED_STATES = {
 # A state that is not here has no button that changes the agent. Only an agent with a 建立記錄 has 修改.
 EDIT = ("修改", "edit")
 BUTTONS = {
+    "not_sent": [("看內容並建立", "send")],
     "half": [("繼續", "send")],
+    "platform_changed": [("看差別", "send")],
     "half_updated": [("再試一次", "send"), EDIT],
     "tools_waiting": [("接上工具", "send"), EDIT],
-    "changed": [EDIT],
+    "changed": [("看差別並更新", "send"), EDIT],
     "latest": [EDIT],
 }
 # The buttons of a connected agent, as (text, do, want). want: agent_work.Asked. The first one is the main button.
@@ -92,6 +94,8 @@ class Row:
     app_id: int | None = None
     platform_name: str | None = None
     record: dict | None = None
+    copy: dict | None = None   # of the record, from this computer
+    work: dict | None = None   # its half-done work
     settings: Settings | None = None
     reachable: bool = False    # its App is in the Space of the 名單
     states: set[str] = field(default_factory=set)
@@ -153,12 +157,12 @@ def read_rows(place: Place, agents: dict | None) -> list[Row]:
             copied = next((entry for entry in agents["agents"] if same_agent(record, entry)), None)
             if copied:
                 entries[file] = copied
-        rows.append(made_row(file, settings.get(file), record, work.get(file), entries.get(file), agents))
+        rows.append(made_row(place, file, settings.get(file), record, work.get(file), entries.get(file), agents))
     mine = list(entries.values())
     return rows + [connected_row(entry) for entry in (agents or {"agents": []})["agents"] if entry not in mine]
 
 
-def made_row(file: str, agent: AgentFile | None, record, work: dict | None, entry: dict | None,
+def made_row(place: Place, file: str, agent: AgentFile | None, record, work: dict | None, entry: dict | None,
              agents: dict | None) -> Row:
     good = record if isinstance(record, dict) else None
     settings = agent.settings if agent else None
@@ -172,6 +176,7 @@ def made_row(file: str, agent: AgentFile | None, record, work: dict | None, entr
         row.reachable = bool(entry or agents and good["space_id"] == agents["space_id"])
     if good:
         row.platform_name = good["platform_name"]
+        row.copy, row.work = agent_files.copy_of(place, file, good), work
         if good["tools_waiting"]:
             row.states.add("tools_waiting")
             row.notes.append(NO_TOOLS)
@@ -202,10 +207,6 @@ def connected_row(entry: dict) -> Row:
                reachable=True, listed=True, states={"ready"} if entry["app_id"] is not None else {"ready", "not_chosen"},
                other_names=tuple(entry.get("other_names", [])),
                app_name=None if entry.get("agent_name") else entry["app_name"])
-
-
-def same_settings(one: dict, other: dict) -> bool:
-    return all(agent_files.same_text(one[key], other[key]) for key in agent_files.FIELD_NAMES)
 
 
 # --- the pages (sections 10.1 to 10.3)
@@ -338,8 +339,14 @@ def look(client, space: int, row: Row, apps: dict[int, dict], why_missing, my_to
         look_elsewhere(row, agent, my_tools)
         if row.platform_name and agent.get("name") != row.platform_name:
             has_other_name(row, agent)
-        elif row.record and was_changed(agent, row.record, row.settings):
-            row.states.add("platform_changed")
+        elif row.record:
+            record = last_sent(row.record, row.copy, agent)
+            if was_changed(agent, record, row.settings, row.work):
+                row.states.add("platform_changed")
+            if row.settings:   # git can put back an old 建立記錄, so the files alone do not say it
+                row.states.discard("changed")
+                if not same_settings(vars(row.settings), record["sent"]):
+                    row.states.add("changed")
 
 
 def no_answer(row: Row, note: str | None = NO_ANSWER) -> None:

@@ -5,6 +5,8 @@
     agent_make.py     建立 and 繼續
     agent_edit.py     修改, and 儲存
     agent_update.py   更新 the agent on the platform, and 再試一次
+    agent_versions.py 看差別: the file and the platform are not the same
+    agent_compare.py  the rules for that
     agent_connect.py  接上工具
     agent_send.py     which of them the button of a row starts, from the state of the agent
     agent_tools.py    the rules for the tools of an agent. agent_tools_send.py sends them
@@ -75,7 +77,10 @@ class ProjectAgents:
             plan = self._run(look)
         except Stop as stop:
             return stop.result(None)
-        return {"ok": True, "do": do, "plan_id": self._remember(plan), "window": plan.window, "kind": plan.kind,
+        return self._shown(plan)
+
+    def _shown(self, plan: Plan) -> dict:
+        return {"ok": True, "do": plan.do, "plan_id": self._remember(plan), "window": plan.window, "kind": plan.kind,
                 "my_tool": self._example_tool(), **plan.show}
 
     def _example_tool(self) -> str | None:
@@ -84,7 +89,8 @@ class ProjectAgents:
                      if not tool.broken and tool.title != tool.tool_name), None)
 
     def answer(self, plan_id: str, choice: str, given: dict) -> dict:
-        """The button that the student pressed in the window of this plan. given: fields, space_id, agent_id and app_id."""
+        """The button that the student pressed in the window of this plan. given: fields, space_id, agent_id and app_id.
+        When the file or the platform changed since the plan, nothing is sent, and the result has the next "plan"."""
         plan = self._find(plan_id)
         if plan is None:
             return Stop("plan_old").result(None)
@@ -94,7 +100,13 @@ class ProjectAgents:
         def press(desk: Desk) -> dict:
             if desk.has_login and desk.place != plan.place:
                 raise Stop("plan_old")   # another login since then
-            return plan.choices[choice](replace(desk, planned=plan.place), plan, given)
+            desk = replace(desk, planned=plan.place)
+            try:
+                return plan.choices[choice](desk, plan, given)
+            except Stop as stop:
+                if stop.code in ("file_changed", "platform_moved") and stop.plan is None:
+                    stop.plan = PLANS[plan.do](desk, plan.file)   # the student sees what is there now
+                raise
         return self.do(plan.do, press, plan.kind, plan.file, plan.name)
 
     def do(self, do: str, action: Callable[[Desk], dict], kind: str, file: str | None = None, name: str = "") -> dict:
@@ -108,6 +120,8 @@ class ProjectAgents:
             except Stop as stop:
                 can_go_on = stop.code not in ("not_ready_yet", "no_such_file")
                 result = stop.result(self._running["file"] if can_go_on else None)
+                if stop.plan:
+                    result["plan"] = self._shown(stop.plan)
             self._last = {**result, "do": do, "kind": kind}
             return {**result, "kind": kind}
         finally:

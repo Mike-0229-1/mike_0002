@@ -612,8 +612,7 @@ def test_what_is_not_ready_changes_nothing(project):
     (project.root / "agents").mkdir()
     project.edit("pirate")   # a member of the group wrote it, or began it on another computer
     for action in (lambda: project.make(name="新的", space_id=9),
-                   lambda: project.resume("pirate"),
-                   lambda: project.agents.plan("send", "pirate")):
+                   lambda: project.resume("pirate")):
         result = nothing_changed(project, action)
         assert (result["code"], result["file"]) == ("not_ready_yet", None)
         assert result["message"].startswith("這個還沒做好：") and result["message"].endswith("什麼都沒有改。")

@@ -11,6 +11,7 @@ from shell import agent_files, server
 from shell.agent_files import Settings
 
 SNACK = Settings("點心師傅", "推薦點心", "你會做點心")
+SEE_AND_MAKE, SEE_AND_UPDATE, SEE = ({"text": text, "do": "send"} for text in ("看內容並建立", "看差別並更新", "看差別"))
 EDIT, GO_ON = {"text": "修改", "do": "edit"}, {"text": "繼續", "do": "send"}
 
 
@@ -123,8 +124,9 @@ def test_a_state_of_the_second_batch_says_that_it_is_not_ready(project, state, c
     project.make()
     change(project)
     agent = only()
-    assert (agent["state"], agent["buttons"]) == (state, [EDIT] if state == "changed" else [])
-    assert state == "file_gone" or "這個還沒做好" in agent["text"]
+    buttons = {"not_sent": [SEE_AND_MAKE], "changed": [SEE_AND_UPDATE, EDIT]}.get(state, [])
+    assert (agent["state"], agent["buttons"]) == (state, buttons)
+    assert buttons or state == "file_gone" or "這個還沒做好" in agent["text"]
     assert agent["can_chat"] is (state not in ("not_sent", "other_space"))
 
 
@@ -174,7 +176,8 @@ def test_the_check_adds_what_the_platform_says(project, state, change):
     if state == "app_gone":   # the App is not in the list, and the platform has no Sessions of it
         project.platform.failures["sessions"] = (404, {})
     agent = only(check=True)
-    assert agent["state"] == state and "這個還沒做好" in agent["text"]
+    assert agent["state"] == state
+    assert agent["buttons"] == [SEE] if state == "platform_changed" else "這個還沒做好" in agent["text"]
     assert agent["can_chat"] is (state not in ("gone", "app_gone"))
     assert only()["state"] == "latest"
     assert project.platform.sent == []   # the list changes nothing

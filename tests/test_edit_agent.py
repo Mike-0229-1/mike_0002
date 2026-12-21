@@ -331,8 +331,6 @@ def test_a_broken_record_stops_it(made):
 
 NOT_READY = {
     "another name": (lambda made: None, {"name": "海盜船長"}),
-    "the file changed": (lambda made: made.write(personality="新的"), NEW),
-    "the platform changed": (lambda made: made.agent.update(instruction="組員改的"), NEW),
     "the agent is gone": (lambda made: made.platform.agents.clear(), NEW),
     "another agent has the number": (lambda made: made.agent.update(name="somebody_else"), NEW),
 }
@@ -348,11 +346,10 @@ def test_what_is_not_ready_changes_nothing(made, change, fields):
 
 
 @pytest.mark.parametrize("change", [
-    lambda made: made.agent.update(description="組員改的"),
     lambda made: made.agent.update(name="somebody_else"),
     lambda made: made.platform.agents.clear(),
     lambda made: (made.project.root / ".vcstage" / "made-agents.json").unlink()],   # another computer made it
-    ids=["changed", "another agent", "gone", "another computer"])
+    ids=["another agent", "gone", "another computer"])
 def test_the_window_does_not_open_when_another_window_comes_first(made, change):
     change(made)
     assert made.nothing_changed(made.plan)["code"] == "not_ready_yet"
@@ -372,11 +369,11 @@ def test_again_does_not_send_a_file_or_a_platform_that_changed_later(made, platf
     platform.sent.clear()
     plan = made.project.plan("send", made.file)
     made.agent["instruction"] = "組員改的"
-    assert made.nothing_changed(lambda: made.project.answer(plan, "go_on"))["code"] == "not_ready_yet"
+    assert made.nothing_changed(lambda: made.project.answer(plan, "go_on"))["code"] == "platform_moved"
     made.agent["instruction"] = FIELDS["personality"]
     made.write(personality="新的")
     assert row(check=False)["state"] != "half_updated"
-    assert made.nothing_changed(lambda: made.project.answer(plan, "go_on"))["code"] == "not_ready_yet"
+    assert made.nothing_changed(lambda: made.project.answer(plan, "go_on"))["code"] == "file_changed"
 
 
 # --- the plan and the choice
@@ -414,7 +411,8 @@ def test_an_agent_that_the_account_cannot_read_has_no_button_that_changes_it(mad
     ({"description": "海盜店長：舊", "instruction": "你好\r\n"}, True), ({"description": "海盜店長：新", "instruction": "你好"}, True),
     ({"description": "海盜店長：別的", "instruction": "你好"}, False)])
 def test_the_platform_did_not_change_when_it_has_the_old_or_the_new_text(now, same):
-    record = {"platform": {"description": "海盜店長：舊", "instruction": "你好"}}
+    record = {"platform": {"description": "海盜店長：舊", "instruction": "你好"}, "platform_name": "pirate_k3f9a2c7",
+              "sent": {"name": "海盜店長"}}
     settings = agent_files.Settings("海盜店長", "新", "你好")
     assert agent_update.was_changed(now, record, settings) is not same
 
