@@ -679,7 +679,9 @@ def list_of_agents(read) -> dict:
     last = STATE.agents and STATE.agents.work()["last"] or {}
     window = {"url": STATE.agent_window.url if STATE.agent_window else None,
               "problem": None if STATE.agent_window else STATE.agent_window_problem,
-              "made": {"name": last["name"], "app_id": last["app_id"]} if last.get("ok") else None}
+              "made": {"name": last["name"], "app_id": last["app_id"],
+                       **({"in_space": True, "agent_id": last["agent_id"]} if last.get("in_space") else {})}
+              if last.get("ok") else None}
     try:
         found = read_agents()
     except HTTPException as e:
@@ -734,7 +736,8 @@ def start_agent_window(stage_port: int):
     """Open the 確認視窗 (docs/adr/0010). When it cannot start, step 2 says why; the stage opens anyway."""
     STATE.agents = agents = ProjectAgents(
         AGENTS_FILE.parent, client=lambda: STATE.client,
-        old_project=lambda: bool(env("MITAC_SPACE_ID") and env("MITAC_APP_ID")), login_ended=forget_login)
+        old_project=lambda: bool(env("MITAC_SPACE_ID") and env("MITAC_APP_ID")), login_ended=forget_login,
+        pages=pages_now)
     STATE.agent_window = None
     try:
         STATE.agent_window = agent_window.start(AGENTS_FILE.parent, stage_port, agent_window.AgentWork(
@@ -822,7 +825,7 @@ def person_in_space(client, body: PartnerBody) -> tuple[dict, int]:
     space = agents["space_id"]
     found = call(space_agents.find_person, client, space, body.agent_id, body.app_id)
     if found is None:
-        raise ApiError(409, "它還沒準備好，現在不能聊天。這個還沒做好：準備好。什麼都沒有改。", "not_ready_yet")
+        raise ApiError(409, "它還不能聊天，要先準備好。請再按一次「和它聊」。", "not_prepared")
     return found, space
 
 

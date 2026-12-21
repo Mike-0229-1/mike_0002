@@ -18,17 +18,29 @@ function projectAgents(){
 const projectDetails = (key, details) =>
   detailsBox(details, SET.projectOpen[key], `SET.projectOpen[${JSON.stringify(key)}] = this.open`);
 
+// A button of a.buttons. A connected agent has no file, so its name says which one it is.
+function openRowWindow(i, n){
+  const a = SET.project[i], one = a.buttons[n];
+  openAgentWindow(one.do, a.file, a.file === null ? {name: a.name, want: one.want} : {});
+}
+
+// Two agents with the same name show their numbers (docs/design/make-agent.md, section 3.3).
+const sameName = a => a.agent_id !== null && [...SET.project, ...(SET.space ? SET.space.agents : [])]
+  .filter(other => other.name === a.name && other.agent_id !== null && other.agent_id !== a.agent_id).length > 0;
+
 // a.buttons: what the backend allows for this state. Its text and its "do" are for openAgentWindow().
 function projectRow(a, i, ready, firstUnused){
-  const change = main => a.buttons.filter(one => (one.do === "send") === main).map(one =>
-    `<button class="save ${main ? "" : "ghost "}small" id="agent-${esc(one.do)}-${esc(a.file)}"
-      onclick="openAgentWindow('${esc(one.do)}', SET.project[${i}].file)" ${SET.window.url ? "" : "disabled"}>${esc(one.text)}</button>`).join("");
+  const isMain = (one, n) => a.file === null ? n === 0 : one.do === "send";
+  const change = main => a.buttons.map((one, n) => isMain(one, n) !== main ? "" :
+    `<button class="save ${main ? "" : "ghost "}small" id="agent-${esc(one.do)}-${esc(a.file ?? `${one.want}-${a.name}`)}"
+      onclick="openRowWindow(${i}, ${n})" ${SET.window.url ? "" : "disabled"}>${esc(one.text)}</button>`).join("");
   const talk = a.can_chat ? `<button class="save ghost small talk" onclick="talkTo(SET.project[${i}])" ${busy() ? "disabled" : ""}>和它聊</button>` : "";
   const login = !STATUS.logged_in && (a.buttons.length || a.can_chat)
     ? `<button class="save ghost small nologin" onclick="goToLogin()">先登入</button>` : "";
   const buttons = (ready ? change(true) + talk + change(false) : login)
     + (a.to_copy ? `<button class="save ghost small nologin" onclick="copyForAgent(this, SET.project[${i}].to_copy)">複製給 Coding Agent</button>` : "");
   return `<li>${firstUnused ? `<p class="sub">還沒有網頁用到</p>` : ""}<span class="who">${esc(a.name)}</span>${
+      sameName(a) ? ` <span class="no">編號 ${esc(a.agent_id)}</span>` : ""}${
       a.other_project ? ` <span class="no">（別的專案做的）</span>` : ""}${a.label ? ` <span class="badge">${esc(a.label)}</span>` : ""}
     ${a.purpose ? `<p class="does">${esc(a.purpose)}</p>` : ""}
     ${[a.text, ...a.notes].filter(Boolean).map(text => `<p class="small">${esc(text)}</p>`).join("")}

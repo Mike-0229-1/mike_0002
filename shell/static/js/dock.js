@@ -154,7 +154,7 @@ function showPartnerNote(text){
 
 // Change the 聊天對象 and show its newest Session. agent: {app_id, name}, or {app_id, agent_id, name, in_space: true}
 // for one of 「Space 裡其他的」. The text in the message box stays.
-// It changes no page and nothing in agents.json. Gives true when the chat talks to this agent now.
+// It changes no page and nothing in agents.json. sayWhyNot(text, code): when nobody took over. Gives true when the chat talks to this agent now.
 async function talkTo(agent, sayWhyNot = showPartnerNote){
   if (busy()) return false;
   MENU_OPEN = false;
@@ -163,7 +163,7 @@ async function talkTo(agent, sayWhyNot = showPartnerNote){
   PARTNER_NOTE = "";
   await loadPartner();
   if (r.status === 401) await loadStatus();
-  if (!r.ok){ sayWhyNot(r.data.error || "換不了人。請再試一次。"); return false; }
+  if (!r.ok){ sayWhyNot(r.data.error || "換不了人。請再試一次。", r.data.code); return false; }
   renderWhoBar();
   if (PARTNER_GONE) SESSIONS_FOR = "";   // the same agent again: ask the platform again
   if (SETTINGS_OPEN) closeSettings();

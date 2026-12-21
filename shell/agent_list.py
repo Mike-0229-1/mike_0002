@@ -189,8 +189,11 @@ def default_agent(agents: dict) -> dict | None:
 
 
 def find(agents: dict, name: str) -> dict | None:
-    """The agent with this name in a loaded agent 名單, or None. Spaces around the name do not count."""
-    return next((agent for agent in agents["agents"] if agent["name"] == name.strip()), None)
+    """The agent with this name in a loaded agent 名單, or None. Spaces around the name do not count.
+    First the names, and then the other names of each agent (other_names)."""
+    name = name.strip()
+    return next((agent for agent in agents["agents"] if agent["name"] == name),
+                next((agent for agent in agents["agents"] if name in agent.get("other_names", [])), None))
 
 
 def check(data) -> dict:

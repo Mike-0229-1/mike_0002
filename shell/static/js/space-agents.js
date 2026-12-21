@@ -205,7 +205,7 @@ function spaceRows(){
 const spaceKey = a => `${a.agent_id}/${a.app_id}`;
 function spaceRow(a, i){
   const said = SET.spaceSaid && SET.spaceSaid.row === spaceKey(a) ? SET.spaceSaid : null;
-  const buttons = (a.can_chat ? `<button class="save ghost small talk" onclick="talkToSpace(${i})" ${busy() ? "disabled" : ""}>和它聊</button>` : "")
+  const buttons = (a.can_chat || a.must_prepare ? `<button class="save ghost small talk" id="space-talk-${esc(spaceKey(a))}" onclick="talkToSpace(${i})" ${busy() ? "disabled" : ""}>和它聊</button>` : "")
     + (a.use_text ? `<button class="save ghost small" onclick="useInPage(${i})">讓網頁用它</button>` : "");
   return `<li><span class="who">${esc(a.name)}</span>${a.agent_id === null ? "" : ` <span class="no">編號 ${esc(a.agent_id)}</span>`}
     ${a.purpose ? `<p class="does">${esc(a.purpose)}</p>` : ""}
@@ -275,7 +275,12 @@ async function readSpaceAgain(button){
 async function talkToSpace(i){
   const a = SET.space.agents[i];
   SET.spaceSaid = null;
-  await talkTo({...a, in_space: true}, error => { SET.spaceSaid = {row: spaceKey(a), error}; renderSpaceAgents(); });
+  const prepare = () => openAgentWindow("connect", null, {agent_id: a.agent_id});   // 準備好, and then the chat
+  if (a.must_prepare) return prepare();
+  await talkTo({...a, in_space: true}, (error, code) => {
+    if (code === "not_prepared" && a.agent_id !== null) return prepare();
+    SET.spaceSaid = {row: spaceKey(a), error}; renderSpaceAgents();
+  });
 }
 
 // 讓網頁用它: the Coding Agent changes the page, so the student gets a text for it.

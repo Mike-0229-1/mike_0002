@@ -15,6 +15,7 @@ from . import agent_files, agent_list
 from .agent_files import MY_TOOLS, Place, Settings
 from .mitac import (AuthError, BadAnswerError, ForbiddenError, MitacClient, MitacError, NetworkError, NotFoundError,
                     TooManyError)
+from .page_agents import Found
 
 MESSAGES = {
     "not_logged_in": "還沒登入。請先打開右邊的「連線設定」登入。",
@@ -138,6 +139,16 @@ class Plan:
 
 
 @dataclass(frozen=True)
+class Asked:
+    """What the address of the window says next to the file. Nobody checked it yet.
+
+    name: the name that a page writes. agent_id: an agent of the Space. want: the button of the row, for connect."""
+    name: str | None = None
+    agent_id: int | None = None
+    want: str | None = None
+
+
+@dataclass(frozen=True)
 class Desk:
     """What one action works with: the project, and the login of the moment in which it started.
 
@@ -148,6 +159,8 @@ class Desk:
     sleep: Callable[[float], None]
     tell: Callable[..., None] = lambda **_: None
     planned: Place | None = None   # of the plan that the student answers. It counts when the login ended since then
+    asked: Asked = Asked()   # only for a plan
+    pages: Callable[[], Found] = Found   # which page asks which agent now
 
     @property
     def has_login(self) -> bool:
@@ -173,15 +186,19 @@ class Desk:
         return agents
 
     def check_name(self, agents: dict | None, name: str, own_file: str | None = None) -> None:
-        """No other agent of the 名單 or of agents/ has this name. One in agents/ is maybe not on the platform yet."""
+        """No other agent of the 名單 or of agents/ has this name. A name that has no agent yet is free."""
         taken = {other for agent in (agents["agents"] if agents else [])
-                 for other in (agent["name"], *agent.get("other_names", []))}
-        for path in agent_files.md_files(self.root):   # not read_all: it hides two files with the same name
-            settings = agent_files.read_one(path).settings
-            if settings and path.stem != own_file:
-                taken.add(settings.name)
+                 for other in ([agent["name"]] if agent["app_id"] is not None else []) + agent.get("other_names", [])}
         if name in taken:
             raise name_taken(name)
+        self.check_file_names(name, own_file)
+
+    def check_file_names(self, name: str, own_file: str | None = None) -> None:
+        """No other Agent 設定 has this name. Its agent is maybe not on the platform yet."""
+        for path in agent_files.md_files(self.root):   # not read_all: it hides two files with the same name
+            settings = agent_files.read_one(path).settings
+            if settings and path.stem != own_file and settings.name == name:
+                raise name_taken(name)
 
 
 def no_such_file(file: str | None = None) -> Stop:
@@ -274,9 +291,11 @@ def with_agent(agents: dict | None, record: dict, parents: dict[int, dict]) -> d
         return {"space_id": record["space_id"], "default": new["name"], "agents": [new]}
     if agents["space_id"] != record["space_id"]:   # it changed during the work
         raise Stop("not_ready_yet", "這個還沒做好：換 Space。agent 名單沒有改。")
-    entries, is_there = [], False
+    entries, is_there = [], any(entry.get("agent_id") == new["agent_id"] for entry in agents["agents"])
     for entry in agents["agents"]:
         if entry.get("agent_id") == new["agent_id"]:
+            entry = {**entry, **new}
+        elif entry["app_id"] is None and entry["name"] == new["name"] and not is_there:   # the name had no agent yet
             entry, is_there = {**entry, **new}, True
         elif new["name"] in (entry["name"], *entry.get("other_names", [])):
             raise name_taken(new["name"])

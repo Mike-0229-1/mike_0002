@@ -5,6 +5,7 @@ are in shell/project_agents.py: the main program gives its functions to start().
 the window opens also when the tool port cannot start.
 
 The address is url + "#do=create", or with a file: url + "#do=edit&file=agent_k3f9". "send" goes on with half done work.
+"connect" has a name, the number of an agent, or both: url + "#do=connect&name=出題老師&agent_id=88" (agent_work.Asked).
 The window asks for a plan, and the button of the student answers it with the plan_id. The window tells VCStage only
 "agent-window:done", "agent-window:close" and "agent-window:chat" (shell/static/agent-window/window.js).
 """
@@ -33,7 +34,7 @@ STATIC = Path(__file__).resolve().parent / "static"
 @dataclass(frozen=True)
 class AgentWork:
     """What the window can ask for. Each function blocks, gives a dict, and does not raise for an expected failure."""
-    plan: Callable[..., dict]     # plan(do, file=None): what to show the student, and its plan_id. It changes nothing
+    plan: Callable[..., dict]     # plan(do, file=None, name=, agent_id=, want=): what to show, and its plan_id. It changes nothing
     answer: Callable[..., dict]   # answer(plan_id, choice, given): the button that the student pressed
     work: Callable[[], dict]      # {"running": ..., "last": ...}: the window shows it after F5
 
@@ -111,12 +112,17 @@ def make_app(agents: AgentWork) -> FastAPI:
         file = given.get("file")
         if file is not None and not is_file_name(file):
             return no_such_file()
-        return await anyio.to_thread.run_sync(agents.plan, text(given.get("do")), file)
+        asked = {key: given[key] for key in ("name", "want") if text(given.get(key))}
+        if given.get("agent_id") is not None:
+            if type(given["agent_id"]) is not int:
+                return wrong_choice()
+            asked["agent_id"] = given["agent_id"]
+        return await anyio.to_thread.run_sync(lambda: agents.plan(text(given.get("do")), file, **asked))
 
     @app.post("/window/answer")
     async def answer(request: Request):
-        """The button that the student pressed: {"plan_id", "choice"}, and for some choices "fields", "space_id" or
-        "agent_id". The plan knows the agent and what each choice does.
+        """The button that the student pressed: {"plan_id", "choice"}, and for some choices "fields", "space_id",
+        "agent_id" or "app_id". The plan knows the agent and what each choice does.
         request: a name that the window chose, to find the answer again when it did not arrive.
         The work goes on when the student closes the window."""
         given = await read_object(request)
@@ -133,8 +139,10 @@ def make_app(agents: AgentWork) -> FastAPI:
 
     async def do_what_it_asks(given: dict) -> dict:
         chosen = {"space_id": given.get("space_id"), "agent_id": given.get("agent_id")}
+        if "app_id" in given:   # an account that cannot list the agents knows only this number
+            chosen["app_id"] = given["app_id"]
         if any(number is not None and type(number) is not int for number in chosen.values()):   # a bool is an int too
-            return failure("wrong_choice", "找不到你選的那一個。請再選一次。")
+            return wrong_choice()
         fields = given.get("fields") if isinstance(given.get("fields"), dict) else {}
         chosen["fields"] = {key: text(value) for key, value in fields.items()}
         return await anyio.to_thread.run_sync(agents.answer, text(given.get("plan_id")), text(given.get("choice")), chosen)
@@ -158,6 +166,10 @@ def text(value) -> str:
 def is_file_name(file) -> bool:
     """The file becomes a part of a path, so it must be only a name."""
     return isinstance(file, str) and file_name_problem(file) is None
+
+
+def wrong_choice() -> dict:
+    return failure("wrong_choice", "找不到你選的那一個。請再選一次。")
 
 
 def no_such_file() -> dict:

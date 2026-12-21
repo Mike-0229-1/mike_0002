@@ -29,7 +29,8 @@ CANNOT_READ = "現在讀不到。"
 ONLY_CHAT = "你的帳號只看得到可以聊天的 agent。"
 NOT_ALL = "還有沒讀到的。"
 SAVE_FIRST = "要和它們聊，請先在上面選好現在的 agent，按一次「儲存」。"
-NOT_READY = "還沒準備好，現在不能聊天。"
+NOT_READY = "還沒準備好。按「和它聊」時，會先問你。"
+NOT_READY_HERE = "還沒準備好，現在不能聊天。"   # without a 名單 there is no 和它聊
 PART = "是別的 agent 的一部分"
 TEMPLATE = "範本"
 
@@ -226,6 +227,7 @@ def others(found: Space, used: list[dict], work: list[dict], has_list: bool) -> 
 
     First the moved ones, then who can chat, who cannot yet, the parts of other agents, and the 範本."""
     used = [row for row in used if row["state"] != "other_agent" or row["file"] is None]   # that one is not ours
+    work = [item for item in work if item.get("kind") != "prepare"]   # that agent stays in its place
     names = {item.get("platform_name") for item in work} - {None}
     working = {item.get("agent_id") for item in work} - {None}
     rows, moved = [], []
@@ -245,13 +247,36 @@ def others(found: Space, used: list[dict], work: list[dict], has_list: bool) -> 
             name, purpose = linked["name"], linked["purpose"] or purpose
         is_part, is_template = agent_id in found.parts, agent.get("template") is True
         notes = [f"接上過，名字是「{'」、「'.join(row['name'] for row in same)}」", *linked["notes"]] if linked else []
-        notes += [text for text, fits in ((PART, is_part), (TEMPLATE, is_template), (NOT_READY, not can_chat)) if fits]
+        notes += [text for text, fits in ((PART, is_part), (TEMPLATE, is_template),
+                                          (NOT_READY if has_list else NOT_READY_HERE, not can_chat)) if fits]
         row = {"agent_id": agent_id, "app_id": app_id, "name": name, "purpose": purpose, "notes": notes,
-               "can_chat": can_chat and has_list, "use_text": use_text(name, agent_id) if can_chat else None,
+               "can_chat": can_chat and has_list, "must_prepare": not can_chat and has_list,
+               "use_text": use_text(name, agent_id),
                "linked": linked["name"] if linked else None}
         group = 0 if linked else 4 if is_template else 3 if is_part else 1 if can_chat else 2
         rows.append((group, row))
     return [row for _group, row in sorted(rows, key=lambda pair: pair[0])], moved
+
+
+def choices(found: Space, used: list[dict], work: list[dict], name: str) -> dict[str, list[dict]]:
+    """The agents that can get this name of a page: {"project": [...], "others": [...]}, in the order of step 2.
+
+    used: the rows of 「這個專案在用」. The agent that has the name now is not a choice."""
+    others_rows, moved = others(found, used, work, has_list=True)
+    agent_of = {app["id"]: app.get("parent_agent_id") for app in found.agents} if found.limited \
+        else {app_id: agent_id for agent_id, app_id in found.chat.items()}
+    here = set(agent_of.values()) if found.limited else {agent["id"] for agent in found.agents}
+    project = []
+    for row in used:
+        number = row["agent_id"] if row["agent_id"] is not None else agent_of.get(row["app_id"])   # an old 名單
+        is_here = number in here if number is not None else row["app_id"] in agent_of
+        if row in moved or row["state"] in ("half", "other_space") or not is_here:
+            continue
+        project.append({"agent_id": number, "app_id": row["app_id"], "name": row["name"], "purpose": row["purpose"],
+                        "can_chat": found.limited or number in found.chat})
+    fields = ("agent_id", "app_id", "name", "purpose", "can_chat")
+    return {"project": [row for row in project if row["name"] != name],
+            "others": [{key: row[key] for key in fields} for row in others_rows if row["linked"] != name]}
 
 
 def may_move(row: dict, agent: dict, limited: bool) -> bool:
@@ -282,6 +307,12 @@ def one_line(text: str, most: int) -> str:
 # --- 和它聊
 
 
+def app_of(client, space: int, agent_id: int, first: set[int] = frozenset()) -> dict | None:
+    """The App of this agent, or None. Of several ones: one of first, and then the one with the lowest number."""
+    apps = sorted(client.list_apps(space, agent_id=agent_id), key=lambda app: (app["id"] not in first, app["id"]))
+    return next((app for app in apps if parent_of(client, space, app, agent_id) == agent_id), None)
+
+
 def find_person(client, space: int, agent_id: int | None, app_id: int | None) -> dict | None:
     """{name, agent_id, app_id} of an agent of the Space, or None when it cannot chat now. It asks the platform again.
 
@@ -290,8 +321,7 @@ def find_person(client, space: int, agent_id: int | None, app_id: int | None) ->
         app = next((app for app in client.list_apps(space) if app["id"] == app_id), None)
         agent_id = app and app.get("parent_agent_id")
     else:
-        apps = sorted(client.list_apps(space, agent_id=agent_id), key=lambda app: app["id"])
-        app = next((app for app in apps if parent_of(client, space, app, agent_id) == agent_id), None)
+        app = app_of(client, space, agent_id)
     if app is None:
         return None
     source = app
