@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import agent_list, db, page_question, page_question_cleanup
+from . import agent_list, db, my_tools_page, page_question, page_question_cleanup
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError, WaitingPage
@@ -61,6 +61,8 @@ class State:
     # Not the settings test: it has no reply_id.
     reply: tuple[str, object] | None = None   # (reply_id, reply stream) of the reply that runs now
     stopped_reply: str | None = None   # a 停止 that came before its reply stream started
+    tools_page: my_tools_page.PagePort | None = None   # the 我的工具 page (docs/adr/0009)
+    tools_page_problem: str = "「我的工具」的畫面沒有啟動。"   # what the menu shows when there is no tools_page
 
 
 STATE = State()
@@ -743,6 +745,14 @@ def db_sql(body: SqlBody):
     return result
 
 
+# --- 我的工具 (docs/adr/0009): only the address. The entries for the tools are on the port of the page itself.
+@app.get("/api/my-tools/page")
+def tools_page():
+    if STATE.tools_page is None:
+        return {"ok": False, "error": "not_started", "message": STATE.tools_page_problem}
+    return {"ok": True, "url": STATE.tools_page.url}
+
+
 # --- stage change events
 @app.post("/api/stage/check")
 def stage_check():
@@ -802,6 +812,17 @@ def start_tool_port():
         return None
 
 
+def start_tools_page(stage_port: int):
+    """Open the 我的工具 page (docs/adr/0009). When it cannot start, the menu says why; the stage opens anyway."""
+    try:
+        STATE.tools_page = my_tools_page.start(ROOT, stage_port)
+    except Exception as error:
+        STATE.tools_page = None
+        STATE.tools_page_problem = f"「我的工具」的畫面沒有啟動：{error}"
+        print(f"\n  {STATE.tools_page_problem}\n  舞台和對話照常能用。")
+    return STATE.tools_page
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="VCStage：Agent Builder 學生專案")
     parser.add_argument("--host", default="127.0.0.1")
@@ -813,7 +834,7 @@ def main() -> None:
     if args.reset_db:
         reset_database()
         return
-    tools = start_tool_port()
+    ports = [port for port in (start_tool_port(), start_tools_page(args.port)) if port is not None]
     url = f"http://127.0.0.1:{args.port}/"
     print(f"\n  打開瀏覽器：{url}" + ("   （模擬模式）" if MOCK else "") + "\n  按 Ctrl+C 結束\n")
     if not args.no_browser:
@@ -822,8 +843,8 @@ def main() -> None:
         uvicorn.run(app, host=args.host, port=args.port, log_level="warning",
                     timeout_graceful_shutdown=1)
     finally:
-        if tools is not None:
-            tools.stop()
+        for port in ports:
+            port.stop()
 
 
 if __name__ == "__main__":

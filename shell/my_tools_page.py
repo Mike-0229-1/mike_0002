@@ -1,0 +1,92 @@
+"""The 我的工具 page: the student's own door to 我的工具, on a port of its own (docs/adr/0009).
+
+start() opens it next to the stage, and VCStage shows it in a frame in the middle. The rules for the tools
+are in shell/my_tools.py. This file must not import mcp: the page opens also when the tool port cannot start.
+
+A new entry goes into make_app(). An entry that changes a file or runs a tool must be a POST: Guard refuses each
+request that is not a GET when it has no Origin, so the entry needs no check of its own.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers, MutableHeaders
+
+from . import my_tools
+from .local_port import LocalPort
+from .this_computer import from_this_computer, host_names_this_computer
+
+STATIC = Path(__file__).resolve().parent / "static"
+
+
+def start(root: Path, stage_port: int) -> PagePort:
+    """Open the page for the tools of this project. Only the VCStage on stage_port can show it."""
+    page = PagePort(root, stage_port)
+    try:
+        page.run()
+        return page
+    except BaseException:
+        page.stop()
+        raise
+
+
+class PagePort(LocalPort):
+    def __init__(self, root: Path, stage_port: int):
+        super().__init__(Guard(make_app(root), stage_port))
+        self.url = f"http://127.0.0.1:{self.number}/"
+
+
+def make_app(root: Path) -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=STATIC))
+
+    @app.get("/")
+    def outside():
+        """The page without any tool: its script asks for the tools."""
+        return FileResponse(STATIC / "tools" / "index.html")
+
+    @app.get("/api/tools")
+    def tools():
+        return my_tools.list_with_programs(root)
+
+    return app
+
+
+class Guard:
+    """ASGI middleware with the rules of docs/design/my-tools-page.md, section 9, for each entry of the page."""
+
+    def __init__(self, app, stage_port: int):
+        self._app = app
+        stage = " ".join(f"http://{host}:{stage_port}" for host in ("127.0.0.1", "localhost"))
+        self._policy = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+                        f"base-uri 'none'; form-action 'none'; frame-ancestors {stage}")
+
+    async def __call__(self, scope, receive, send) -> None:
+        async def send_with_policy(message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["Content-Security-Policy"] = self._policy
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["Cache-Control"] = "no-store"
+            await send(message)
+
+        allowed = scope["type"] == "lifespan" or is_allowed(scope)
+        await (self._app if allowed else refusal())(scope, receive, send_with_policy)
+
+
+def is_allowed(scope) -> bool:
+    headers = Headers(scope=scope)
+    reads = scope.get("method") in ("GET", "HEAD")
+    if reads and scope["path"] == "/":   # the frame in VCStage opens it from another origin
+        return host_names_this_computer(headers.get("host", ""))
+    # A browser sends Origin with each POST. from_this_computer() then checks that it is the page itself.
+    return from_this_computer(scope) and (reads or "origin" in headers)
+
+
+def refusal() -> JSONResponse:
+    return JSONResponse({"ok": False, "error": "forbidden",
+                         "message": "只有這台電腦上 VCStage 的「我的工具」畫面可以這樣做。"}, status_code=403)

@@ -77,6 +77,7 @@ VC-368 只使用 `shell/this_computer.py`，不改它。
 | 對話清單 | `GET /api/sessions`、`POST /api/session/open`、`POST /api/session/new`、`POST /api/session/delete` |
 | 聊天和停止 | `POST /api/chat`、`POST /api/chat/stop` |
 | 網頁提問和 agent 名單（VC-368） | `POST /api/agent/ask`、`GET /api/agents`、`POST /api/agents`、`GET /api/agents/check` |
+| 「我的工具」畫面的網址（ADR 0009） | `GET /api/my-tools/page` |
 
 VCStage 不提供 `/openapi.json`，因為專案用不到它。
 
