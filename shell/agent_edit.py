@@ -40,6 +40,8 @@ def save(desk: Desk, plan: Plan, given: dict) -> dict:
     check_ready(mine.record, settings)
     if mine.version != plan.seen["file"] and mine.settings != settings:
         raise not_ready_yet(FILE_MOVED)
+    if mine.record["agent_id"] != plan.seen["agent_id"]:   # the 建立記錄 is of another agent now
+        raise not_ready_yet(PLATFORM_MOVED)
     space_id, late = mine.record["space_id"], None
     try:
         with stops(desk.client, space_id):

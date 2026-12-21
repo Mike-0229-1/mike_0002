@@ -418,3 +418,12 @@ def test_the_platform_did_not_change_when_it_has_the_old_or_the_new_text(now, sa
     record = {"platform": {"description": "海盜店長：舊", "instruction": "你好"}}
     settings = agent_files.Settings("海盜店長", "新", "你好")
     assert agent_update.was_changed(now, record, settings) is not same
+
+
+def test_a_record_that_is_of_another_agent_now_changes_nothing(made, platform):
+    plan, other = made.plan(), made.number + 50
+    platform.agents[other] = {**made.agent, "id": other}
+    path = agent_files.record_path(made.project.root, made.file)
+    path.write_text(json.dumps({**made.record, "agent_id": other}), encoding="utf-8")
+    agent_files.put_made(server.this_place(), made.file, made.record)
+    assert made.nothing_changed(lambda: made.save(plan, **NEW))["code"] == "not_ready_yet"
