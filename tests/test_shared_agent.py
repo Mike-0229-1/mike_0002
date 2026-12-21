@@ -225,6 +225,42 @@ def test_a_gone_agent_is_made_again(made, app, known):
     assert made.nothing_changed(lambda: made.press(plan, "again"))["code"] == "plan_old"
 
 
+def partner():
+    return this_computer().get("/api/chat/partner").json()["partner"]
+
+
+@pytest.mark.parametrize("app", ["gone", "free"])
+@pytest.mark.parametrize("stops", [False, True])
+def test_the_chat_follows_the_agent_that_is_made_again(made, app, stops):
+    this_computer().post("/api/chat/partner", json={"app_id": made.app})
+    take_away(made, app)
+    if stops:
+        made.platform.failures[POSTS[2]] = (500, {})
+    result = made.press(made.send(), "again")
+    if stops:
+        assert not result["ok"] and partner()["agent_id"] == made.number
+        made.platform.failures.clear()
+        result = made.project.resume(made.file)
+    assert result["ok"], result
+    assert partner() == {"name": NAME, "agent_id": result["agent_id"], "app_id": result["app_id"], "state": "ok"}
+
+
+def test_the_chat_stays_with_another_agent_when_one_is_made_again(made):
+    made.platform.agents[88] = {"id": 88, "name": "quiz", "type": "llm", "description": ""}
+    made.platform.apps[1088] = {"id": 1088, "name": "quiz", "parent_agent_id": 88}
+    this_computer().post("/api/chat/partner", json={"in_space": True, "agent_id": 88})
+    take_away(made)
+    assert made.press(made.send(), "again")["ok"]
+    assert (partner()["agent_id"], partner()["state"]) == (88, "ok")
+
+
+def test_the_chat_stays_with_the_shared_agent_after_an_own_one(shared):
+    this_computer().post("/api/chat/partner", json={"app_id": shared.app})
+    result = shared.press(shared.plan(), "own")
+    assert (partner()["agent_id"], partner()["app_id"], partner()["state"]) == (shared.number, shared.app, "replaced")
+    assert partner()["new"]["app_id"] == result["app_id"]
+
+
 def test_another_agent_with_the_number_stays_as_it_is(made):
     made.agent.update(name="somebody_else")
     before = old_agent(made)

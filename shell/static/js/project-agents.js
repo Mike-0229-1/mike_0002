@@ -106,6 +106,7 @@ async function loadProjectAgents(query = ""){
   if (read === PROJECT_READ) showSpaceAgents(checked);
   show(checked, "現在連不到平台，所以先照專案裡的檔案顯示。");
   renderWhoBar(); loadPartnerTools();
+  if (PARTNER_GONE && !SENDING) syncChatLog();   // it lists who can take over
 }
 
 // agents-change of the stage events: a file of the agents changed, or a page asks another agent now.
@@ -113,6 +114,7 @@ async function loadProjectAgents(query = ""){
 let FILES_CHANGE = 0;
 async function projectFilesChanged(){
   if (LOCAL_URL || !STATUS) return;
+  readGoneAgain();
   await syncAgent();   // the 聊天對象 can be another one
   if (!SETTINGS_OPEN || !STATUS) return;   // openSettings() reads the list again
   await PROJECT_CHECK;

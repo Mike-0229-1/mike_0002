@@ -55,6 +55,7 @@ async function reopenAgentWindow(){
 async function agentsChanged(){
   loadPageHint(true);
   if (!SET.dirty) SET.apps = null;   // the Space has a new App
+  readGoneAgain();
   await syncAgent();
   if (SETTINGS_OPEN) await refreshSettings();
 }

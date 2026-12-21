@@ -245,6 +245,7 @@ body.needs-login .composer{opacity:.4;pointer-events:none}
 .whomenu button:hover,.whomenu button:focus,.talkto button:hover{background:var(--accent-soft)}
 .whomenu button[aria-disabled=true]{cursor:default;color:var(--ink2);background:none}
 .whomenu i{font-style:normal;color:var(--accent);font-weight:700}
+.whomenu .more{border-top:1px solid var(--line);border-radius:0 0 7px 7px;margin-top:4px}
 .whomenu small{display:block;font-size:12px;color:var(--ink2)}
 .whobtn:focus-visible,.whomenu button:focus-visible,.talkto button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 body.needs-login .whobar{display:none}
