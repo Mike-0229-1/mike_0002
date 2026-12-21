@@ -6,6 +6,7 @@ the window opens also when the tool port cannot start.
 
 The address is url + "#do=create", or with a file: url + "#do=edit&file=agent_k3f9". "send" goes on with half done work.
 "connect" has a name, the number of an agent, or both: url + "#do=connect&name=出題老師&agent_id=88" (agent_work.Asked).
+&page=1: the student came from the hint of a page, and at the end the window sends the student back to the page.
 The window asks for a plan, and the button of the student answers it with the plan_id. The window tells VCStage only
 "agent-window:done", "agent-window:close" and "agent-window:chat" (shell/static/agent-window/window.js).
 """

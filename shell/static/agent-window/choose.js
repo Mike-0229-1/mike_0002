@@ -63,7 +63,7 @@ WINDOWS.choose = {
   done(result){
     const close = button("關閉", () => leave());
     const isOther = PLAN && PLAN.others && PLAN.others.some(agent => agent.agent_id === result.agent_id);
-    show(`「${name}」接上了，網頁可以找它了。`, [...(isOther ? [el("p", {}, "它是別的地方做的，所以這裡只能用，不能改。")] : []),
+    show(`「${name}」接上了${FROM_PAGE ? nowAsk(result) : "，網頁可以找它了。"}`, [...(isOther ? [el("p", {}, "它是別的地方做的，所以這裡只能用，不能改。")] : []),
       ...(result.notes || []).map(note => el("p", {}, note))], [close, button("和它聊", () => leave("chat"), "main")],
       {hint: MOCK ? "模擬完成，檔案沒有改。" : "請把 agents.json commit。", focus: close});
   },

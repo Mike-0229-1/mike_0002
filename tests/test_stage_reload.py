@@ -283,7 +283,7 @@ def test_a_question_over_the_time_limit_also_waits(stage, asking, clock, monkeyp
 
 
 def test_the_stage_waits_until_the_error_text_is_sent(stage, platform, clock):
-    """The App is gone, so VCStage reads the App list for the error text. The place 「進行中」 is free by then."""
+    """The App is gone, so VCStage reads the App list for the hint on the right. The place 「進行中」 is free by then."""
     server.AGENTS_FILE.write_text(json.dumps({"space_id": 2, "default": "海盜店長", "agents": [
         {"name": "海盜店長", "purpose": "", "app_id": 76, "app_name": "pirate_shop"}]}), encoding="utf-8")
     platform.create_error = NotFoundError("找不到。")
