@@ -110,6 +110,9 @@ class FakePlatform:
             new = {**self.store(body), "id": self._last_number}
             items[new["id"]] = new
             return 200, new
+        if method == "DELETE" and kind == "agents" and any(
+                app.get("parent_agent_id") == int(number) for app in self.apps.values()):
+            return 409, {"detail": "agent is in use", "error_type": "ResourceInUse"}
         if method == "DELETE" and int(number) in items:
             del items[int(number)]
             return 204, None
@@ -123,9 +126,17 @@ class FakePlatform:
             if body["agent_id"] not in self.agents:
                 return 404, {"detail": "agent not found", "error_type": "ResourceNotFound"}
             item["parent_agent_id"] = body["agent_id"]
+        elif more == "detach_agents":   # all of them
+            for key in ("parent_agent_id", "agents"):
+                item.pop(key, None)
         elif more == "parent_agent":
             return 200, parent
         elif more != "health":
+            if kind == "apps":   # the agents of the App. A test can put its own ones into the App
+                parents = [parent] if parent else []
+                item = {"agents": [{"id": one["id"], "name": one["name"]} for one in parents], **item}
+                if item["agents"] is None:   # the platform does not say it
+                    del item["agents"]
             return 200, item
         return 204, None
 
@@ -158,7 +169,7 @@ class FakePlatform:
                     self.answer("GET", path)
 
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
                 if self.path.endswith("/run_sse"):
                     if not self.fails("run"):
                         self.answer_question(body["new_message"]["parts"][0]["text"])

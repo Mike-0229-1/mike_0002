@@ -48,6 +48,7 @@ body{background:rgba(0,0,0,.42);padding:20px;overflow-y:auto}   /* VCStage stays
 .review > div + div{border-top:1px solid var(--line)}
 .review dt{color:var(--ink2);font-size:12.5px}
 .review dd{margin:0;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.win .note-top{background:var(--accent-soft);color:var(--ink);border-radius:8px;padding:9px 12px;margin:0 0 14px}
 .review small{display:block;color:var(--ink2);font-size:12px;margin-top:3px}
 
 /* the names (names.js) */

@@ -13,6 +13,7 @@
     agent_again.py    重新建立, when the platform does not have the agent any more
     agent_repair.py   修好它: the agent has no App any more. Also 接上: it is not in the 名單
     agent_app.py      which App the agent has now
+    agent_delete.py   刪除, 繼續刪除 and 接回去. agent_delete_check.py: may VCStage delete this agent now
     agent_send.py     which of them the button of a row starts, from the state of the agent
     agent_tools.py    the rules for the tools of an agent. agent_tools_send.py sends them
     agent_link.py     接上: a name of a page gets an agent of the Space. Also 是同一個, and the rules of the command use
@@ -32,7 +33,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from . import agent_again, agent_edit, agent_link, agent_make, agent_send, agent_shared, my_tools
+from . import agent_again, agent_delete, agent_edit, agent_link, agent_make, agent_send, agent_shared, my_tools
 from .agent_update import FirstChange, Missing
 from .agent_work import CHOOSE_FIRST, Asked, Desk, Plan, Stop, not_ready_yet, stops
 from .mitac import MitacClient
@@ -44,6 +45,7 @@ PLANS: dict[str, Callable[[Desk, str | None], Plan]] = {
     "edit": agent_edit.plan,
     "send": agent_send.plan,
     "connect": agent_link.plan,
+    "delete": agent_delete.plan,
 }
 
 
@@ -64,13 +66,16 @@ class ProjectAgents:
     client: gives the login of the student, or None.
     old_project: does .env have a Space and an App? It counts only when the project has no agent 名單.
     login_ended: gets the client whose login the platform does not accept any more.
-    pages: which page asks which agent now."""
+    pages: which page asks which agent now.
+    is_answering: is_answering(space, apps), does one of these Apps answer the chat, a page or a test now?"""
 
     def __init__(self, root: Path, client: Callable[[], MitacClient | None], old_project: Callable[[], bool],
                  login_ended: Callable[[MitacClient], None], sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.monotonic, pages: Callable[[], Found] = Found):
+                 clock: Callable[[], float] = time.monotonic, pages: Callable[[], Found] = Found,
+                 is_answering: Callable[[int, set[int]], bool] = lambda _space, _apps: False):
         self._root, self._client, self._old_project = root, client, old_project
         self._login_ended, self._sleep, self._clock, self._pages = login_ended, sleep, clock, pages
+        self._is_answering = is_answering
         self._lock = threading.Lock()   # held for the whole work
         self._running: dict | None = None
         self._last: dict | None = None
@@ -154,7 +159,7 @@ class ProjectAgents:
         try:
             with stops(client):
                 return action(Desk(self._root, client, self._old_project, self._sleep, self._tell,
-                                   pages=self._pages))
+                                   pages=self._pages, is_answering=self._is_answering))
         except Stop as stop:
             if stop.code == "login_ended" and client is not None:
                 self._login_ended(client)

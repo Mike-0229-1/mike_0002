@@ -213,7 +213,7 @@ def test_a_gone_agent_is_made_again(made, app, known):
         made.forget()
     take_away(made, app)
     old_app = json.dumps(made.platform.apps.get(made.app))
-    assert (row()["state"], made.buttons(), row()["can_chat"]) == ("gone", ["重新建立"], False)
+    assert (row()["state"], made.buttons(), row()["can_chat"]) == ("gone", ["重新建立", "刪除"], False)
     plan = made.nothing_changed(made.send)
     assert made.shows(plan, "again") and (plan["name"], plan["other"]) == (NAME, False)
     result = made.press(plan, "again")
@@ -416,7 +416,7 @@ def is_repaired(made, result, app):
 def test_a_new_app_only_after_the_student_agrees(made, how):
     break_app(made, how)
     old_app = json.dumps(made.platform.apps.get(made.app))
-    assert (row()["state"], made.buttons(), row()["can_chat"]) == ("app_gone", ["修好它"], False)
+    assert (row()["state"], made.buttons(), row()["can_chat"]) == ("app_gone", ["修好它", "刪除"], False)
     plan = made.nothing_changed(made.send)
     assert made.shows(plan, "repair") and plan["app_name"].startswith(made.record["platform_name"]) and not plan["again"]
     result = made.press(plan, "repair")
@@ -526,7 +526,7 @@ def test_an_agent_that_is_not_in_the_list_is_put_there(made, known):
     if not known:   # it does not change the agent, so nobody chooses first
         made.forget()
     not_listed(made)
-    assert (row()["state"], made.buttons()) == ("not_listed", ["接上"])
+    assert (row()["state"], made.buttons()) == ("not_listed", ["接上", "刪除"])
     plan = made.nothing_changed(made.send)
     assert made.shows(plan, "join")
     files = made.project.files()
@@ -554,12 +554,13 @@ def test_a_taken_name_is_put_into_the_list_only_after_a_question(made):
 @pytest.mark.parametrize("state, code, text", [
     ("file_gone", "no_such_file", "檔案被刪掉或改名了。請 Coding Agent 找回來。"),
     ("record_broken", "record_broken", "請 Coding Agent 選其中一個版本，整份保留，不要兩份混在一起。")])
-def test_a_missing_file_and_a_broken_record_have_no_button(made, state, code, text):
+def test_a_missing_file_and_a_broken_record_cannot_be_sent(made, state, code, text):
     if state == "file_gone":
         made.path.unlink()
     else:
         agent_files.record_path(made.project.root, made.file).write_text("{", encoding="utf-8")
-    assert (row()["state"], row()["buttons"], row()["can_chat"]) == (state, [], True) and text in row()["text"]
+    buttons = ["刪除"] if state == "file_gone" else []
+    assert (row()["state"], made.buttons(), row()["can_chat"]) == (state, buttons, True) and text in row()["text"]
     for do in ("send", "edit"):
         assert made.nothing_changed(lambda: made.project.plan(do, made.file))["code"] == code
 

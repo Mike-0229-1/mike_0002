@@ -60,7 +60,7 @@ def repair(desk: Desk, plan: Plan, _given: dict) -> dict:
 
 def same_mine(desk: Desk, plan: Plan, may_be_first: bool = False) -> Mine:
     """The agent that the student saw. plan_old: the 建立記錄 has another one now, for example after a second press."""
-    mine = find_mine(desk, plan.file, may_be_first=may_be_first)
+    mine = find_mine(desk, plan.file, may_be_first=may_be_first, any_file=plan.do == "delete")
     if mine.record["agent_id"] != plan.seen["agent_id"]:
         raise Stop("plan_old")
     return mine

@@ -365,6 +365,11 @@ def write_record(root: Path, file: str, record: dict) -> None:
         write_json(record_path(root, file), new)
 
 
+def delete_record(root: Path, file: str) -> None:
+    with LOCK:
+        with_file(lambda: record_path(root, file).unlink(missing_ok=True))
+
+
 def unknown(old: dict, known: dict) -> dict:
     return {key: value for key, value in old.items() if key not in known}
 

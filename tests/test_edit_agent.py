@@ -9,7 +9,7 @@ from shell import agent_files, agent_list, agent_tools, agent_update, project_ag
 
 NEW = {"purpose": "推薦今天的點心", "personality": "你是一位海盜。\n客人問點心時，推薦一樣。"}
 SAVED = "已經存進專案，但是還沒更新到 Agent Builder："
-AGAIN = [{"text": "再試一次", "do": "send"}, {"text": "修改", "do": "edit"}]
+AGAIN = [{"text": "再試一次", "do": "send"}, {"text": "修改", "do": "edit"}, {"text": "刪除", "do": "delete"}]
 
 
 class Made:
