@@ -32,7 +32,7 @@ NAME_TRIES = 4             # the first name on the platform, and at most 3 other
 NO_ANSWER = (NetworkError, BadAnswerError)   # nobody knows if the platform did it
 
 MESSAGES = {
-    "not_logged_in": "還沒登入。請先打開右邊的「Agent 設定」登入。",
+    "not_logged_in": "還沒登入。請先打開右邊的「連線設定」登入。",
     "login_ended": "登入過期了。請再登入，再按一次。做好的部分會留著。",
     "busy": "正在處理另一個 agent。請等一下。",
     "fields_wrong": "有欄位要改。請看欄位下面的說明。",
@@ -178,7 +178,7 @@ class ProjectAgents:
         except agent_files.BrokenRecord as error:
             raise Stop("record_broken", str(error))
         except agent_list.BadList as error:
-            raise Stop("list_broken", f"agent 名單（agents.json）壞了：{error}。請打開「Agent 設定」。")
+            raise Stop("list_broken", f"agent 名單（agents.json）壞了：{error}。請打開「連線設定」。")
         except OSError as error:
             raise not_written(error)
 

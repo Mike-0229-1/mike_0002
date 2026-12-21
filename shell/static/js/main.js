@@ -1,5 +1,5 @@
 // Page head, resizable columns, stage auto-reload, bootstrap. Loads LAST.
-// The left menu has the student's pages and 我的工具; the agent settings live in the dock.
+// The left menu has the student's pages and 我的工具; the connection settings live in the dock.
 
 // --- pages: the student lists them in stage/pages.json, so a new page needs no change in shell/.
 // [{"title": "舞台", "file": "index.html", "icon": "home"}, {"title": "關於", "file": "about.html", "icon": "info"}]
@@ -231,7 +231,7 @@ async function boot(){
   document.body.classList.toggle("mock", !!STATUS.mock);
   reopenAgentWindow();
   loadSessions(true);   // F5 or a restart: open the newest Session again
-  // First run: open the agent settings. After a restart (only the password is gone)
+  // First run: open the connection settings. After a restart (only the password is gone)
   // loadStatus -> syncConn already shows the re-login card in the dock instead.
   if (connState() === "setup") openSettings();
 }

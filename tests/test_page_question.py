@@ -211,12 +211,12 @@ def test_an_empty_question_is_refused(platform, question):
 
 def test_a_question_without_a_login_is_refused(platform, monkeypatch):
     monkeypatch.setattr(server.STATE, "client", None)
-    assert error(ask()) == (401, "not_logged_in", "尚未登入，請打開右邊的「Agent 設定」登入。")
+    assert error(ask()) == (401, "not_logged_in", "尚未登入，請打開右邊的「連線設定」登入。")
     monkeypatch.setattr(server.STATE, "client", platform)
     assert ask().status_code == 200
 
 
-NO_LIST = (400, "no_list", "還沒有選 agent，請打開「Agent 設定」完成第 2 步。")
+NO_LIST = (400, "no_list", "還沒有選 agent，請打開「連線設定」完成第 2 步。")
 
 
 def test_a_question_without_a_chosen_app_is_refused(platform, monkeypatch):
