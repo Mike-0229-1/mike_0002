@@ -5,7 +5,7 @@ import json
 import pytest
 from window_project import FIELDS, folder, platform, project, row  # noqa: F401 (fixtures)
 
-from shell import agent_files, agent_list, agent_update, project_agents, server
+from shell import agent_files, agent_list, agent_tools, agent_update, project_agents, server
 
 NEW = {"purpose": "推薦今天的點心", "personality": "你是一位海盜。\n客人問點心時，推薦一樣。"}
 SAVED = "已經存進專案，但是還沒更新到 Agent Builder："
@@ -130,7 +130,7 @@ def test_a_space_without_a_model_stops_before_the_student_types(made, platform):
 def test_save_writes_the_file_and_updates_the_platform(made):
     old = made.path.read_bytes()
     result = made.save(**NEW)
-    assert made.is_updated(result) and result["notes"] == []
+    assert made.is_updated(result) and result["notes"] == [agent_tools.NO_VANS_MCP]
     assert made.puts() == [{"description": f"海盜店長：{NEW['purpose']}", "instruction": NEW["personality"]}]
     assert (made.project.root / ".vcstage" / "previous-agents" / made.path.name).read_bytes() == old
 
@@ -162,7 +162,7 @@ def test_save_with_nothing_new_sends_nothing(made):
 
 def test_the_student_sees_which_field_the_platform_changed_and_it_is_not_sent_again(made, platform):
     platform.store = lambda item: {**item, "instruction": item["instruction"][:5]} if "instruction" in item else item
-    assert made.save(**NEW)["notes"] == ["平台存的和你寫的不完全一樣：個性。"]
+    assert made.save(**NEW)["notes"] == ["平台存的和你寫的不完全一樣：個性。", agent_tools.NO_VANS_MCP]
     platform.sent.clear()
     assert made.save(**{**NEW, "purpose": "別的"})["ok"]
     assert made.puts() == [{"description": "海盜店長：別的"}]
@@ -331,7 +331,6 @@ def test_a_broken_record_stops_it(made):
 
 NOT_READY = {
     "another name": (lambda made: None, {"name": "海盜船長"}),
-    "other tools": (lambda made: None, {"tools": "vans-mcp 全部"}),
     "the file changed": (lambda made: made.write(personality="新的"), NEW),
     "the platform changed": (lambda made: made.agent.update(instruction="組員改的"), NEW),
     "the agent is gone": (lambda made: made.platform.agents.clear(), NEW),

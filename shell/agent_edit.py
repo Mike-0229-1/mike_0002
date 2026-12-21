@@ -10,6 +10,8 @@ from dataclasses import asdict
 
 from . import agent_files
 from .agent_files import Settings, same_text
+from .agent_tools import NEEDS_CONFIRMATION, needs_confirmation
+from .agent_tools_send import check_tools
 from .agent_update import (Mine, check_model, check_ready, find_mine, not_updated, platform_texts, read_platform,
                            same_texts, texts_now, update, was_changed)
 from .agent_work import Desk, Plan, Stop, not_ready_yet, settings_from, stops
@@ -28,7 +30,9 @@ def plan(desk: Desk, file: str | None) -> Plan:
     check_model(desk.client, mine.record["space_id"], agent)
     fields = asdict(mine.settings)
     unsent = mine.work is not None or any(not same_text(mine.record["sent"][key], text) for key, text in fields.items())
-    return Plan("edit", {"file": file, "name": mine.settings.name, "fields": fields, "unsent": unsent}, {"save": save},
+    notes = [NEEDS_CONFIRMATION] if needs_confirmation(agent.get("tools") or {}, mine.record["mcp_id"]) else []
+    return Plan("edit", {"file": file, "name": mine.settings.name, "fields": fields, "unsent": unsent, "notes": notes},
+                {"save": save},
                 do="edit", kind="update", place=desk.place, file=file, name=mine.settings.name,
                 seen={"file": mine.version, "agent_id": mine.record["agent_id"], "platform": texts_now(agent)})
 
@@ -46,8 +50,11 @@ def save(desk: Desk, plan: Plan, given: dict) -> dict:
     try:
         with stops(desk.client, space_id):
             agent = read_platform(desk.client, mine.record)
+            if settings.tools != mine.record["sent"]["tools"]:
+                check_tools(desk.client, space_id, settings.tools, mine.record["mcp_id"])
     except Stop as stop:
-        if stop.code == "not_ready_yet":   # the platform answered, and it has another agent or none
+        # The platform has another agent or none, or it cannot give vans-mcp 全部: the student can choose again.
+        if stop.code in ("not_ready_yet", "need_auth", "tools_unreachable"):
             raise
         late = stop   # no answer, or the login ended: the words still go into the file
     else:

@@ -13,13 +13,12 @@ from typing import Callable
 from . import agent_files
 from .agent_files import ALL_TOOLS, Place, same_text
 from .agent_steps import NO_ANSWER, Steps, is_refusal, platform_name
-from .agent_tools import (HEALTH_UNKNOWN, MY_TOOL_NAMES, NO_VANS_MCP, NOT_AUTHORIZED, NOT_OPEN, TOOLS_NOT_STORED,
-                          TOOLS_TAKEN_OUT, TOOLS_UNCLEAR, TOOLS_UNREACHABLE, find_vans_mcp, has_my_tools, lost_tools,
-                          with_my_tools)
+from .agent_tools import find_tools
+from .agent_tools_send import Sending, check_tools
 from .agent_work import (Desk, Plan, Stop, cannot_match, check_file_name, default_model, explain, no_such_file,
                          not_ready_yet, settings_from, success, write_agent)
 from .mitac import AuthError, MitacClient, MitacError, NetworkError, NotFoundError
-from .platform_errors import ADD_TOOLS, ATTACH, MAKE_AGENT
+from .platform_errors import ATTACH, MAKE_AGENT
 
 MODEL_WRITTEN = "平台要寫明模型，所以寫了現在的預設。老師以後換模型時，它不會跟著換。"
 FILE_CHANGED = "Agent 設定在中斷以後改過。平台上是改以前的內容，因為更新還沒做好。"
@@ -77,6 +76,8 @@ def make(desk: Desk, fields: dict, space_id: int | None = None) -> dict:
     desk.check_name(agents, settings.name)
     if agents is None:   # before the file: with a wrong Space the student can still choose another one
         default_model(client, space_id)
+    if settings.tools == ALL_TOOLS:   # also before the file: the student can still choose 我的工具
+        check_tools(client, space_id, settings.tools)
     file = agent_files.create(desk.root, settings)
     work = {"kind": "make", "file": file, "space_id": space_id, "platform_name": platform_name(file),
             "sent": asdict(settings), "mcp_id": None, "tool_names": [], "agent_id": None, "app_id": None}
@@ -100,8 +101,6 @@ def resume(desk: Desk, file: str) -> dict:
     if not work.get("agent_asked"):   # the platform has nothing yet, so the file of now counts
         if now:
             work["sent"] = asdict(now)
-        if work["sent"]["tools"] == ALL_TOOLS:
-            raise not_ready_yet(f"「{ALL_TOOLS}」")
         desk.check_name(agents, work["sent"]["name"], file)
     desk.tell(name=work["sent"]["name"])
     result = send(desk, work)
@@ -155,31 +154,27 @@ class Making(Steps):
         self._sent: dict = work["sent"]
         super().__init__(place, client, work, sleep, f"{self._sent['name']}：{self._sent['purpose']}")
         self._notes: list[str] = []
-        self._details: dict | None = None   # why the tools are not there, from the platform
 
     def run(self) -> dict:
         self._model = default_model(self._client, self._space)
-        mcp_id, reason = self._find_tools()
+        choice = self._sent["tools"]
+        look = find_tools if self._work.get("agent_asked") else check_tools
+        found = look(self._client, self._space, choice, self._work.get("mcp_id"))
         if "tools_before" not in self._work:   # else it says which vans-mcp this work sent to the agent
-            self._save(mcp_id=mcp_id, tool_names=MY_TOOL_NAMES if mcp_id is not None else [])
+            self._save(mcp_id=found.mcp_id, tool_names=list(found.names))
         self._make_agent()
         self._make_app()
         self._attach()
         agent = self._read_agent()
         self._compare(agent)
-        if self._sent_tools_before(agent):   # look at them, also when the tool list cannot be read now
-            mcp_id, reason, self._details = self._work["mcp_id"], None, None
-        connected = mcp_id is not None and self._add_tools(agent, mcp_id)
-        if reason:
-            self._notes.append(reason)
+        tools = Sending(self._client, self._space, agent["id"], self._work, self._save).run(
+            agent.get("tools") or {}, choice, found, was_healthy=True)   # the platform just attached it
+        self._notes += tools.notes
         if self._work.get("model_written"):
             self._notes.append(MODEL_WRITTEN)
-        # TOOLS_UNCLEAR: a person connected vans-mcp on the platform, so nothing waits.
-        waiting = not connected and TOOLS_UNCLEAR not in self._notes
-        record = self._record(agent, mcp_id if connected else None, waiting)
+        record = self._record(agent, tools.fields)
         write_agent(self._client, self._place, self._work["file"], record)
-        result = success(self._work["file"], record, self._notes)
-        return {**result, "details": self._details} if self._details else result
+        return success(self._work["file"], record, self._notes, tools.details)
 
     # --- the agent and the App
 
@@ -276,96 +271,14 @@ class Making(Steps):
         if different:
             self._notes.append(f"平台存的和你寫的不完全一樣：{'、'.join(different)}。")
 
-    # --- the tools (section 6.4). A problem here is a note: the agent can chat already
-
-    def _find_tools(self) -> tuple[int | None, str | None]:
-        """The vans-mcp to connect, or why there is none. Only when this account can use 我的工具 now."""
-        try:
-            mcp_id = find_vans_mcp(self._client, self._space, self._work.get("mcp_id"))
-            if mcp_id is None:
-                return None, NO_VANS_MCP
-            names = self._client.list_mcp_tools(self._space, mcp_id)
-        except AuthError:
-            raise
-        except MitacError as error:
-            if error.status == 428:
-                return None, NOT_AUTHORIZED
-            self._details = error.details
-            return None, TOOLS_UNREACHABLE
-        return (mcp_id, None) if set(MY_TOOL_NAMES) <= set(names) else (None, NOT_OPEN)
-
-    def _sent_tools_before(self, agent: dict) -> bool:
-        """Did an earlier try of this work send 我的工具, and are they still in the agent or did they break it?"""
-        return "tools_before" in self._work and (
-            bool(self._work.get("tools_refused")) or has_my_tools(agent.get("tools") or {}, self._work["mcp_id"]))
-
-    def _add_tools(self, agent: dict, mcp_id: int) -> bool:
-        """Connect 我的工具. True when the agent has it."""
-        before = agent.get("tools") or {}
-        if self._work.get("tools_refused"):   # an earlier try broke the agent
-            return self._take_out(mcp_id, before)
-        merged = with_my_tools(before, mcp_id)
-        if merged is None:
-            self._notes.append(TOOLS_UNCLEAR)
-            return False
-        if merged != before:
-            is_new = not any(entry.get("mcp_id") == mcp_id for entry in before.get("mcps") or [])
-            self._save(mcp_id=mcp_id, tool_names=MY_TOOL_NAMES, tools_before=before, made_mcp_entry=is_new)
-            problem = self._put_tools(merged)
-            after = self._read_tools()
-            lost = lost_tools(before, after)
-            if lost:
-                self._put_tools(before)
-                after = self._read_tools()
-                still = lost_tools(before, after)
-                self._notes.append(f"接上工具時，平台少了它原來的工具：{'、'.join(lost)}。" + (
-                    f"現在還少：{'、'.join(still)}。請到 Agent Builder 加回去。" if still else "VCStage 已經放回去了。"))
-            if not has_my_tools(after, mcp_id):
-                self._details = problem.details if problem else None
-                self._notes.append(TOOLS_UNREACHABLE if problem else TOOLS_NOT_STORED)
-                return False
-        try:
-            if self._client.agent_is_healthy(self._space, self._work["agent_id"]):
-                return True
-        except AuthError:
-            raise
-        except MitacError:
-            self._notes.append(HEALTH_UNKNOWN)
-            return True
-        self._save(tools_refused=True)
-        return self._take_out(mcp_id, merged)
-
-    def _take_out(self, mcp_id: int, now: dict) -> bool:
-        """Put back the tools from before 我的工具, because with it the agent cannot chat. It gives False."""
-        if has_my_tools(now, mcp_id):
-            self._put_tools(self._work.get("tools_before") or {})
-            if has_my_tools(self._read_tools(), mcp_id):
-                raise Stop("tools_stuck")
-        self._notes.append(TOOLS_TAKEN_OUT)
-        return False
-
-    def _read_tools(self) -> dict:
-        return self._read_agent(step=ADD_TOOLS).get("tools") or {}
-
-    def _put_tools(self, tools: dict) -> MitacError | None:
-        """Send all the tools. It gives the error: the caller reads the agent to see what the platform did."""
-        try:   # mcps is always there: a PUT with no list could change nothing
-            self._client.update_agent(self._space, self._work["agent_id"], ADD_TOOLS, tools={"mcps": [], **tools})
-        except AuthError:
-            raise
-        except MitacError as error:
-            return error
-        return None
-
     # --- the files of the project
 
-    def _record(self, agent: dict, mcp_id: int | None, waiting: bool) -> dict:
+    def _record(self, agent: dict, tools: dict) -> dict:
         work = self._work
         return {
             "version": agent_files.RECORD_VERSION, "space_id": self._space, "agent_id": work["agent_id"],
             "platform_name": work["platform_name"], "app_id": work["app_id"], "sent": self._sent,
             **({"app_name": work["app_name"]} if work["app_name"] != work["platform_name"] else {}),
             "platform": {"description": agent["description"], "instruction": agent["instruction"]},
-            "mcp_id": mcp_id, "tool_names": MY_TOOL_NAMES if mcp_id is not None else [],
-            "made_mcp_entry": mcp_id is not None and bool(work.get("made_mcp_entry")), "tools_waiting": waiting,
+            **tools,
         }

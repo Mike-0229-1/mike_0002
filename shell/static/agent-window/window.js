@@ -132,7 +132,7 @@ async function goOn(){
   const plan = await askPlan("send", file);
   if (!plan.ok) return finish(plan);
   PLAN = plan;
-  if (plan.window === "continue") return send({choice: "go_on"});   // the student just pressed the same button
+  if (["continue", "connect"].includes(plan.window)) return send({choice: "go_on"});   // the student just pressed the same button
   working = false;
   current = WINDOWS[plan.window];
   openWindow(kept());

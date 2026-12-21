@@ -32,7 +32,8 @@ body{background:rgba(0,0,0,.42);padding:20px;overflow-y:auto}   /* VCStage stays
 .tool{display:flex;gap:8px;align-items:flex-start;padding:2px 0;font-size:13.5px}
 .tool input{margin-top:4px;accent-color:var(--accent)}
 .tool small{display:block;font-size:12px;color:var(--ink2)}
-.tool.off{color:var(--ink2)}
+.win .careful{background:var(--warn-soft);color:var(--ink);border-radius:8px;padding:7px 11px}
+.win .careful[hidden]{display:none}
 
 /* the list of agents (choose.js) */
 .win .find{margin-top:14px}

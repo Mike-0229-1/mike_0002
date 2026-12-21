@@ -5,8 +5,9 @@
     agent_make.py     建立 and 繼續
     agent_edit.py     修改, and 儲存
     agent_update.py   更新 the agent on the platform, and 再試一次
+    agent_connect.py  接上工具
     agent_send.py     which of them the button of a row starts, from the state of the agent
-    agent_tools.py    the tools of an agent
+    agent_tools.py    the rules for the tools of an agent. agent_tools_send.py sends them
     agent_link.py     接上: a name of a page gets an agent of the Space. Also 是同一個, and the rules of the command use
     agent_ready.py    準備好: an agent of the Space that cannot chat yet gets its App
 
@@ -24,7 +25,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from . import agent_edit, agent_link, agent_make, agent_send
+from . import agent_edit, agent_link, agent_make, agent_send, my_tools
 from .agent_work import Asked, Desk, Plan, Stop, not_ready_yet, stops
 from .mitac import MitacClient
 from .page_agents import Found
@@ -75,7 +76,12 @@ class ProjectAgents:
         except Stop as stop:
             return stop.result(None)
         return {"ok": True, "do": do, "plan_id": self._remember(plan), "window": plan.window, "kind": plan.kind,
-                **plan.show}
+                "my_tool": self._example_tool(), **plan.show}
+
+    def _example_tool(self) -> str | None:
+        """The Chinese name of the first tool of this project, for the text of 我的工具 in the form."""
+        return next((tool.title for tool in my_tools.find_tools(self._root)
+                     if not tool.broken and tool.title != tool.tool_name), None)
 
     def answer(self, plan_id: str, choice: str, given: dict) -> dict:
         """The button that the student pressed in the window of this plan. given: fields, space_id, agent_id and app_id."""
