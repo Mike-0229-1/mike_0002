@@ -229,6 +229,7 @@ async function boot(){
   await loadStatus();
   if (!STATUS){ syncConn(); return; }   // the chip says "連不到本機程式" or "不能在這台電腦聊天"
   document.body.classList.toggle("mock", !!STATUS.mock);
+  reopenAgentWindow();
   loadSessions(true);   // F5 or a restart: open the newest Session again
   // First run: open the agent settings. After a restart (only the password is gone)
   // loadStatus -> syncConn already shows the re-login card in the dock instead.

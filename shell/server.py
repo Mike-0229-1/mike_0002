@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import json
 import os
+import shutil
 import sys
 import threading
 import webbrowser
@@ -26,12 +27,13 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import (agent_files, agent_list, chat_partner, db, my_tools, my_tools_page, page_question,
+from . import (agent_files, agent_list, agent_window, chat_partner, db, my_tools, my_tools_page, page_question,
                page_question_cleanup, project_agents_list)
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .my_tool_calls import MyToolCalls
 from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError, WaitingPage
+from .project_agents import ProjectAgents
 from .stage_version import QuestionHold, StageVersion
 from .this_computer import ThisComputerOnly
 from .tool_connection import ToolConnection
@@ -50,8 +52,8 @@ MOCK = os.getenv("MITAC_MOCK") == "1"  # 模擬模式
 
 def make_client(base_url: str):
     if MOCK:  # 模擬模式
-        from .mock import MockClient
-        return MockClient(base_url)
+        from . import mock
+        return mock.MockClient(base_url, mock.AGENTS, project_space())
     return MitacClient(base_url)
 
 
@@ -69,6 +71,9 @@ class State:
     stopped_reply: str | None = None   # a 停止 that came before its reply stream started
     tools_page: my_tools_page.PagePort | None = None   # the 我的工具 page (docs/adr/0009)
     tools_page_problem: str = "「我的工具」的畫面沒有啟動。"   # what the menu shows when there is no tools_page
+    agents: ProjectAgents | None = None   # 建立 and 繼續 (docs/adr/0010)
+    agent_window: agent_window.WindowPort | None = None   # the 確認視窗
+    agent_window_problem: str = "「建立 agent」的視窗沒有啟動。"   # what step 2 shows when there is no agent_window
 
 
 STATE = State()
@@ -81,9 +86,11 @@ def env(name: str) -> str:
 
 
 def save_env(**values) -> None:
-    ENV_FILE.touch(exist_ok=True)
+    if not MOCK:   # 模擬模式: only in the memory, so the real address and Email stay in the file
+        ENV_FILE.touch(exist_ok=True)
     for key, value in values.items():
-        set_key(str(ENV_FILE), key, str(value), quote_mode="never")
+        if not MOCK:
+            set_key(str(ENV_FILE), key, str(value), quote_mode="never")
         os.environ[key] = str(value)
 
 
@@ -150,6 +157,14 @@ def require_space() -> int:
     if not space:
         raise HTTPException(400, "還沒有選 Space，請打開「Agent 設定」完成第 2 步。")
     return int(space)
+
+
+def project_space() -> int | None:
+    """模擬模式: the Space of the project, or None."""
+    try:
+        return require_space()
+    except (HTTPException, ValueError):
+        return None
 
 
 def read_agents() -> dict | None:
@@ -506,9 +521,10 @@ def made_agents(old: dict, space_id: int, rebuild: bool) -> list[dict]:
     """The entries of the agent 名單 that 儲存 must not change. After 重新建立名單 they come from the 建立記錄."""
     if not old and not rebuild:
         return []
-    records = agent_files.read_records(ROOT)
+    root = AGENTS_FILE.parent
+    records = agent_files.read_records(root)
     if old:
-        found = agent_files.made_here(ROOT, old)
+        found = agent_files.made_here(root, old)
     else:
         found = {file: agent_files.list_entry(record) for file, record in records.items()
                  if isinstance(record, dict) and record["space_id"] == space_id}
@@ -558,10 +574,11 @@ def missing_app_state(client, space: int, app_id: int) -> str:
 
 
 # --- the agents of this project, and the 聊天對象 (docs/design/make-agent.md, sections 3, 4.3 and 11.5)
-# These entries change nothing on the platform.
+# These entries change nothing on the platform. 建立 and 繼續 are only on the port of the 確認視窗 (agent_window.py).
 @app.get("/api/project-agents")
 def project_agents():
-    """The list in step 2, from the files only. error: why agents.json cannot be used, or None."""
+    """The list in step 2, from the files only. error: why agents.json cannot be used, or None.
+    window: the address of the 確認視窗, or the problem that stopped it. made: the last agent that it made, for 和它聊."""
     return list_of_agents(lambda place, found: {"agents": project_agents_list.from_files(place, found), "note": None})
 
 
@@ -571,21 +588,55 @@ def check_project_agents():
     c = require_client()
 
     def checked(place: agent_files.Place, found: dict | None) -> dict:
-        if found is None or MOCK:   # the platform of 模擬模式 has no agents
+        if found is None:
             return {"agents": project_agents_list.from_files(place, found), "note": None}
         return call(project_agents_list.with_platform, c, place, found, missing_app_state)
     return list_of_agents(checked)
 
 
 def list_of_agents(read) -> dict:
+    last = STATE.agents and STATE.agents.work()["last"] or {}
+    window = {"url": STATE.agent_window.url if STATE.agent_window else None,
+              "problem": None if STATE.agent_window else STATE.agent_window_problem,
+              "made": {"name": last["name"], "app_id": last["app_id"]} if last.get("ok") else None}
     try:
         found = read_agents()
     except HTTPException as e:
-        return {"agents": [], "note": None, "error": e.detail}
+        return {"agents": [], "note": None, "details": None, "error": e.detail, "window": window}
     try:
-        return {**read(this_place(), found), "error": None}
+        answer = {"details": None, **read(this_place(), found), "error": None, "window": window}
     except OSError as e:
         raise HTTPException(500, f"讀不到 .vcstage/made-agents.json（{e.strerror}）。請關掉正在使用它的程式，再試一次。")
+    for agent in answer["agents"]:   # why the last work with this agent stopped, also after the window is closed
+        if agent["file"] is not None and agent["file"] == last.get("file"):
+            agent["details"] = agent["details"] or last.get("details")
+            if agent["can_continue"] and not last["ok"]:
+                agent["notes"].append(last["message"])
+    return answer
+
+
+def forget_login(client) -> None:
+    """The platform does not accept this login any more. The student can have a new one by now."""
+    if STATE.client is client:
+        STATE.client, STATE.chat_session = None, None
+
+
+def start_agent_window(stage_port: int):
+    """Open the 確認視窗 (docs/adr/0010). When it cannot start, step 2 says why; the stage opens anyway."""
+    STATE.agents = agents = ProjectAgents(
+        AGENTS_FILE.parent, client=lambda: STATE.client,
+        old_project=lambda: bool(env("MITAC_SPACE_ID") and env("MITAC_APP_ID")), login_ended=forget_login)
+    STATE.agent_window = None
+    try:
+        STATE.agent_window = agent_window.start(AGENTS_FILE.parent, stage_port, agent_window.AgentWork(
+            plan=agents.plan, make=agents.make, resume=agents.resume, work=agents.work))
+    except agent_window.AlreadyOpen as error:
+        STATE.agent_window_problem = str(error)
+    except Exception as error:
+        STATE.agent_window_problem = f"「建立 agent」的視窗沒有啟動：{error}"
+    if STATE.agent_window is None:
+        print(f"\n  {STATE.agent_window_problem}\n  舞台和對話照常能用。")
+    return STATE.agent_window
 
 
 @app.get("/api/chat/partner")
@@ -1066,6 +1117,7 @@ def start_tools_page(stage_port: int, connection: ToolConnection):
 
 
 def main() -> None:
+    global AGENTS_FILE
     parser = argparse.ArgumentParser(description="VCStage：Agent Builder 學生專案")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -1076,9 +1128,13 @@ def main() -> None:
     if args.reset_db:
         reset_database()
         return
+    if MOCK:   # 模擬模式: a copy of the files of the agents, so the project does not change
+        from . import mock
+        AGENTS_FILE = mock.copy_agents(ROOT) / "agents.json"
     tool_port, problem = start_tool_port()
     connection = ToolConnection(tool_port, problem, why_no_connection_test, ask_for_connection_test)
-    ports = [port for port in (tool_port, start_tools_page(args.port, connection)) if port is not None]
+    ports = [port for port in (tool_port, start_tools_page(args.port, connection), start_agent_window(args.port))
+             if port is not None]
     url = f"http://127.0.0.1:{args.port}/"
     print(f"\n  打開瀏覽器：{url}" + ("   （模擬模式）" if MOCK else "") + "\n  按 Ctrl+C 結束\n")
     if not args.no_browser:
@@ -1089,6 +1145,8 @@ def main() -> None:
     finally:
         for port in ports:
             port.stop()
+        if MOCK:   # 模擬模式
+            shutil.rmtree(AGENTS_FILE.parent, ignore_errors=True)
 
 
 if __name__ == "__main__":

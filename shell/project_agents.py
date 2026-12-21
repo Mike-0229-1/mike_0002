@@ -579,11 +579,9 @@ class Making:
     def _find_tools(self) -> tuple[int | None, str | None]:
         """The vans-mcp to connect, or why there is none. Only when this account can use 我的工具 now."""
         try:
-            numbers = sorted(server["id"] for server in self._client.list_mcp_servers(self._space)
-                             if host_of(server.get("url")) == VANS_MCP_HOST)
-            if not numbers:
+            mcp_id = find_vans_mcp(self._client, self._space, self._work.get("mcp_id"))
+            if mcp_id is None:
                 return None, NO_VANS_MCP
-            mcp_id = numbers[0] if len(numbers) == 1 else self._choose_mcp(numbers)
             names = self._client.list_mcp_tools(self._space, mcp_id)
         except AuthError:
             raise
@@ -593,13 +591,6 @@ class Making:
             self._details = error.details
             return None, TOOLS_UNREACHABLE
         return (mcp_id, None) if set(MY_TOOL_NAMES) <= set(names) else (None, NOT_OPEN)
-
-    def _choose_mcp(self, numbers: list[int]) -> int:
-        if self._work.get("mcp_id") in numbers:
-            return self._work["mcp_id"]
-        items = self._client.list_connectable(self._space).get("mcp") or []
-        connected = {item.get("server_id") for item in items if isinstance(item, dict) and item.get("connected")}
-        return next((number for number in numbers if number in connected), numbers[0])
 
     def _add_tools(self, agent: dict, mcp_id: int) -> bool:
         """Connect 我的工具. True when the agent has it."""
@@ -729,6 +720,20 @@ def host_of(url) -> str | None:
         return urlsplit(url).hostname if isinstance(url, str) else None
     except ValueError:
         return None
+
+
+def find_vans_mcp(client: MitacClient, space_id: int, used: int | None = None) -> int | None:
+    """The vans-mcp of the Space, or None. Of several: the used one, then one that this account authorized, then the
+    lowest number (section 6.4)."""
+    numbers = sorted(server["id"] for server in client.list_mcp_servers(space_id)
+                     if host_of(server.get("url")) == VANS_MCP_HOST)
+    if not numbers or used in numbers:
+        return used if numbers else None
+    if len(numbers) == 1:
+        return numbers[0]
+    items = client.list_connectable(space_id).get("mcp") or []
+    connected = {item.get("server_id") for item in items if isinstance(item, dict) and item.get("connected")}
+    return next((number for number in numbers if number in connected), numbers[0])
 
 
 def with_my_tools(tools: dict, mcp_id: int) -> dict | None:

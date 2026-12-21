@@ -1,20 +1,27 @@
 """模擬模式（MITAC_MOCK=1）。不連學校伺服器，用假資料試用介面。
 
 這個檔案和 server.py 裡標了「模擬模式」的幾行可以整段刪掉，不影響正式功能。
-MockClient 的方法和 mitac.MitacClient 一樣。
+MockClient 的方法和 mitac.MitacClient 一樣。建立的 agent 只在記憶體，重新啟動就不見了。
+agent 的檔案（agents/、agents.json、.vcstage/）用 copy_agents() 的複本，所以專案的檔案不會變
+（docs/design/make-agent.md 第 12 節）。
 """
 
 from __future__ import annotations
 
+import copy
+import shutil
+import tempfile
 import threading
 import time
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Iterator
 
 from shell import db
-from shell.mitac import (AUTH_KINDS, ForbiddenError, NotFoundError, ReplyStream, chat_history, delta_item,
+from shell.mitac import (AUTH_KINDS, ForbiddenError, MitacError, NotFoundError, ReplyStream, chat_history, delta_item,
                          message_parts, session_list, thinking_item, tool_item)
+from shell.project_agents import MY_TOOL_NAMES, VANS_MCP_HOST
 from shell.tool_connection import LIST_TOOL, QUESTION
 
 STEP_SECONDS = 0.05   # 模擬回覆每一段之間的等待
@@ -31,11 +38,50 @@ PRACTICE_REPLY = (   # 第二個 App 的回覆不同，才看得出是誰在回�
     "嗨，我是練習用 Agent（現在是模擬模式）。"
     "我也在 app.db 的 notes 資料表加了一筆資料。"
 )
+FIRST_NUMBER = 1000   # 建立的 agent 和 App 從這裡開始，不會和上面的假 App 相同
+
+
+def copy_agents(root: Path) -> Path:
+    """一個暫存資料夾，裡面有這個專案的 agents/ 和 agents.json。用完要刪掉。"""
+    folder = Path(tempfile.mkdtemp(prefix="vcstage-mock-"))
+    if (root / "agents").is_dir():
+        shutil.copytree(root / "agents", folder / "agents")
+    if (root / "agents.json").is_file():
+        shutil.copy2(root / "agents.json", folder / "agents.json")
+    return folder
+
+
+class MockAgents:
+    """假的平台上，在這裡建立的 agent 和 App。再登入一次時還在。"""
+
+    def __init__(self):
+        self.agents: dict[int, dict] = {}   # 每一個都有 "space"
+        self.apps: dict[int, dict] = {}
+        self._lock = threading.Lock()
+
+    def add(self, items: dict[int, dict], new: dict) -> int:
+        with self._lock:
+            number = FIRST_NUMBER + len(self.agents) + len(self.apps)
+            items[number] = {**new, "id": number}
+            return number
+
+    @staticmethod
+    def find(items: dict[int, dict], space_id: int, number: int) -> dict:
+        item = items.get(number)
+        if item is None or item["space"] != space_id:
+            raise NotFoundError("找不到（404）。", status=404)
+        return copy.deepcopy(item)
+
+
+AGENTS = MockAgents()
 
 
 class MockClient:
-    def __init__(self, base_url: str):
+    def __init__(self, base_url: str, made: MockAgents | None = None, project_space: int | None = None):
+        """project_space：專案的名單裡的 Space。它也在假的平台上，所以已經有名單的專案也可以試。"""
         self.base = base_url.rstrip("/") or "http://mock.local"
+        self.made, self.project_space = made or MockAgents(), project_space
+        self.email: str | None = None
         self.token: str | None = None
         self.user_id: str | None = None
         # 假的 Session，形狀和平台的一樣：{id: {"id", "sessionName", "lastUpdateTime", "events", "app"}}
@@ -43,7 +89,7 @@ class MockClient:
         self.revoked: set[tuple[str, int]] = set()   # 撤銷過的授權：(組名, id)
 
     def login(self, email: str, password: str) -> str:
-        self.token, self.user_id = "mock-token", "mock-user"
+        self.email, self.token, self.user_id = email, "mock-token", "mock-user"
         return self.user_id
 
     def check_connection(self, space_id: int, app_id: int) -> str:
@@ -62,13 +108,73 @@ class MockClient:
             raise NotFoundError("找不到（404）。")
 
     def list_spaces(self) -> list[dict]:
-        return [{"id": 1, "name": "模擬班級 Space"}, {"id": 2, "name": "模擬社團 Space"}]
+        spaces = [{"id": 1, "name": "模擬班級 Space"}, {"id": 2, "name": "模擬社團 Space"}]
+        if self.project_space not in (None, 1, 2):
+            spaces.append({"id": self.project_space, "name": "這個專案的 Space（模擬）"})
+        return spaces
 
-    def list_apps(self, space_id: int) -> list[dict]:
+    def _check_space(self, space_id: int) -> None:
         if space_id not in [space["id"] for space in self.list_spaces()]:
-            raise ForbiddenError("沒有權限（403）。")
-        return [{"id": 10 + space_id, "name": f"我的 Agent（Space {space_id}）"},
-                {"id": 20 + space_id, "name": "練習用 Agent"}]
+            raise ForbiddenError("沒有權限（403）。", status=403)
+
+    def list_apps(self, space_id: int, agent_id: int | None = None, name: str | None = None,
+                  step: str = "") -> list[dict]:
+        self._check_space(space_id)
+        apps = [{"id": 10 + space_id, "name": f"我的 Agent（Space {space_id}）"},
+                {"id": 20 + space_id, "name": "練習用 Agent"},
+                *(app for app in self.made.apps.values() if app["space"] == space_id)]
+        return [app for app in apps if name in (None, app["name"]) and agent_id in (None, app.get("parent_agent_id"))]
+
+    # --- 建立 agent（shell/project_agents.py 用的那幾個）
+    def get_space(self, space_id: int, step: str = "") -> dict:
+        self._check_space(space_id)
+        return {"id": space_id, "default_llm_provider_id": 1, "default_llm_model_name": "mock-model"}
+
+    def list_agents(self, space_id: int, name: str | None = None, step: str = "") -> list[dict]:
+        self._check_space(space_id)
+        return [{"id": agent["id"], "name": agent["name"], "description": agent["description"]}
+                for agent in self.made.agents.values() if agent["space"] == space_id and name in (None, agent["name"])]
+
+    def get_agent(self, space_id: int, agent_id: int, step: str = "") -> dict:
+        return self.made.find(self.made.agents, space_id, agent_id)
+
+    def create_agent(self, space_id: int, name: str, description: str, instruction: str,
+                     provider_id: int | None = None, model_name: str | None = None, step: str = "") -> int:
+        self._check_space(space_id)
+        return self.made.add(self.made.agents, {"space": space_id, "type": "llm", "name": name,
+                                                "description": description, "instruction": instruction})
+
+    def update_agent(self, space_id: int, agent_id: int, step: str = "", **fields) -> None:
+        self.get_agent(space_id, agent_id)
+        self.made.agents[agent_id].update(copy.deepcopy(fields))
+
+    def agent_is_healthy(self, space_id: int, agent_id: int, step: str = "") -> bool:
+        self.get_agent(space_id, agent_id)
+        return True
+
+    def get_app(self, space_id: int, app_id: int, step: str = "") -> dict:
+        return self.made.find(self.made.apps, space_id, app_id)
+
+    def parent_agent(self, space_id: int, app_id: int, step: str = "") -> dict:
+        return self.get_agent(space_id, self.get_app(space_id, app_id).get("parent_agent_id"))
+
+    def create_app(self, space_id: int, name: str, description: str, step: str = "") -> int:
+        self._check_space(space_id)
+        return self.made.add(self.made.apps, {"space": space_id, "name": name, "description": description})
+
+    def attach_agent(self, space_id: int, app_id: int, agent_id: int, step: str = "") -> None:
+        self.get_app(space_id, app_id), self.get_agent(space_id, agent_id)
+        self.made.apps[app_id]["parent_agent_id"] = agent_id
+
+    def list_mcp_servers(self, space_id: int, step: str = "") -> list[dict]:
+        self._check_space(space_id)
+        return [{"id": 3, "mcp_name": "vans-mcp（模擬）", "url": f"https://{VANS_MCP_HOST}/mcp"},
+                {"id": 4, "mcp_name": "stage-files（模擬）", "url": "http://mock.local/mcp"}]
+
+    def list_mcp_tools(self, space_id: int, mcp_id: int, step: str = "") -> list[str]:
+        if not self._connected(space_id, "mcp", mcp_id):
+            raise MitacError("還沒有授權。", status=428)
+        return list(MY_TOOL_NAMES)
 
     def list_connectable(self, space_id: int) -> dict:
         data = {"w1": [{"server_id": 5, "server_name": "Google Calendar API（模擬）", "connected": False}],
@@ -118,27 +224,32 @@ class MockClient:
     def run_sse(self, space_id: int, app_id: int, session_id: str, text: str,
                 after_stop: bool = False) -> ReplyStream:
         stopped = threading.Event()   # close() sets it, so a wait ends at once
+        agent = self.made.agents.get(self.made.apps.get(app_id, {}).get("parent_agent_id"))
         s = self._session(space_id, app_id, session_id)
         reply = PRACTICE_REPLY if app_id == 20 + space_id else CANNED_REPLY
-        return ReplyStream(self._reply(s, reply, text, stopped, after_stop), stopped.set)
+        if agent:
+            reply = f"你好！我是「{agent['description'].split('：')[0]}」（現在是模擬模式，所以我只會說這一句）。"
+        return ReplyStream(self._reply(s, reply, text, stopped, after_stop, adds_note=agent is None), stopped.set)
 
     def _reply(self, s: dict | None, reply: str, text: str, stopped: threading.Event,
-               after_stop: bool) -> Iterator[dict]:
+               after_stop: bool, adds_note: bool) -> Iterator[dict]:
         if text == QUESTION:   # 「測試連線」：只看清單，不新增筆記。模擬模式沒有 VansPod，所以不會接通
             yield tool_item(LIST_TOOL)
             yield delta_item("好")
             return
-        # agent 動態：先思考，再用「我的工具」新增筆記，再思考，然後才回覆文字
+        # agent 動態：先思考，再用「我的工具」新增筆記，再思考，然後才回覆文字。
+        # 這裡建立的 agent 不新增筆記：試著建立 agent 時，專案的檔案一個都不變。
         yield thinking_item()
         if stopped.wait(STEP_SECONDS * THINK_STEPS):
             return
-        yield tool_item(MOCK_TOOL, MOCK_TOOL_NAME)
-        add_note(text)  # 不執行 tools/add_note.py，直接新增一筆 note
-        if stopped.wait(STEP_SECONDS * THINK_STEPS):
-            return
-        yield thinking_item()
-        if stopped.wait(STEP_SECONDS * THINK_STEPS):
-            return
+        if adds_note:
+            yield tool_item(MOCK_TOOL, MOCK_TOOL_NAME)
+            add_note(text)  # 不執行 tools/add_note.py，直接新增一筆 note
+            if stopped.wait(STEP_SECONDS * THINK_STEPS):
+                return
+            yield thinking_item()
+            if stopped.wait(STEP_SECONDS * THINK_STEPS):
+                return
         for i in range(0, len(reply), 3):
             if stopped.wait(STEP_SECONDS):
                 return   # 停止的回覆不存進 Session

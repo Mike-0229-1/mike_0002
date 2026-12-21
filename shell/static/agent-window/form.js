@@ -57,8 +57,8 @@ function makeForm(spaces, typed, onType){
     fields: () => ({name: name.value, purpose: purpose.value.replace(/\s*\n\s*/g, " "),   // a paste can have more lines
                     personality: personality.value, tools: "我的工具"}),
     space: () => spaces.length === 1 ? spaces[0].id : boxes.space && boxes.space.value ? Number(boxes.space.value) : null,
-    lock(on){ for (const box of element.querySelectorAll("input, textarea, select"))
-      box.disabled = on || (box.type === "radio" && !box.checked); },   // only 我的工具 can be chosen
+    // The radios stay as they are: only 我的工具 can be chosen, and a disabled one does not show that it is chosen.
+    lock(on){ for (const box of element.querySelectorAll("input[type=text], textarea, select")) box.disabled = on; },
     // Show the text under each wrong field, and give the first of them.
     show(problems){
       for (const key of Object.keys(notes)) problem(key, problems[key] || "");

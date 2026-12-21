@@ -1,9 +1,11 @@
 // The 確認視窗. The address says what to do and to which agent: #do=create, or #do=send&file=agent_k3f9.
+// In 模擬模式 it also has &mock=1: the window then says that nothing is real.
 // Each text of the platform or of a file is only text: use el() of tools/dom.js, never innerHTML.
 
 const WIN = document.getElementById("win");
 const asked = new URLSearchParams(location.hash.slice(1));
 const DO = asked.get("do") || "", FILE = asked.get("file");
+const MOCK = asked.has("mock");
 const KEEP = "agent-window";   // what the student sent, for F5. It goes away when the window closes
 const LOST = "lost";           // the code when VCStage itself did not answer
 
@@ -33,7 +35,8 @@ function show(title, parts, buttons, {hint = "", focus = null, role = "dialog"} 
   WIN.setAttribute("role", role);
   WIN.classList.toggle("wide", !!form && parts.includes(form.element));
   const tiny = el("p", {id: "hint", role: "status"}, hint);
-  WIN.replaceChildren(el("h1", {id: "title"}, title), ...parts, el("div", {class: "foot"}, tiny, ...buttons));
+  const mock = MOCK ? [el("p", {class: "mock"}, "模擬模式：不會真的建立，也不會改檔案。")] : [];
+  WIN.replaceChildren(el("h1", {id: "title"}, title), ...mock, ...parts, el("div", {class: "foot"}, tiny, ...buttons));
   (focus || WIN).focus();
 }
 
@@ -135,9 +138,9 @@ function finish(result){
 
 function showDone(result){
   const close = button("關閉", () => leave());
-  show(`「${name}」建好了，現在可以找它。`, (result.notes || []).map(note => el("p", {}, note)),
+  show(`「${name}」建好了，現在可以找它。`, [...(result.notes || []).map(note => el("p", {}, note)), ...details(result.details)],
        [close, button("和它聊", () => leave("chat"), true)],
-       {hint: "請把 agents/ 和 agents.json 一起 commit。", focus: close});
+       {hint: MOCK ? "模擬完成，沒有真的建立。" : "請把 agents/ 和 agents.json 一起 commit。", focus: close});
 }
 
 // The Agent 設定 is written, or it was 繼續: the words cannot change here, and 再試一次 goes on with the same file.

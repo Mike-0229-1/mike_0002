@@ -1,0 +1,67 @@
+// The 確認視窗 on top of VCStage (docs/adr/0010, docs/design/make-agent.md, section 4.4): a frame of its own port.
+// The window makes the agent. This file only opens and closes it, and shows the result in the list and in the chat.
+
+let AGENT_WINDOW = null;             // the open frame; null = closed
+const WINDOW_OPEN = "agent-window";  // in sessionStorage: the address of the open window, for F5
+
+const makeAgent = () => openAgentWindow("do=create");                                          // ＋ 建立 agent
+const continueAgent = file => openAgentWindow("do=send&file=" + encodeURIComponent(file));     // 繼續
+
+// Read the address first: after a restart of VCStage the window has another port.
+async function openAgentWindow(what){
+  const r = await getJSON("/api/project-agents");
+  if (AGENT_WINDOW) return;
+  if (r.ok && r.data.window.url) return showAgentWindow(`${r.data.window.url}#${what}${STATUS && STATUS.mock ? "&mock=1" : ""}`);
+  if (r.ok) SET.window = r.data.window;
+  else SET.projectNote = r.data.error || "打不開視窗。請再試一次。";
+  renderProjectAgents();
+}
+
+function showAgentWindow(url){
+  const frame = document.createElement("iframe");
+  Object.assign(frame, {id: "agent-window", title: "建立 agent", src: url});
+  frame.onload = () => frame.focus();   // the window chooses the field
+  for (const one of document.body.children) one.inert = true;   // nothing behind the window works
+  document.body.append(frame);
+  AGENT_WINDOW = frame;
+  sessionStorage.setItem(WINDOW_OPEN, url);
+}
+
+function closeAgentWindow(){
+  AGENT_WINDOW.remove();
+  AGENT_WINDOW = null;
+  sessionStorage.removeItem(WINDOW_OPEN);
+  for (const one of document.body.children) one.inert = false;
+  document.getElementById("make-agent")?.focus();
+}
+
+// F5 while the window is open: open it again. Not after a restart of VCStage: then the window knows nothing any more.
+async function reopenAgentWindow(){
+  const url = sessionStorage.getItem(WINDOW_OPEN);
+  if (!url) return;
+  const r = await getJSON("/api/project-agents");
+  if (r.ok && r.data.window.url && url.startsWith(r.data.window.url)) showAgentWindow(url);
+  else sessionStorage.removeItem(WINDOW_OPEN);
+}
+
+// An answer came: the list, the 名單 in step 2 and the first 聊天對象 can be new.
+async function agentsChanged(){
+  if (!SET.dirty) SET.apps = null;   // the Space has a new App
+  await syncAgent();
+  if (SETTINGS_OPEN) await refreshSettings();
+}
+
+// 和它聊 in the window. Nothing else changes who the chat talks to.
+async function chatWithMadeAgent(){
+  const r = await getJSON("/api/project-agents");
+  while (LOADING) await new Promise(done => setTimeout(done, 50));   // the 對話清單 is on its way
+  if (r.ok && r.data.window.made) await talkTo(r.data.window.made);
+}
+
+window.addEventListener("message", event => {
+  if (!AGENT_WINDOW || event.source !== AGENT_WINDOW.contentWindow
+      || event.origin !== new URL(AGENT_WINDOW.src).origin) return;
+  if (event.data === "agent-window:done") agentsChanged();
+  if (event.data === "agent-window:close") closeAgentWindow();
+  if (event.data === "agent-window:chat"){ closeAgentWindow(); chatWithMadeAgent(); }
+});

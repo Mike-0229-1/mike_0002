@@ -71,7 +71,8 @@ def only(check=False):
 
 
 def test_a_new_project_has_an_empty_list(project):
-    assert listed() == listed(check=True) == {"agents": [], "note": None, "error": None}
+    assert listed() == listed(check=True) == {"agents": [], "note": None, "details": None, "error": None,
+                                             "window": {"url": None, "problem": "「建立 agent」的視窗沒有啟動。", "made": None}}
 
 
 def test_a_made_agent_shows_its_name_and_purpose_and_can_chat(project):
