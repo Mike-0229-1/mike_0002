@@ -311,4 +311,6 @@ stage/          你的區域
   $env:MITAC_MOCK="1"; uv run app
   ```
 
+  要看平時少見的畫面時，再加上 `$env:MITAC_MOCK_CASE="many"`。`many` 是 Space 裡有 60 個 agent。其他的寫在 `shell/mock.py` 的最上面。
+
   模擬模式的程式碼在 `shell/mock.py`，和 `shell/server.py` 裡標了「模擬模式」的幾行。不需要時，可以整段刪掉。
