@@ -1,7 +1,19 @@
-// The 確認視窗. The address says what to do and to which agent: #do=create, or #do=send&file=agent_k3f9.
-// In 模擬模式 it also has &mock=1: the window then says that nothing is real.
+// The 確認視窗: what all windows share. The address says what to do and to which agent: #do=create, or
+// #do=edit&file=agent_k3f9. In 模擬模式 it also has &mock=1: the window then says that nothing is real.
 // Each text of the platform or of a file is only text: use el() of tools/dom.js, never innerHTML.
+//
+// The backend gives a plan: which window to show, and a plan_id. send() answers it with the choice of the student.
+// Each window has its own file. It puts itself in WINDOWS under the name that plan.window has:
+//   prepare(plan, before)   optional: make the form. before: what kept() had. A text is why the window cannot open
+//   open(failure)           show it. failure: the result that did not work, when the words can still change
+//   done(result)            show that it worked
+//   heading()               the title before and during the work
+//   go, working             the text of the main button, and what the window says during the work
+//   cannot                  the title when there is no plan
+//   showsForm               optional: the form stays under a failure after the words are saved
+//   sameAs(plan)            optional: the plan was too old. Can the same press answer this new plan?
 
+const WINDOWS = {};
 const WIN = document.getElementById("win");
 const asked = new URLSearchParams(location.hash.slice(1));
 const DO = asked.get("do") || "", FILE = asked.get("file");
@@ -9,14 +21,18 @@ const MOCK = asked.has("mock");
 const KEEP = "agent-window";   // what the student sent, for F5. It goes away when the window closes
 const LOST = "lost";           // the code when VCStage itself did not answer
 
-let form = null;      // from makeForm(); null for 繼續
+let PLAN = null;      // the plan that the next press answers
+let current = null;   // the window of WINDOWS that shows
+let form = null;      // from makeForm(); null for a window with no fields
 let file = FILE;      // the Agent 設定 of this work, when it is written
+let saved = false;    // the words are in the project, so only 再試一次 is left
 let name = "";
 let working = false;
 let shown = null;     // the arguments of the last show(), to come back from the question
 let asking = false;
 let lost = false;     // VCStage did not answer, so the work can still run
 let request = null;   // the name of what the window sent last, to find its answer again
+let pressed = null;   // the body of the last press, to send it again with a new plan
 
 // The only thing that the window tells VCStage. word: done, close or chat.
 function tell(word){ parent.postMessage(`agent-window:${word}`, "*"); }
@@ -26,8 +42,8 @@ function leave(word = "close"){
   tell(word);
 }
 
-function button(label, onclick, main = false){
-  return el("button", {class: main ? "save" : "save ghost", type: "button", onclick}, label);
+function button(label, onclick, kind = "ghost"){   // kind: ghost, main or danger
+  return el("button", {class: kind === "main" ? "save" : `save ${kind}`, type: "button", onclick}, label);
 }
 
 // parts and buttons are elements. focus: the element that gets the focus.
@@ -42,62 +58,45 @@ function show(title, parts, buttons, {hint = "", focus = null, role = "dialog"} 
 }
 
 const main = text => el("p", {class: "main"}, text);
-const title = () => DO === "send" ? `要繼續做完「${name}」嗎？` : "建立 agent";
 
 // ---------- close
 function askClose(){
   if (working) return;   // the work goes on, and the student sees how it ends
   if (asking) return goBack();
-  if (!form || file || !form.hasWords()) return leave();
+  if (!form || saved || !form.changed()) return leave();
   asking = true;
   const back = button("回去繼續改", goBack);
-  show("你改的還沒有儲存。要關掉嗎？", [], [back, button("不要了", () => leave())], {focus: back, role: "alertdialog"});
+  show("你改的還沒有儲存。要關掉嗎？", [], [back, button("不要了", () => leave(), "danger")], {focus: back, role: "alertdialog"});
 }
 
 function goBack(){
   asking = false;
   show(...shown);
+  if (form && form.onType) form.onType();   // the hint for the words of now
 }
 
-// ---------- 建立 and 繼續
-function showForm(failure = null){
-  const wrong = form.show((failure && failure.fields) || {});
-  const go = button(failure && failure.retry ? "再試一次" : "建立", sendForm, true);
-  const hint = () => {
-    go.disabled = !form.hasName();
-    return go.disabled ? "先寫名字，才能建立。" : "按建立就會在 Agent Builder 做一個新的。";
-  };
-  form.onType = () => { document.getElementById("hint").textContent = hint(); };
-  show(title(), [form.element, ...(failure ? [failedBox(failure)] : [])], [button("取消", askClose), go],
-       {hint: hint(), focus: wrong || (failure ? go : form.first)});
-}
-
-function showResume(message){
-  const cancel = button("取消", askClose);
-  show(title(), [main(message)], [cancel, button("繼續", () => send({choice: "resume", file}), true)], {focus: cancel});
-}
-
-function sendForm(){
-  if (document.getElementById("space") && form.space() === null){
-    form.show({space: "請選一個 Space。"}).focus();
-    return;
-  }
-  name = form.fields().name.trim();
-  send({choice: "make", fields: form.fields(), space_id: form.space()});
-}
-
+// ---------- the press of the student
+// body: {choice}, and for some choices fields, space_id or agent_id.
 async function send(body){
-  if (lost){   // send it again only when VCStage did not get it
-    const now = await lookFor(request);
-    if (now.code === LOST) return finish(now);
-    if (now.request) return follow(now);
-  }
+  if (lost && await foundLost()) return;
+  pressed = body;
   request = Date.now().toString(36) + Math.random().toString(36).slice(2);
   sessionStorage.setItem(KEEP, JSON.stringify({do: DO, file: FILE, request, name, fields: body.fields || kept().fields,
-                                               space_id: body.space_id ?? kept().space_id}));
+    space_id: body.space_id ?? kept().space_id, from: PLAN.fields || kept().from, window: windowName()}));
   showWorking();
-  finish(await ask("POST", "/window/answer", {...body, request}));
+  finish(await ask("POST", "/window/answer", {...body, plan_id: PLAN.plan_id, request}));
 }
+
+// VCStage did not answer the last press. Send it again only when VCStage did not get it.
+async function foundLost(){
+  const now = await lookFor(request);
+  if (now.code === LOST) finish(now);
+  else if (now.request) follow(now);
+  else lost = false;
+  return lost || !!now.request;
+}
+
+const windowName = () => Object.keys(WINDOWS).find(key => WINDOWS[key] === current);
 
 function kept(){
   const found = JSON.parse(sessionStorage.getItem(KEEP) || "{}");
@@ -107,9 +106,35 @@ function kept(){
 function showWorking(){
   working = true;
   if (form) form.lock(true);
-  const buttons = [button("取消", askClose), button(DO === "send" ? "繼續" : "建立", () => {}, true)];
+  const buttons = [button("取消", askClose), button(current.go, () => {}, "main")];
   for (const one of buttons) one.disabled = true;
-  show(DO === "send" ? `正在做完「${name}」` : title(), form ? [form.element] : [], buttons, {hint: "正在建立…"});
+  show(current.heading(), form && (!saved || current.showsForm) ? [form.element] : [], buttons, {hint: current.working});
+}
+
+const askPlan = (what, agent) => ask("POST", "/window/plan", {do: what, file: agent});
+
+// The words are saved, or the work was half done: 再試一次 starts with a new plan of the same file.
+async function goOn(){
+  if (lost && await foundLost()) return;
+  showWorking();
+  const plan = await askPlan("send", file);
+  if (!plan.ok) return finish(plan);
+  PLAN = plan;
+  if (plan.window === "continue") return send({choice: "go_on"});   // the student just pressed the same button
+  working = false;
+  current = WINDOWS[plan.window];
+  openWindow(kept());
+}
+
+// The window was open too long, or VCStage started again. The words stay.
+async function renew(){
+  const plan = await askPlan(DO, FILE);
+  if (!plan.ok) return finish(plan);
+  if (!current.sameAs || !current.sameAs(plan))
+    return finish({ok: false, code: "not_ready_yet", retry: false, details: null, file: null,
+                   message: "檔案剛剛也改過。這個還沒做好：看差別再選。什麼都沒有改。"});
+  PLAN = plan;
+  send(pressed);
 }
 
 const lookFor = name => ask("GET", "/window/work" + (name ? "?request=" + encodeURIComponent(name) : ""));
@@ -132,33 +157,30 @@ async function follow(now){
 
 // ---------- the result
 function finish(result){
+  if (result.code === "plan_old" && pressed && !saved) return renew();
   working = false;
   lost = result.code === LOST;
   if (form) form.lock(lost);   // 再試一次 must be for the same words
   if (result.name) name = result.name;
   if (result.file) file = result.file;
+  if (result.saved || DO === "create" && result.file) saved = true;
   if (!lost){
-    sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, name, result}));
+    sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, name, window: windowName(), result}));
     tell("done");   // the list in VCStage can be different now, also after a failure
   }
-  if (result.ok) return showDone(result);
-  if (form && !file) return showForm(result);
-  showFailure(result, () => file ? send({choice: "resume", file}) : begin());
+  if (result.ok) return current.done(result);
+  if (form && !saved) return current.open(result);
+  showFailure(result, saved || DO === "send" ? goOn : startAgain);
 }
 
-function showDone(result){
-  const close = button("關閉", () => leave());
-  show(`「${name}」建好了，現在可以找它。`, [...(result.notes || []).map(note => el("p", {}, note)), ...details(result.details)],
-       [close, button("和它聊", () => leave("chat"), true)],
-       {hint: MOCK ? "模擬完成，沒有真的建立。" : "請把 agents/ 和 agents.json 一起 commit。", focus: close});
-}
-
-// The Agent 設定 is written, or it was 繼續: the words cannot change here, and 再試一次 goes on with the same file.
+// The words cannot change here: they are saved, or there is no form.
 function showFailure(result, retry){
   if (form) form.lock(true);
   const close = button("關閉", askClose);
-  const again = button("再試一次", retry, true);
-  show(name ? `「${name}」還沒有建立` : "現在不能建立 agent", [...(form ? [form.element] : []), failedBox(result)],
+  const again = button("再試一次", retry, "main");
+  const title = !name || !result.kind ? current.cannot : result.kind === "update" ? `「${name}」還沒更新好` : `「${name}」還沒有建立`;
+  show(title, [...(form && current.showsForm ? [form.element] : []),
+               ...(result.saved ? [main(result.message), ...details(result.details)] : [failedBox(result)])],
        result.retry ? [close, again] : [close], {focus: close});
 }
 
@@ -186,24 +208,36 @@ async function ask(method, path, body){
   return answer.ok ? answer.data : answer.data.code ? answer.data : noAnswer();
 }
 
+function startAgain(){
+  sessionStorage.setItem(KEEP, JSON.stringify({...kept(), do: DO, file: FILE, request: null, result: null}));
+  begin();
+}
+
+function openWindow(before){
+  const problem = current.prepare && current.prepare(PLAN, before);
+  return problem ? showFailure({message: problem, retry: true}, startAgain) : current.open(null);
+}
+
 async function begin(){
   const before = kept();
   name = before.name || "";
-  show("建立 agent", [], [button("取消", askClose)], {hint: "請等一下…"});
-  const plan = await ask("POST", "/window/plan", {do: DO, file: FILE});
-  const spaces = plan.ok && DO === "create" && plan.space_id === null ? plan.spaces : [];
-  const noSpace = plan.ok && DO === "create" && plan.space_id === null && !spaces.length;
+  current = WINDOWS[before.window] || WINDOWS[DO] || WINDOWS.continue;
+  show("請等一下…", [], [button("取消", askClose)]);
+  const plan = await askPlan(DO, FILE);
   request = before.request || null;
   const now = before.result ? null : await lookFor(request);
-  if (now && now.code === LOST) return showFailure(now, begin);
-  if (plan.ok && DO === "create" && !noSpace && !form) form = makeForm(spaces, before, () => form.onType());
-  if (plan.name) name = plan.name;
-  if (before.result) return finish(before.result);   // F5: the student did not close the result yet
-  if (now.request || now.running) return follow(now);   // F5 while it worked. Now it can be ready
-  if (!plan.ok) return showFailure(plan, begin);
-  if (DO === "send") return showResume(plan.message);
-  if (noSpace) return showFailure({message: "你的帳號還沒有可以用的 Space。請問老師。", retry: true}, begin);
-  showForm();
+  if (now && now.code === LOST) return showFailure(now, startAgain);
+  if (plan.ok){
+    PLAN = plan;
+    current = WINDOWS[plan.window];
+    if (plan.name) name = plan.name;
+  }
+  if (before.result || now.request || now.running){   // F5: the work runs, or the student did not close its result yet
+    if (plan.ok && current.prepare) current.prepare(plan, before);
+    return before.result ? finish(before.result) : follow(now);
+  }
+  if (!plan.ok) return showFailure(plan, startAgain);
+  openWindow(before);
 }
 
 // ---------- the keyboard: Esc is 取消, and Tab stays in the window
@@ -221,4 +255,4 @@ document.addEventListener("keydown", event => {
   (event.shiftKey ? stops.at(-1) : stops[0] || WIN)?.focus();
 });
 
-begin();
+document.addEventListener("DOMContentLoaded", begin);   // after the files of the windows

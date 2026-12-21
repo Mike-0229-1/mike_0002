@@ -72,7 +72,7 @@ class State:
     stopped_reply: str | None = None   # a 停止 that came before its reply stream started
     tools_page: my_tools_page.PagePort | None = None   # the 我的工具 page (docs/adr/0009)
     tools_page_problem: str = "「我的工具」的畫面沒有啟動。"   # what the menu shows when there is no tools_page
-    agents: ProjectAgents | None = None   # 建立 and 繼續 (docs/adr/0010)
+    agents: ProjectAgents | None = None   # 建立, 修改 and so on (docs/adr/0010)
     agent_window: agent_window.WindowPort | None = None   # the 確認視窗
     agent_window_problem: str = "「建立 agent」的視窗沒有啟動。"   # what step 2 shows when there is no agent_window
 
@@ -616,7 +616,7 @@ def missing_app_state(client, space: int, app_id: int) -> str:
 
 
 # --- the agents of this project, and the 聊天對象 (docs/design/make-agent.md, sections 3, 4.3 and 11.5)
-# These entries change nothing on the platform. 建立 and 繼續 are only on the port of the 確認視窗 (agent_window.py).
+# These entries change nothing on the platform. 建立, 修改 and 繼續 are only on the port of the 確認視窗 (agent_window.py).
 @app.get("/api/project-agents")
 def project_agents():
     """The list in step 2, from the files only. error: why agents.json cannot be used, or None.
@@ -694,8 +694,8 @@ def list_of_agents(read) -> dict:
     for agent in answer["agents"]:   # why the last work with this agent stopped, also after the window is closed
         if agent["file"] is not None and agent["file"] == last.get("file"):
             agent["details"] = agent["details"] or last.get("details")
-            if agent["can_continue"] and not last["ok"]:
-                agent["notes"].append(last["message"])
+            if agent["state"] in ("half", "half_updated") and not last["ok"]:
+                agent["notes"].append(last.get("reason") or last["message"])
     return answer
 
 
@@ -738,7 +738,7 @@ def start_agent_window(stage_port: int):
     STATE.agent_window = None
     try:
         STATE.agent_window = agent_window.start(AGENTS_FILE.parent, stage_port, agent_window.AgentWork(
-            plan=agents.plan, make=agents.make, resume=agents.resume, work=agents.work))
+            plan=agents.plan, answer=agents.answer, work=agents.work))
     except agent_window.AlreadyOpen as error:
         STATE.agent_window_problem = str(error)
     except Exception as error:

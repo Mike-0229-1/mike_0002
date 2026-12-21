@@ -281,8 +281,7 @@ async function talkToSpace(i){
 // 讓網頁用它: the Coding Agent changes the page, so the student gets a text for it.
 async function useInPage(i){
   const a = SET.space.agents[i];
-  let copied = true;
-  try { await navigator.clipboard.writeText(a.use_text); } catch(e){ copied = false; }
+  const copied = await copyText(a.use_text);
   SET.spaceSaid = {row: spaceKey(a), copied};
   renderSpaceAgents();
 }

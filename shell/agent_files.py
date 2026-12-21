@@ -214,11 +214,24 @@ def create(root: Path, settings: Settings) -> str:
             pass
 
 
+def replaced(old: bytes, settings: Settings) -> bytes:
+    """The whole new file in the place of old. The BOM and the kind of newline stay."""
+    text = as_text(settings)
+    if b"\r\n" in old:
+        text = text.replace("\n", "\r\n")
+    return text.encode("utf-8-sig" if old.startswith(b"\xef\xbb\xbf") else "utf-8")
+
+
+def version_after(root: Path, file: str, settings: Settings) -> str:
+    """The version that the file gets from replace()."""
+    return version_of(replaced(with_file(settings_path(root, file).read_bytes), settings))
+
+
 def replace(root: Path, file: str, settings: Settings, seen: str) -> None:
     """Write the whole Agent 設定 again. seen: the version that the student saw. FileChanged when it is another one.
 
-    The old file stays in .vcstage/previous-agents/, only the last one. The BOM and the kind of newline stay."""
-    text, path = as_text(settings), settings_path(root, file)
+    The old file stays in .vcstage/previous-agents/, only the last one."""
+    path = settings_path(root, file)
     with LOCK:
         try:
             old = with_file(path.read_bytes)
@@ -226,10 +239,9 @@ def replace(root: Path, file: str, settings: Settings, seen: str) -> None:
             raise FileChanged(file)
         if version_of(old) != seen:
             raise FileChanged(file)
-        if b"\r\n" in old:
-            text = text.replace("\n", "\r\n")
+        new = replaced(old, settings)
         replace_file(root / ".vcstage" / "previous-agents" / path.name, old)
-        replace_file(path, text.encode("utf-8-sig" if old.startswith(b"\xef\xbb\xbf") else "utf-8"))
+        replace_file(path, new)
 
 
 # --- 建立記錄
@@ -416,6 +428,18 @@ def find_made(place: Place, space_id: int, file: str) -> dict | None:
                  if place.has(item) and (item.get("space_id"), item.get("file")) == (space_id, file)), None)
 
 
+def record_to_use(place: Place, agents: dict | None, file: str, record):
+    """The 建立記錄 of the project. When it has none for this Space, the copy of this computer counts (section 2.6)."""
+    if agents and (record is None or isinstance(record, dict) and record["space_id"] != agents["space_id"]):
+        copy = (find_made(place, agents["space_id"], file) or {}).get("record")
+        try:
+            check_record(file, copy)
+            return copy
+        except BrokenRecord:   # no copy, or a broken one
+            pass
+    return record
+
+
 def put_made(place: Place, file: str, record: dict) -> None:
     """Remember that this place sent this agent. It takes the place of an older one in the same Space."""
     new = {**place.fields(), "space_id": record["space_id"], "agent_id": record["agent_id"], "file": file,
@@ -431,6 +455,11 @@ def all_work(place: Place) -> list[dict]:
 def find_work(place: Place, file: str) -> dict | None:
     """The half-done work for agents/<file>.md, in any Space, or None."""
     return next((item for item in all_work(place) if item.get("file") == file), None)
+
+
+def is_saved_version(work: dict | None, version: str | None) -> bool:
+    """Is this work the half-done update of the file of now? Not when somebody changed the file later."""
+    return bool(work) and work.get("kind") == "update" and version is not None and work.get("file_version") == version
 
 
 def put_work(place: Place, work: dict) -> None:
