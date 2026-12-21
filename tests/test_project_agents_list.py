@@ -14,6 +14,7 @@ from shell.page_hint import PageHint
 SNACK = Settings("點心師傅", "推薦點心", "你會做點心")
 SEE_AND_MAKE, SEE_AND_UPDATE = ({"text": text, "do": "send"} for text in ("看內容並建立", "看差別並更新"))
 EDIT, GO_ON = {"text": "修改", "do": "edit"}, {"text": "繼續", "do": "send"}
+DELETE = {"text": "刪除", "do": "delete"}
 
 
 class Project:
@@ -87,7 +88,7 @@ def test_a_made_agent_shows_its_name_and_purpose_and_can_chat(project):
     for agent in (only(), only(check=True)):
         assert (agent["file"], agent["name"], agent["purpose"]) == ("snack", "點心師傅", "推薦點心")
         assert (agent["state"], agent["label"], agent["notes"]) == ("latest", "", [])
-        assert (agent["app_id"], agent["can_chat"], agent["buttons"]) == (90, True, [EDIT])
+        assert (agent["app_id"], agent["can_chat"], agent["buttons"]) == (90, True, [EDIT, DELETE])
 
 
 def test_half_done_work_can_go_on(project):
@@ -103,7 +104,7 @@ def test_a_broken_file_says_the_line_and_the_reason_and_its_agent_still_chats(pr
     agent = only()
     assert (agent["state"], agent["can_chat"]) == ("broken", True)
     assert "snack.md" in agent["text"] and "第 4 行的「顏色」不能用" in agent["text"]
-    assert agent["buttons"] == []
+    assert agent["buttons"] == [DELETE]
     assert "agents/snack.md" in agent["to_copy"] and "第 4 行的「顏色」不能用" in agent["to_copy"]
 
 
@@ -126,11 +127,12 @@ def test_a_state_of_the_second_batch_says_that_it_is_not_ready(project, state, c
     project.make()
     change(project)
     agent = only()
-    buttons = {"not_sent": [SEE_AND_MAKE], "changed": [SEE_AND_UPDATE, EDIT],
-               "not_listed": [{"text": "接上", "do": "send"}]}.get(state, [])
+    buttons = {"not_sent": [SEE_AND_MAKE], "changed": [SEE_AND_UPDATE, EDIT, DELETE], "file_gone": [DELETE],
+               "not_listed": [{"text": "接上", "do": "send"}, DELETE],
+               "half_deleted": [{"text": "繼續刪除", "do": "delete"}, {"text": "接回去", "do": "send"}]}.get(state, [])
     assert (agent["state"], agent["buttons"]) == (state, buttons)
-    assert buttons or state == "file_gone" or "這個還沒做好" in agent["text"]
-    assert agent["can_chat"] is (state not in ("not_sent", "other_space"))
+    assert buttons or "這個還沒做好" in agent["text"]
+    assert agent["can_chat"] is (state not in ("not_sent", "other_space", "half_deleted"))
 
 
 def test_a_broken_record_shows_its_reason_and_the_agent_still_chats(project):
@@ -181,7 +183,8 @@ def test_the_check_adds_what_the_platform_says(project, state, change):
         project.platform.failures["sessions"] = (404, {})
     agent = only(check=True)
     assert agent["state"] == state
-    assert agent["buttons"] == [{"text": PLATFORM_BUTTONS[state], "do": "send"}] and "這個還沒做好" not in agent["text"]
+    assert agent["buttons"] == [{"text": PLATFORM_BUTTONS[state], "do": "send"}, *([DELETE] if state != "other_agent" else [])]
+    assert "這個還沒做好" not in agent["text"]
     assert agent["can_chat"] is (state not in ("gone", "app_gone"))
     assert only()["state"] == "latest"
     assert project.platform.sent == []   # the list changes nothing
@@ -280,7 +283,7 @@ def test_an_agent_without_tools_says_why(project, servers, tools, failures, reas
     agent = only(check=True)
     assert (agent["state"], agent["can_chat"]) == ("tools_waiting", True)
     assert reason in agent["notes"][0]
-    assert [one["text"] for one in agent["buttons"]] == ["接上工具", "修改"]
+    assert [one["text"] for one in agent["buttons"]] == ["接上工具", "修改", "刪除"]
 
 
 # --- who can read it

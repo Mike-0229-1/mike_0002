@@ -14,7 +14,7 @@ EVERY = [*MINE, "calendar", "send_email"]
 MCP = {"id": 3, "mcp_name": "老師的工具", "url": "https://mcp.vanscoding.com/mcp"}
 NOT_AUTHORIZED = {("GET", "/3/tools"): (428, {})}
 DOWN = {("GET", "/3/tools"): (500, {"detail": "down"})}
-CONNECT = [{"text": "接上工具", "do": "send"}, {"text": "修改", "do": "edit"}]
+CONNECT = [{"text": "接上工具", "do": "send"}, {"text": "修改", "do": "edit"}, {"text": "刪除", "do": "delete"}]
 
 
 def vans(*names, **more):

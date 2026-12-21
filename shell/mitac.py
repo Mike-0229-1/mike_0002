@@ -7,9 +7,11 @@
     Ch.10 GET  /api/v1/spaces、/api/v1/spaces/{space}     一個 Space 有它的預設模型
     Ch.11 GET、POST /api/v1/spaces/{space}/apps
     Ch.11 GET  /api/v1/spaces/{space}/apps/{app}、.../parent_agent
-    Ch.11 POST /api/v1/spaces/{space}/apps/{app}/attach_agent
+    Ch.11 POST /api/v1/spaces/{space}/apps/{app}/attach_agent、.../detach_agents
+    Ch.11 DELETE /api/v1/spaces/{space}/apps/{app}
     Ch.12 GET、POST /api/v1/spaces/{space}/agents
     Ch.12 GET、PUT  /api/v1/spaces/{space}/agents/{agent}     PUT 只改有送的欄位
+    Ch.12 DELETE /api/v1/spaces/{space}/agents/{agent}        還有 App 接著它時是 409
     Ch.12 GET  /api/v1/spaces/{space}/agents/{agent}/health
     Ch.17 GET  /api/v1/spaces/{space}/mcp_servers、.../{id}/tools
     Ch.15 GET  /api/v1/spaces/{space}/apps/{app}/users/{user}/sessions              我在這個 App 的 Session
@@ -45,8 +47,8 @@ from requests.adapters import HTTPAdapter
 
 from . import platform_errors
 from .my_tool_calls import PlatformCall
-from .platform_errors import (ADD_TOOLS, ATTACH, CHAT, CHECK_SPACE, MAKE_AGENT, MAKE_APP, READ_BACK, READ_TOOLS,
-                              UPDATE_AGENT)
+from .platform_errors import (ADD_TOOLS, ATTACH, CHAT, CHECK_SPACE, CHECK_USE, DELETE_AGENT, MAKE_AGENT, MAKE_APP,
+                              READ_BACK, READ_TOOLS, UPDATE_AGENT)
 
 # 要授權的兩種工具：(connectable 回應裡的組名, 授權連結, 撤銷授權的路徑)。平台把 API 工具叫做 "w1"。
 # 撤銷是軟刪除，而且冪等：沒有授權也回 204。
@@ -393,6 +395,11 @@ class MitacClient:
         return self._read_list(f"/api/v1/spaces/{space_id}/apps", "apps", step, "平台回傳的清單格式不對。",
                                agent_id=agent_id, name=name)
 
+    def list_apps_of(self, space_id: int, agent_id: int, step: str = CHECK_USE) -> tuple[list[dict], bool]:
+        """掛了這個 agent 的 App，和平台是不是還有沒給的。"""
+        return self._read_page(f"/api/v1/spaces/{space_id}/apps", "apps", step, "平台回傳的清單格式不對。",
+                               agent_id=agent_id)
+
     def _read_list(self, path: str, field: str, step: str, message: str, **filters) -> list[dict]:
         return self._read_page(path, field, step, message, **filters)[0]
 
@@ -447,6 +454,10 @@ class MitacClient:
         """只送給的欄位，例如 instruction="…" 或 tools={…}。其他的設定不變。"""
         self._request("PUT", f"/api/v1/spaces/{space_id}/agents/{agent_id}", step, json=fields)
 
+    def delete_agent(self, space_id: int, agent_id: int, step: str = DELETE_AGENT) -> None:
+        """刪掉 agent，救不回來。先用 agent_delete_check.py 確定它是這個專案做的，而且沒有別的地方在用它。"""
+        self._request("DELETE", f"/api/v1/spaces/{space_id}/agents/{agent_id}", step)
+
     def agent_is_healthy(self, space_id: int, agent_id: int, step: str = ADD_TOOLS) -> bool:
         """平台說 agent 可不可以執行。400 是不可以。其他的錯誤和沒有回答，照樣是例外：那時不知道。"""
         try:
@@ -477,6 +488,10 @@ class MitacClient:
     def attach_agent(self, space_id: int, app_id: int, agent_id: int, step: str = ATTACH) -> None:
         """把 agent 接上 App。平台會先檢查 agent，不能執行時是 400。"""
         self._request("POST", f"/api/v1/spaces/{space_id}/apps/{app_id}/attach_agent", step, json={"agent_id": agent_id})
+
+    def detach_agents(self, space_id: int, app_id: int, step: str = DELETE_AGENT) -> None:
+        """解除 App 接的全部 agent，不只一個。先確定裡面沒有別的 agent。"""
+        self._request("POST", f"/api/v1/spaces/{space_id}/apps/{app_id}/detach_agents", step)
 
     def list_mcp_servers(self, space_id: int, step: str = READ_TOOLS) -> list[dict]:
         """每一項有 id、mcp_name 和 url。"""

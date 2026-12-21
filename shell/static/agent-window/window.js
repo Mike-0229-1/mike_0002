@@ -15,7 +15,7 @@
 //   noForm                  optional: the window does not show the form during the work
 //   wide, stays             optional: a wide window, and one that stays open after a failure with no 再試一次
 //   sameAs(plan)            optional: the plan was too old. Can the same press answer this new plan?
-//   failed()                optional: the title when the work did not end
+//   failed(result)          optional: the title when the work did not end
 
 const WINDOWS = {};
 const WIN = document.getElementById("win");
@@ -24,6 +24,7 @@ const DO = asked.get("do") || "", FILE = asked.get("file");
 const NUMBER = asked.get("agent_id");
 const ASKED = {name: asked.get("name") || undefined, agent_id: NUMBER ? Number(NUMBER) : undefined, want: asked.get("want") || undefined};
 const MOCK = asked.has("mock");
+const BY_AGENT = asked.has("agent");   // the Coding Agent asked for this window
 const FROM_PAGE = asked.has("page");   // the student came from 「這個網頁需要…」
 const KEEP = "agent-window";   // what the student sent, for F5. It goes away when the window closes
 const LOST = "lost";           // the code when VCStage itself did not answer
@@ -206,7 +207,7 @@ function showFailure(result, retry){
   if (form) form.lock(true);
   const close = button("關閉", askClose);
   const again = button("再試一次", retry, "main");
-  const title = !name || !result.kind ? current.cannot : current.failed ? current.failed() : result.kind === "update" ? `「${name}」還沒更新好` : `「${name}」還沒有建立`;
+  const title = !name || !result.kind ? current.cannot : current.failed ? current.failed(result) : result.kind === "update" ? `「${name}」還沒更新好` : `「${name}」還沒有建立`;
   show(title, [...(form && current.showsForm ? [form.element] : []),
                ...(result.saved ? [main(result.message), ...details(result.details)] : [failedBox(result)])],
        result.retry ? [close, again] : [close], {focus: close});
