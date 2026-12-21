@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>我的工具</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/style.css">
+<link rel="stylesheet" href="/static/tools/tools.css">
+<link rel="stylesheet" href="/static/tools/edit.css">
+<link rel="stylesheet" href="/static/tools/connection.css"></head>
+<!-- The 我的工具 page (docs/adr/0009). shell/my_tools_page.py serves it on its own port, and VCStage shows it in a
+     frame. No program of a tool is in this file: page.js asks for the tools. -->
+<body>
+<header>
+  <h1>我的工具</h1>
+  <div id="connection" role="group" aria-label="工具連線" hidden>
+    <span class="dot" id="connection-dot"></span><span id="connection-state" role="status"></span>
+    <button class="save ghost small" id="connection-test" type="button" aria-describedby="connection-why">測試連線</button>
+    <span id="connection-why"></span>
+  </div>
+</header>
+<div class="note" id="connection-problem" role="status" hidden></div>
+<div class="note" id="connection-checks" role="status" hidden></div>
+<div class="note" id="problem" role="status" hidden></div>
+<div id="no-tools" hidden></div>
+<div id="tool-list" role="group" aria-label="工具清單"></div>
+<div class="note" id="leave" role="group" aria-label="還沒存檔" hidden></div>
+<div id="tool" hidden>
+  <section id="agent-side" aria-label="agent 看到的"></section>
+  <section id="code-side" aria-label="Python 函式"></section>
+</div>
+<!-- Classic scripts, one shared global scope, no build step. page.js loads last. -->
+<script src="/static/js/util.js"></script>
+<script src="/static/tools/dom.js"></script>
+<script src="/static/tools/places.js"></script>
+<script src="/static/tools/try.js"></script>
+<script src="/static/tools/edit.js"></script>
+<script src="/static/tools/restore.js"></script>
+<script src="/static/tools/agent-side.js"></script>
+<script src="/static/tools/code-side.js"></script>
+<script src="/static/tools/connection.js"></script>
+<script src="/static/tools/page.js"></script>
+</body></html>

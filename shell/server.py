@@ -21,16 +21,18 @@ from pathlib import Path
 import uvicorn
 from dotenv import load_dotenv, set_key
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import agent_list, db, page_question, page_question_cleanup
+from . import agent_list, db, my_tools, my_tools_page, page_question, page_question_cleanup
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .page_question import PAGE_PREFIX, PageLeft, PageQuestionError, WaitingPage
 from .stage_version import QuestionHold, StageVersion
 from .this_computer import ThisComputerOnly
+from .tool_connection import ToolConnection
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
@@ -60,11 +62,14 @@ class State:
     # 停止 (docs/adr/0005). The browser gives each reply in the Session a reply_id, and 停止 sends the same id.
     # Not the settings test: it has no reply_id.
     reply: tuple[str, object] | None = None   # (reply_id, reply stream) of the reply that runs now
+    messages: int = 0   # how many messages of the chat on the right have no complete answer yet (see MessageAnswered)
     stopped_reply: str | None = None   # a 停止 that came before its reply stream started
+    tools_page: my_tools_page.PagePort | None = None   # the 我的工具 page (docs/adr/0009)
+    tools_page_problem: str = "「我的工具」的畫面沒有啟動。"   # what the menu shows when there is no tools_page
 
 
 STATE = State()
-REPLY_LOCK = threading.Lock()   # for STATE.reply and STATE.stopped_reply
+REPLY_LOCK = threading.Lock()   # for STATE.reply, STATE.stopped_reply and STATE.messages
 
 
 def env(name: str) -> str:
@@ -270,8 +275,29 @@ class AnswerSent:
             hold.answer_sent()
 
 
+class MessageAnswered:
+    """ASGI middleware: takes a message of the chat on the right out of STATE.messages when its answer ended,
+    also after an error, or when the browser left before the reply stream started."""
+
+    def __init__(self, app):
+        self._app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope["path"] != "/api/chat":
+            await self._app(scope, receive, send)
+            return
+        state = scope.setdefault("state", {})   # request.state
+        try:
+            await self._app(scope, receive, send)
+        finally:
+            if state.get("message_counted"):
+                with REPLY_LOCK:
+                    STATE.messages -= 1
+
+
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(AnswerSent)
+app.add_middleware(MessageAnswered)
 # Each entry below accepts only this computer, except the open list in this_computer.py (docs/adr/0007).
 app.add_middleware(ThisComputerOnly)
 
@@ -513,6 +539,15 @@ def sse(obj: dict) -> str:
     return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
 
 
+def for_browser(item: dict) -> dict:
+    """The reply item with the text of its agent 動態, when the agent uses a 我的工具."""
+    if item.get("activity") != "tool":
+        return item
+    shown = {"activity": "tool", "tool": item["tool"]}
+    text = my_tools.activity_text(item["tool"], item.get("tool_name"), ROOT)
+    return {**shown, "text": text} if text else shown
+
+
 def stream_reply(client, space: int, app_id: int, session_id: str, text: str, throwaway: bool = False,
                  reply_id: str | None = None, after_stop: bool = False):
     """throwaway: the Session of the settings test. Delete it after the reply,
@@ -531,7 +566,7 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
             if stopped:
                 stream.close()
         for item in stream:
-            yield sse(item)
+            yield sse(for_browser(item))
         if not stream.closed:   # after 停止: no error and no done (docs/adr/0005)
             yield sse({"done": True})
     except AuthError as e:
@@ -556,6 +591,21 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
                 client.delete_session(space, app_id, session_id)
             except MitacError:
                 pass   # only a leftover test Session in the list
+
+
+class ReplyResponse(StreamingResponse):
+    """The answer of /api/chat. When it ends, it closes stream_reply() at once. After the browser left in the middle
+    of a reply, Python can do that much later, and STATE.reply stays until then."""
+
+    def __init__(self, reply, **options):
+        super().__init__(reply, **options)
+        self._reply = reply
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await run_in_threadpool(self._reply.close)   # it can call the platform
 
 
 def error_stream(e: HTTPException) -> StreamingResponse:
@@ -619,7 +669,11 @@ def delete_session(body: SessionBody):
 
 
 @app.post("/api/chat")
-def chat(body: ChatBody):
+def chat(body: ChatBody, request: Request):
+    if not body.test:   # no 測試連線 from now on, also while the first message makes its Session
+        with REPLY_LOCK:
+            STATE.messages += 1
+            request.state.message_counted = True
     try:
         c = require_client()
         space, app_id = chat_ids()
@@ -634,10 +688,10 @@ def chat(body: ChatBody):
             session_id = STATE.chat_session
     except HTTPException as e:
         return error_stream(e)
-    return StreamingResponse(stream_reply(c, space, app_id, session_id, body.message, throwaway=body.test,
-                                          reply_id=body.reply_id, after_stop=after_stop),
-                             media_type="text/event-stream",
-                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    return ReplyResponse(stream_reply(c, space, app_id, session_id, body.message, throwaway=body.test,
+                                      reply_id=body.reply_id, after_stop=after_stop),
+                         media_type="text/event-stream",
+                         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @app.post("/api/chat/stop")
@@ -743,6 +797,14 @@ def db_sql(body: SqlBody):
     return result
 
 
+# --- 我的工具 (docs/adr/0009): only the address. The entries for the tools are on the port of the page itself.
+@app.get("/api/my-tools/page")
+def tools_page():
+    if STATE.tools_page is None:
+        return {"ok": False, "error": "not_started", "message": STATE.tools_page_problem}
+    return {"ok": True, "url": STATE.tools_page.url}
+
+
 # --- stage change events
 @app.post("/api/stage/check")
 def stage_check():
@@ -792,14 +854,52 @@ def reset_database() -> None:
     print("  完成：已經依照 Migration 重建 stage/db/app.db。執行 uv run app 開始使用。\n")
 
 
-def start_tool_port():
-    """Open the tool port of 我的工具 (docs/adr/0006). When it cannot start, say why; the stage opens anyway."""
+def start_tool_port() -> tuple:
+    """Open the tool port of 我的工具 (docs/adr/0006): (port, ""). When it cannot start, say why and give
+    (None, reason); the stage opens anyway."""
     try:
         from . import tool_port   # here, so that a missing package does not stop the stage
-        return tool_port.start(ROOT)
+        return tool_port.start(ROOT), ""
     except Exception as error:
         print(f"\n  「我的工具」沒有啟動：{error}\n  舞台和對話照常能用。")
-        return None
+        return None, str(error)
+
+
+def why_no_connection_test() -> str | None:
+    """Why the student cannot use 測試連線 now, or None."""
+    if not STATE.client or not STATE.client.token:
+        return "還沒登入。請先打開右邊的「Agent 設定」登入。"
+    if STATE.messages or STATE.reply is not None:
+        return "右邊正在回覆。請等它回答完再測。"
+    return None
+
+
+async def ask_for_connection_test(question: str, page: WaitingPage, on_start, on_item) -> None:
+    """Ask the 預設 agent once for 測試連線, in a temporary Session. It runs on the thread of the 我的工具 page."""
+    c = STATE.client
+    if not c or not c.token:
+        raise PageQuestionError("not_logged_in")
+    agents = await page.run(agents_for_question)
+    _, space, app_id = await page.run(agent_for_question, c, agents, None)
+    try:
+        await page_question.ask(c, space, app_id, question, page, on_start, on_item)
+    except PageQuestionError as e:
+        if e.code == "not_logged_in" and STATE.client is c:   # the student can have a new login by now
+            STATE.client, STATE.chat_session = None, None
+        if e.code in ("agent_no_access", "agent_not_found"):
+            raise PageQuestionError(e.code, await page.run(default_problem, e.status)) from e
+        raise
+
+
+def start_tools_page(stage_port: int, connection: ToolConnection):
+    """Open the 我的工具 page (docs/adr/0009). When it cannot start, the menu says why; the stage opens anyway."""
+    try:
+        STATE.tools_page = my_tools_page.start(ROOT, stage_port, connection)
+    except Exception as error:
+        STATE.tools_page = None
+        STATE.tools_page_problem = f"「我的工具」的畫面沒有啟動：{error}"
+        print(f"\n  {STATE.tools_page_problem}\n  舞台和對話照常能用。")
+    return STATE.tools_page
 
 
 def main() -> None:
@@ -813,7 +913,9 @@ def main() -> None:
     if args.reset_db:
         reset_database()
         return
-    tools = start_tool_port()
+    tool_port, problem = start_tool_port()
+    connection = ToolConnection(tool_port, problem, why_no_connection_test, ask_for_connection_test)
+    ports = [port for port in (tool_port, start_tools_page(args.port, connection)) if port is not None]
     url = f"http://127.0.0.1:{args.port}/"
     print(f"\n  打開瀏覽器：{url}" + ("   （模擬模式）" if MOCK else "") + "\n  按 Ctrl+C 結束\n")
     if not args.no_browser:
@@ -822,8 +924,8 @@ def main() -> None:
         uvicorn.run(app, host=args.host, port=args.port, log_level="warning",
                     timeout_graceful_shutdown=1)
     finally:
-        if tools is not None:
-            tools.stop()
+        for port in ports:
+            port.stop()
 
 
 if __name__ == "__main__":

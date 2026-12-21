@@ -1,0 +1,7 @@
+/* 工具連線 in the title row of the 我的工具 page */
+header{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px}
+#connection:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:6px 9px;font-size:12.5px;min-width:0}
+#connection-state{font-weight:600}
+#connection-why{color:var(--ink2);overflow-wrap:anywhere;min-width:0}
+#connection-checks ul{padding-left:20px;margin-top:4px}
+#connection-problem{overflow-wrap:anywhere}

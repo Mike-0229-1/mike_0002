@@ -8,7 +8,7 @@
 //     types it here instead of going through the settings again.
 
 const CHAT = [];   // {role:"user", text} | {role:"agent", text, pending, activity, stopped, error, code}
-                  // activity: the newest agent 動態 of a pending reply ({activity, tool}), or null.
+                  // activity: the newest agent 動態 of a pending reply ({activity, tool, text}), or null.
                   // It is only on the screen: it is not saved, and it goes away when the reply ends.
                   // stopped: the student clicked 停止. "（已停止）" is only on the screen (docs/adr/0005).
 let SENDING = false;
@@ -133,6 +133,7 @@ function errorHint(code){
 
 // The agent 動態 line of a pending reply. Before any text, "思考中…" also counts the seconds.
 function activityText(m){
+  if (m.activity && m.activity.text) return esc(m.activity.text);   // a 我的工具, e.g. 正在使用：登記點心
   if (m.activity && m.activity.activity === "tool") return `使用工具：${esc(m.activity.tool || "")}`;
   return m.text ? "思考中&hellip;" : `思考中&hellip; ${Math.round((Date.now() - m.started) / 1000)}s`;
 }
@@ -189,7 +190,7 @@ async function sendChat(){
   await streamChat({message: text, reply_id: current.id, after_stop: afterStop}, ev => {
     if (reply.stopped) return;
     if (ev.delta){ reply.text += ev.delta; reply.activity = null; }   // the line hides while text comes
-    if (ev.activity) reply.activity = {activity: ev.activity, tool: ev.tool};
+    if (ev.activity) reply.activity = {activity: ev.activity, tool: ev.tool, text: ev.text};
     if (ev.error){ reply.error = ev.error; reply.code = ev.code; }
     syncChatLog();
   }, current.abort.signal);

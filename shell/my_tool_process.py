@@ -6,10 +6,12 @@ and writes result.json there. Files, because the tool can print and can read inp
 
 from __future__ import annotations
 
+import ast
 import json
 import sys
 import traceback
 import types
+from collections import deque
 from pathlib import Path
 
 from .db import DbError
@@ -18,27 +20,78 @@ MAX_CHARS = 30_000   # as the other Local Tools of VansPod
 MAX_ERROR_CHARS = 2_000
 MAX_DEPTH = 50   # the JSON writer of the mcp package refuses data that is much deeper
 CUT = "…（回傳值太長，後面沒有顯示）"
+RETURNED = "__vcstage_returned__"   # the name of the notes of note_returns() in the module of the tool
 
 
 def main(folder: Path) -> None:
     request = json.loads((folder / "request.json").read_text(encoding="utf-8"))
     path = Path(request["file"])
+    returned = deque(maxlen=1)   # the line of the last return, or None when the function ended without one
     try:
-        answer = {"result": as_data(load(path)(**request["values"]))}
+        value = load(path, returned)(**request["values"])
+        answer = {"return_line": returned[-1] if returned else None, "result": as_data(value)}
     except BaseException as error:   # also sys.exit()
         answer = failure(error, path.parent)
     (folder / "result.json").write_text(json.dumps(answer), encoding="utf-8")
 
 
-def load(path: Path):
+def load(path: Path, returned: deque):
     """The function of the tool. It runs the text of the file, so a cached older version is never used."""
     module = types.ModuleType(f"tools.{path.stem}")
     module.__file__ = str(path)
     module.__package__ = "tools"
     sys.modules[module.__name__] = module
     text = path.read_bytes().decode("utf-8-sig")   # as the list reads it, also with a coding line
-    exec(compile(text, str(path), "exec"), module.__dict__)
+    tree = ast.parse(text, str(path))
+    note_returns(tree, path.stem)
+    setattr(module, RETURNED, returned)
+    exec(compile(tree, str(path), "exec"), module.__dict__)
     return getattr(module, path.stem)
+
+
+def note_returns(tree: ast.Module, name: str) -> None:
+    """Make the function of the tool note the line of the return that runs: `return x` gets
+    `return (x, RETURNED.append(line))[0]`. The lines in an error stay the same.
+
+    A trace function would give the wrong line for a return in `with` or `try`, and it makes a loop slow.
+    append() is not a Python function, so the tool can call itself as often as before."""
+    function = next((node for node in reversed(tree.body)
+                     if isinstance(node, ast.FunctionDef) and node.name == name), None)
+    if function is None:
+        return
+
+    def note(line: int | None) -> ast.expr:
+        return ast.Call(ast.Attribute(ast.Name(RETURNED, ast.Load()), "append", ast.Load()), [ast.Constant(line)], [])
+
+    for node in find_returns(function):
+        pair = ast.Tuple([node.value or ast.Constant(None), note(node.lineno)], ast.Load())
+        node.value = ast.Subscript(pair, ast.Constant(0), ast.Load())
+        fill_locations(node.value, node)
+    end = ast.Expr(note(None))
+    fill_locations(end, function.body[-1])
+    function.body.append(end)
+
+
+def fill_locations(node: ast.AST, like: ast.AST) -> None:
+    """Give the new nodes the place of like. The nodes from the program keep their own."""
+    todo = [node]
+    while todo:
+        new = todo.pop()
+        if not hasattr(new, "lineno"):
+            ast.copy_location(new, like)
+            todo += ast.iter_child_nodes(new)
+
+
+def find_returns(function: ast.FunctionDef) -> list[ast.Return]:
+    """Each return of this function, in the order of the lines. A function inside it has its own."""
+    found, todo = [], list(function.body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.Return):
+            found.append(node)
+        elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.expr)):
+            todo += ast.iter_child_nodes(node)
+    return sorted(found, key=lambda node: (node.lineno, node.col_offset))
 
 
 def as_data(value):

@@ -14,7 +14,7 @@ The messages of one Session as the student sees them: only the student's text an
 _Avoid_: log, transcript, events
 
 **agent 動態** (agent activity):
-One short line that tells what the Remote Agent does now while it replies, such as 思考中 or 使用工具. It is never the agent's full thinking text, and it is not part of the 對話記錄.
+One short line that tells what the Remote Agent does now while it replies, such as 思考中 or 正在使用：登記點心. It is never the agent's full thinking text, and it is not part of the 對話記錄.
 _Avoid_: 思考過程, thinking, log
 
 **停止** (stop):
@@ -44,6 +44,18 @@ _Avoid_: MCP Server
 **我的工具** (my tool):
 One tool that the student owns in this project: one Python function that does one job, such as 登記點心. The Remote Agent and the Coding Agent can both use it, and it runs only on the student's computer.
 _Avoid_: MCP 工具 (that is a whole MCP server on the platform), Local Tool (that is a tool of VansPod), 外掛, plugin
+
+**試用** (try-out):
+One run of a 我的工具 that the student starts on the 我的工具 page, with values that the student fills in. No agent takes part. It is a real run, so it can change the student's data.
+_Avoid_: 測試, 預覽, preview, dry run
+
+**上一版** (previous version):
+The program of a 我的工具 that the last save or restore on the 我的工具 page replaced. A program that cannot be used does not become the 上一版: after a save, the older 上一版 stays. Each tool has at most one. A change by the Coding Agent makes no 上一版.
+_Avoid_: 備份, backup, 歷史版本
+
+**工具連線** (tool connection):
+What VCStage last saw of the path from VansPod to the 我的工具 of this project. When this VCStage gives the tools to VansPod, it starts as 還沒接通 at each start, and a failed test sets it back. A test that gives no result does not set it back. One of: 已接通, 還沒接通, 沒有啟動 (this VCStage does not give the tools to VansPod). 已接通 tells about the last time, not about this moment.
+_Avoid_: 連線狀態 (that is the chat with the Remote Agent), 授權狀態
 
 **Remote Agent**:
 An agent the student builds in Agent Builder. One project can use several. It runs on the platform, and it reaches the student's computer only through the Local Tools of vans-mcp-server and VansPod.

@@ -4,7 +4,7 @@ Agent Builder 學生專案範本。`README.md` 是你自己專案的說明，這
 
 這是一個在你自己電腦上執行的網頁程式。
 
-- 左邊：選單。之後放你專案的頁面。
+- 左邊：選單。之後放你專案的頁面。下面的「我的工具」顯示你自己的 Python 工具。
 - 中間：舞台。它顯示選單上選的頁面，第一頁是 `stage/index.html`。之後你會用 Coding Agent，把舞台改成你自己的專案。
 - 右邊：和你在 Agent Builder（神通）平台做的 Remote Agent 對話。Agent 的設定也在這裡：按對話框右上角的狀態按鈕。
 
@@ -95,6 +95,21 @@ Remote Agent 在平台上執行。它透過 VansPod 讀寫這個資料夾，也�
    - VansPod 用暱稱連線：選暱稱，輸入一模一樣的暱稱，大小寫要相同。
    - VansPod 用 Google 連線：選 Google，用同一個 Google 帳號。
 
+## 我的工具
+
+「我的工具」是你自己的 Python 工具，放在 `tools/`。一個工具就是一個 Python 函式。
+
+按左邊選單的「我的工具」，中間就會顯示：
+
+- 左欄是 agent 看到的：中文名稱、英文名字、用途和要填的值。
+- 右欄是完整的 Python 程式和行號。
+
+檔案一改，這個畫面會自己更新。工具不能用時，畫面會寫出第幾行和原因。按「複製給 Coding Agent」，再貼給 Coding Agent，請它修好。
+
+想要新工具時，請 Coding Agent 做。寫法在 `tools/README.md`。
+
+只有執行 `uv run app` 的電腦看得到「我的工具」。別台電腦的選單沒有它。
+
 ## 內建資料庫
 
 這個專案有一個內建資料庫：`stage/db/app.db`。網頁和 Agent 都把資料存在這裡。你不用寫 SQL，把需求告訴 Agent 就好。
@@ -160,7 +175,7 @@ Migration 是 `stage/db/migrations/` 裡有編號的 SQL 檔，例如 `001_notes
 執行 `uv run app --host 0.0.0.0`，同一個網路的同學就能打開你的舞台。
 
 - 同學可以：看舞台、使用舞台上的功能，也可以新增、修改和刪除你的資料。
-- 同學不可以：和你的 Remote Agent 聊天、看你的對話、從舞台問 agent，或改 Agent 設定。
+- 同學不可以：和你的 Remote Agent 聊天、看你的對話、從舞台問 agent、改 Agent 設定，或看「我的工具」。
 - 你自己要聊天時，請在這台電腦開 `http://127.0.0.1:8790/`。用平板或別台電腦打開時，也不能聊天。
 
 > 警告：同學改壞資料時，可以用 git 還原，但只救得回 commit 過的資料。做法見「用 git 還原 app.db」。
@@ -226,6 +241,7 @@ shell/          後端（殼層）：可以改，改完重新執行 uv run app
   agent_list.py             讀寫和檢查 agent 名單
   page_question.py          網頁問 agent 的流程
   page_question_cleanup.py  登入後，清掉網頁問 agent 留下來的臨時 Session
+  my_tools_page.py          「我的工具」畫面的連接埠
   stage_version.py          網頁問 agent 時，決定舞台什麼時候重新載入
 tools/          我的工具：一個檔案一個工具，寫法在 tools/README.md
 stage/          你的區域

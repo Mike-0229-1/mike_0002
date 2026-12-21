@@ -1,5 +1,5 @@
 // Page head, resizable columns, stage auto-reload, bootstrap. Loads LAST.
-// The left menu has only the student's pages; the agent settings live in the dock.
+// The left menu has the student's pages and 我的工具; the agent settings live in the dock.
 
 // --- pages: the student lists them in stage/pages.json, so a new page needs no change in shell/.
 // [{"title": "舞台", "file": "index.html", "icon": "home"}, {"title": "關於", "file": "about.html", "icon": "info"}]
@@ -28,8 +28,37 @@ function hashFile(){
   catch(e){ return ""; }   // a broken hash such as #%E0: show the first page
 }
 
+// --- 我的工具 (docs/adr/0009): a page of VCStage on its own port, in a frame of its own.
+// Its hash is #tools. The hash of a student page starts with #/, so a page with the name "tools" still works.
+let TOOLS_PAGE = null;   // the last /api/my-tools/page answer: {url} or {message}; null = not on this computer
+let STAGE_FILE = "";     // the page on the stage; it stays there while 我的工具 is open
+
+const toolsOpen = () => !!TOOLS_PAGE && location.hash === "#tools";
+
+async function loadToolsPage(){
+  const r = await getJSON("/api/my-tools/page");
+  if (r.ok) TOOLS_PAGE = r.data;
+  else if (r.status !== 0) TOOLS_PAGE = null;   // another computer; with status 0 the local program stopped
+}
+
+function showTools(){
+  const open = toolsOpen(), problem = TOOLS_PAGE && TOOLS_PAGE.message || "";
+  document.getElementById("tools-menu").hidden = !TOOLS_PAGE;
+  document.getElementById("tools-link").className = open ? "on" : "";
+  document.getElementById("tools-note").textContent = problem;
+  document.getElementById("view-stage").classList.toggle("off", open);
+  document.getElementById("view-tools").classList.toggle("off", !open);
+  const say = document.getElementById("tools-problem"), frame = document.getElementById("tools-frame");
+  say.textContent = problem && problem + " 舞台和對話照常能用。";
+  say.hidden = !problem;
+  frame.hidden = !!problem;
+  // The frame loads at the first visit. After a restart of VCStage the page has another address.
+  const url = TOOLS_PAGE && TOOLS_PAGE.url;
+  if (url && (open || frame.src) && frame.src !== url) frame.src = url;
+}
+
 function currentPage(){
-  const file = hashFile();
+  const file = toolsOpen() ? STAGE_FILE : hashFile();
   return PAGES.find(p => p.file === file) || PAGES[0];
 }
 
@@ -53,25 +82,28 @@ const ICONS = {
   image:    '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/>',
   map:      '<path d="M9 4l-6 2v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>',
   cart:     '<path d="M3 4h2l2.5 11h11L21 7H6.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
+  tool:     '<path d="M14.5 6.5a4 4 0 0 1 5-3.4l-2.6 2.6 1.4 1.4 2.6-2.6a4 4 0 0 1-5.3 4.7L7 17.8a2 2 0 0 1-2.8-2.8l8.6-8.6"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
   info:     '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
 };
 const icon = name => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.page}</svg>`;
 
 function renderNav(){
-  const cur = currentPage();
+  const cur = toolsOpen() ? null : currentPage();
   document.getElementById("pages").innerHTML = PAGES.map(p =>
     `<a href="#/${esc(encodeURI(p.file))}" class="${p === cur ? "on" : ""}">${icon(p.icon)}<span>${esc(p.title)}</span></a>`).join("");
 }
 
 // Shows the page the hash names. Returns true when the iframe got a new page.
 function showPage(){
-  const page = currentPage();
+  const page = currentPage(), tools = toolsOpen();
+  STAGE_FILE = page.file;
   // a page that left pages.json (or a bad hash): point the hash at the page we show
-  if (location.hash && hashFile() !== page.file)
+  if (!tools && location.hash && hashFile() !== page.file)
     history.replaceState(null, "", location.pathname + location.search + "#/" + encodeURI(page.file));
   renderNav();
-  document.title = page.title + " · VCStage";
+  showTools();
+  document.title = (tools ? "我的工具" : page.title) + " · VCStage";
   const f = document.getElementById("stage"), src = stageUrl(page.file);
   if (f.getAttribute("src") === src) return false;
   f.setAttribute("src", src);
@@ -127,6 +159,7 @@ function watchStage(){
   const es = new EventSource("/api/stage/events");
   es.addEventListener("hello", e => {
     const v = Number(e.data);
+    if (STAGE_SEEN !== null) loadToolsPage().then(showPage);   // VCStage may have started again, with a new port
     // a reconnect: the version may have changed while there was no connection
     if (STAGE_SEEN !== null && v > STAGE_SEEN) applyStageVersion(v);
     else STAGE_SEEN = v;   // the first connect, or a restarted server that counts from 0 again
@@ -186,7 +219,9 @@ async function boot(){
   wireChrome(); wireDock(); watchStage();
   document.getElementById("stage").addEventListener("load", styleStageScrollbars);
   styleStageScrollbars();   // the first page may be loaded already
-  await loadPages(); showPage();
+  document.getElementById("tools-link").innerHTML = icon("tool") + "<span>我的工具</span>";
+  await Promise.all([loadPages(), loadToolsPage()]);
+  showPage();
   window.addEventListener("hashchange", showPage);
   // Check the 連線狀態 again now and then. When the local program stopped, see if it is back.
   // On another computer the answer stays the same: do not ask again.
