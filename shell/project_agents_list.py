@@ -28,7 +28,7 @@ def later(what: str) -> str:
 # code: (the short name, what the student reads). The first state that fits counts.
 MADE_STATES = {
     "record_broken": ("建立記錄壞了", ""),   # the text comes from the file
-    "half_deleted": ("刪到一半", "上次沒有刪完。" + later("繼續刪除")),
+    "half_deleted": ("刪到一半", "上次沒有刪完。"),
     "half": ("做到一半", "上次沒有做完。按「繼續」，會接著做。"),
     "file_gone": ("Agent 設定不見了", "檔案被刪掉或改名了。請 Coding Agent 找回來。"),
     "broken": ("檔案寫錯", ""),
@@ -56,21 +56,24 @@ CONNECTED_STATES = {
     "ready": ("", "別的地方做的，只能用。要改請到 Agent Builder。"),
 }
 # state: the buttons of a row, as (text, the "do" of the window). "send" is the main button of a row.
-# A state that is not here has no button that changes the agent. Only an agent with a 建立記錄 has 修改.
-EDIT = ("修改", "edit")
+# A state that is not here has no button that changes the agent. Only an agent with a 建立記錄 has 修改 and 刪除.
+EDIT, DELETE = ("修改", "edit"), ("刪除", "delete")
 BUTTONS = {
     "not_sent": [("看內容並建立", "send")],
     "other_space": [("看內容並建立", "send")],
     "half": [("繼續", "send")],
-    "gone": [("重新建立", "send")],
+    "half_deleted": [("繼續刪除", "delete"), ("接回去", "send")],
+    "file_gone": [DELETE],
+    "broken": [DELETE],
+    "gone": [("重新建立", "send"), DELETE],
     "other_agent": [("建立新的", "send")],
-    "app_gone": [("修好它", "send")],
-    "platform_changed": [("看差別", "send")],
-    "half_updated": [("再試一次", "send"), EDIT],
-    "tools_waiting": [("接上工具", "send"), EDIT],
-    "changed": [("看差別並更新", "send"), EDIT],
-    "not_listed": [("接上", "send")],
-    "latest": [EDIT],
+    "app_gone": [("修好它", "send"), DELETE],
+    "platform_changed": [("看差別", "send"), DELETE],
+    "half_updated": [("再試一次", "send"), EDIT, DELETE],
+    "tools_waiting": [("接上工具", "send"), EDIT, DELETE],
+    "changed": [("看差別並更新", "send"), EDIT, DELETE],
+    "not_listed": [("接上", "send"), DELETE],
+    "latest": [EDIT, DELETE],
 }
 # The buttons of a connected agent, as (text, do, want). want: agent_work.Asked. The first one is the main button.
 MAKE, CHOOSE = ("建立 agent", "create", None), ("從 Space 選一個", "connect", "choose")
@@ -83,7 +86,7 @@ CONNECTED_BUTTONS = {
     "not_ready": [("準備好", "connect", "ready")],
     "other_agent": [("是同一個", "connect", "same"), REPLACE],
 }
-CANNOT_CHAT = {"no_access", "gone", "app_gone", "not_ready", "not_chosen"}
+CANNOT_CHAT = {"half_deleted", "no_access", "gone", "app_gone", "not_ready", "not_chosen"}
 NO_ANSWER = "現在連不到平台，所以先照專案裡的檔案顯示。"
 SPACE_CLOSED = "你的帳號不能用這個專案的 Space，或這個 Space 不在了。請在上面選自己的 Space。"
 CANNOT_CHANGE = "你的帳號不能改它。"
@@ -109,6 +112,7 @@ class Row:
     notes: list[str] = field(default_factory=list)
     other_project: bool = False   # VCStage made it for another project
     details: dict | None = None   # the 詳細內容, when the platform gave an error for this agent
+    agent_deleted: bool = False   # a half-done 刪除 deleted the agent already
     listed: bool = False       # it is in the 名單
     other_names: tuple[str, ...] = ()   # the other names of its entry: a page can write them too
     app_name: str | None = None   # of the App, when the 名單 has no name of the agent
@@ -122,11 +126,17 @@ class Row:
     def used(self) -> bool:
         return bool(self.pages or self.unnamed_pages or self.maybe_pages or self.unloaded_files)
 
+    def allows(self, code: str, do: str) -> bool:
+        """Not each row of the state has the button."""
+        if code == "half_deleted":
+            return do == "delete" or not self.agent_deleted
+        return do != "delete" or self.record is not None and "other_space" not in self.states
+
     def shown(self) -> dict:
         table = CONNECTED_STATES if self.file is None else MADE_STATES
         code = next(code for code in table if code in self.states)
         label, text = table[code]
-        buttons = [{"text": text, "do": do} for text, do in BUTTONS.get(code, [])] if self.file is not None \
+        buttons = [{"text": text, "do": do} for text, do in BUTTONS.get(code, []) if self.allows(code, do)] if self.file is not None \
             else [{"text": text, "do": do, "want": want} for text, do, want in CONNECTED_BUTTONS.get(code, [])]
         return {"file": self.file, "name": self.name, "purpose": self.purpose, "agent_id": self.agent_id,
                 "app_id": self.app_id, "state": code, "label": label, "text": text or self.text, "notes": self.notes, "details": self.details,
@@ -180,6 +190,7 @@ def made_row(place: Place, file: str, agent: AgentFile | None, record, work: dic
     known = entry or sent or (vars(settings) if settings else None) or (work or {}).get("sent") or {}
     row = Row(str(known.get("name") or file), str(known.get("purpose") or ""), file, record=good, settings=settings,
               listed=entry is not None, other_names=tuple((entry or {}).get("other_names", [])))
+    row.agent_deleted = bool(work) and work.get("agent_deleted") is True
     if entry or good:
         numbers = entry or agent_files.list_entry(good)
         row.agent_id, row.app_id = numbers.get("agent_id"), numbers["app_id"]

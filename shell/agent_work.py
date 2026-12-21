@@ -27,7 +27,6 @@ MESSAGES = {
     "old_agent_gone": "這個專案原來的 agent 不能用了。要不帶它繼續嗎？",
     "agents_move": "換 Space 以後，這個專案的 agent 要重新接上。",
     "space_changed": "這個專案剛剛換了 Space，所以停下來了。請關掉視窗，再看一次清單。",
-    "chat_running": "它正在回答。請等一下再換。",
     "space_no_access": "你的帳號不能用這個 Space。請在第 2 步選自己的 Space。",
     "space_gone": "找不到這個 Space。請在第 2 步選自己的 Space。",
     "no_right": "你的帳號現在不能建立或更新 agent，請告訴老師。",
@@ -49,10 +48,16 @@ MESSAGES = {
     "need_auth": "「vans-mcp 全部」要先授權，所以什麼都沒有送。請先做第 3 步授權，或改選「我的工具」。",
     "tools_unreachable": "現在讀不到 vans-mcp 有哪些工具，所以什麼都沒有送。請等一下再按一次，或改選「我的工具」。",
     "tools_stuck": "接上工具以後它不能聊天，而且 VCStage 拿不掉工具。請到 Agent Builder 拿掉它的 vans-mcp。",
+    "chat_running": "它正在回答。請等它說完，再刪除。",
+    "app_has_others": "它在 Agent Builder 裡和別的 agent 放在一起，所以沒有刪除。請到 Agent Builder 處理。",
+    "used_by_others": "還有別的地方在用它。請先在 Agent Builder 拿掉。",
+    "cannot_check": "VCStage 查不到有沒有別人在用它，所以沒有刪除。請到 Agent Builder 刪，或問老師。",
+    "cannot_tell": "現在不能確定有沒有別人在用它，所以沒有刪除。請等一下再試。",
+    "half_deleted": "沒有刪掉，但是它現在不能聊天。請按「繼續刪除」，或按「接回去」。",
 }
 # The student can press again with no other step first.
 RETRY = {"busy", "model_unknown", "agent_unhealthy", "too_many", "network", "not_sure", "platform_error",
-         "not_written", "not_applied", "tools_stuck", "tools_unreachable", "old_project"}
+         "not_written", "not_applied", "tools_stuck", "tools_unreachable", "old_project", "chat_running", "cannot_tell"}
 # The student must choose something else first, so another window comes (project_agents.plan_of).
 CHOOSE_FIRST = {"first_change", "gone", "other_agent"}
 
@@ -181,6 +186,7 @@ class Desk:
     planned: Place | None = None   # of the plan that the student answers. It counts when the login ended since then
     asked: Asked = Asked()   # for a plan, and for the answer to it
     pages: Callable[[], Found] = Found   # which page asks which agent now
+    is_answering: Callable[[int, set[int]], bool] = lambda _space, _apps: False   # one of these Apps answers now
 
     @property
     def has_login(self) -> bool:

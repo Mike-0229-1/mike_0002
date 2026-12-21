@@ -13,7 +13,7 @@ from .agent_compare import TITLES, last_sent, lost_names, platform_texts, texts_
 from .agent_files import Settings, same_text
 from .agent_tools import Found, find_tools
 from .agent_tools_send import Sending, Sent, check_tools
-from .agent_work import (CHOOSE_FIRST, Desk, Plan, Stop, check_file_name, default_model, no_such_file, not_ready_yet,
+from .agent_work import (CHOOSE_FIRST, Desk, Plan, Stop, check_file_name, default_model, no_such_file,
                          stops, success, write_agent)
 from .mitac import AuthError, MitacClient, MitacError, NetworkError, NotFoundError
 from .platform_errors import UPDATE_AGENT
@@ -41,12 +41,13 @@ class Mine:
     work: dict | None           # its half-done work
 
 
-def find_mine(desk: Desk, file, may_be_gone: bool = False, may_be_first: bool = False) -> Mine:
+def find_mine(desk: Desk, file, may_be_gone: bool = False, may_be_first: bool = False, any_file: bool = False) -> Mine:
     """The files of the agent. Stop when it is not of this project, or when another ticket owns its case.
 
     may_be_gone: 儲存 can go on without the file, because the student has the words.
     may_be_first: only for work that does not change the agent on the platform. Without it, the student must have
-    chosen 和組員用同一個 or made the agent here. Else it is a FirstChange."""
+    chosen 和組員用同一個 or made the agent here. Else it is a FirstChange.
+    any_file: 刪除 does not use the text, so the file can also be gone or broken."""
     if file is None:   # a row with no file was made somewhere else
         raise Stop("not_yours")
     check_file_name(file)
@@ -55,16 +56,16 @@ def find_mine(desk: Desk, file, may_be_gone: bool = False, may_be_first: bool = 
     record = agent_files.record_to_use(desk.place, agents, file, agent_files.read_record(root, file))
     work = agent_files.find_work(desk.place, file, agents and agents["space_id"])
     if work and work.get("kind") == "make":
-        raise Stop("not_yours", "它還沒有建立完，所以還不能改。請先按「繼續」。")
+        raise Stop("not_yours", "它還沒有建立完，所以還不能改，也不能刪。請先按「繼續」。")
     if record is None:
-        raise Stop("not_yours", "它還沒有建立到 Agent Builder，所以這裡還不能改。") if found else no_such_file(file)
+        raise Stop("not_yours", "它還沒有建立到 Agent Builder，所以這裡還不能改，也不能刪。") if found else no_such_file(file)
     if work and work.get("kind") != "update":
-        raise not_ready_yet("刪到一半的 agent")
+        raise Stop("half_deleted", "上次沒有刪完。請先在清單按「繼續刪除」或「接回去」。什麼都沒有改。")
     if agents is not None and record["space_id"] != agents["space_id"]:
-        raise Stop("not_yours", "它在別的 Space，所以這裡還不能改。請先按「看內容並建立」。")
-    if found is None and not may_be_gone:
+        raise Stop("not_yours", "它在別的 Space，所以這裡還不能改，也不能刪。請先按「看內容並建立」。")
+    if found is None and not may_be_gone and not any_file:
         raise no_such_file(file)
-    if found and found.settings is None:
+    if found and found.settings is None and not any_file:
         raise Stop("file_broken", f"{file}.md 不能用：{found.problem}")
     made = agent_files.find_made(desk.place, record["space_id"], file) or {}
     if not may_be_first and made.get("agent_id") != record["agent_id"]:
@@ -74,10 +75,10 @@ def find_mine(desk: Desk, file, may_be_gone: bool = False, may_be_first: bool = 
     return Mine(file, found.settings, found.version, record, work)
 
 
-def read_platform(client: MitacClient, record: dict) -> dict:
+def read_platform(client: MitacClient, record: dict, step: str = UPDATE_AGENT) -> dict:
     """The agent of the 建立記錄 as it is on the platform now, or Missing. A MitacError goes out."""
     try:
-        agent = client.get_agent(record["space_id"], record["agent_id"], UPDATE_AGENT)
+        agent = client.get_agent(record["space_id"], record["agent_id"], step)
     except NotFoundError:
         raise Missing("gone")
     if agent.get("name") != record["platform_name"]:

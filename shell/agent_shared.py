@@ -26,6 +26,14 @@ def plan(desk: Desk, do: str, file: str) -> Plan:
                 do=do, kind="make", place=desk.place, file=file, name=name, seen={"agent_id": mine.record["agent_id"]})
 
 
+def plan_delete(desk: Desk, mine: Mine) -> Plan:
+    """Before 刪除: a new agent cannot delete the old one, so there is no 建立自己的."""
+    name = mine.record["sent"]["name"]
+    return Plan("shared", {"file": mine.file, "name": name, "fields": None, "to_delete": True}, {"share": share},
+                do="delete", kind="delete", place=desk.place, file=mine.file, name=name,
+                seen={"agent_id": mine.record["agent_id"]})
+
+
 def needs_only_the_list(desk: Desk, mine: Mine, agent: dict) -> bool:
     """接上 does not change the agent, so it needs no choice."""
     return not agent_versions.is_listed(desk, mine.record) and not mine.record["tools_waiting"] \

@@ -31,6 +31,7 @@ from pydantic import BaseModel, field_validator
 from . import (agent_files, agent_list, agent_window, chat_partner, db, my_tools, my_tools_page, page_hint,
                page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
 from .agent_work import Stop
+from .answering import Answering
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
 from .my_tool_calls import MyToolCalls
@@ -83,6 +84,7 @@ STATE = State()
 SPACE_MEMORY = space_agents.Memory()   # what the platform said about the agents of the Space, for step 2
 PAGE_HINT = page_hint.PageHint()   # 「這個網頁需要…」 on the right
 MY_TOOL_CALLS = MyToolCalls()   # 停止 tells it which calls it ended, and the tool port refuses them
+ANSWERING = Answering()   # the Apps that answer the chat, a page or a test now: nobody can delete their agent
 REPLY_LOCK = threading.Lock()   # for STATE.reply, STATE.stopped_reply and STATE.messages
 
 
@@ -387,7 +389,7 @@ class AnswerSent:
 
 class MessageAnswered:
     """ASGI middleware: takes a message of the chat on the right out of STATE.messages when its answer ended,
-    also after an error, or when the browser left before the reply stream started."""
+    also after an error, or when the browser left before the reply stream started. The same for ANSWERING."""
 
     def __init__(self, app):
         self._app = app
@@ -400,6 +402,8 @@ class MessageAnswered:
         try:
             await self._app(scope, receive, send)
         finally:
+            if state.get("answering"):
+                ANSWERING.end(*state["answering"])
             if state.get("message_counted"):
                 with REPLY_LOCK:
                     STATE.messages -= 1
@@ -628,8 +632,8 @@ class SpaceBody(BaseModel):
 def no_reply():
     """Nobody answers now, and no message of the chat starts while this is open."""
     with REPLY_LOCK:
-        if STATE.messages or STATE.reply is not None or STAGE_VERSION.is_asking():
-            raise Stop("chat_running")
+        if STATE.messages or STATE.reply is not None or ANSWERING.is_any():
+            raise Stop("chat_running", "它正在回答。請等一下再換。")
         yield
 
 
@@ -711,7 +715,7 @@ def list_of_agents(read) -> dict:
     for agent in answer["agents"]:   # why the last work with this agent stopped, also after the window is closed
         if agent["file"] is not None and agent["file"] == last.get("file"):
             agent["details"] = agent["details"] or last.get("details")
-            if agent["state"] in ("half", "half_updated") and not last["ok"]:
+            if agent["state"] in ("half", "half_updated", "half_deleted") and not last["ok"]:
                 agent["notes"].append(last.get("reason") or last["message"])
     return answer
 
@@ -752,7 +756,7 @@ def start_agent_window(stage_port: int):
     STATE.agents = agents = ProjectAgents(
         AGENTS_FILE.parent, client=lambda: STATE.client,
         old_project=old_project, login_ended=forget_login,
-        pages=pages_now, forget_old=forget_old_project)
+        pages=pages_now, is_answering=ANSWERING.is_busy, forget_old=forget_old_project)
     STATE.agent_window = None
     try:
         STATE.agent_window = agent_window.start(AGENTS_FILE.parent, stage_port, agent_window.AgentWork(
@@ -1052,6 +1056,8 @@ def chat(body: ChatBody, request: Request):
     try:
         c = require_client()
         space, app_id = chat_ids()
+        ANSWERING.start(space, app_id)
+        request.state.answering = (space, app_id)
         if body.app_id is not None and body.app_id != app_id:
             raise ApiError(409, "你在另一個分頁換人了。請再看一次和誰聊。", "partner_changed")
         after_stop = body.after_stop and not body.test   # no note for the settings test
@@ -1169,7 +1175,8 @@ async def agent_ask(body: AskBody, request: Request):
     try:
         name, space, app_id = await page.run(agent_for_question, agents, written)
         try:
-            answer = await page_question.ask(c, space, app_id, body.question, page, request.state.hold.start)
+            with ANSWERING.hold(space, app_id):
+                answer = await page_question.ask(c, space, app_id, body.question, page, request.state.hold.start)
         except PageQuestionError as e:
             if e.code == "not_logged_in" and STATE.client is c:   # 等回答時，學生可能已經重新登入
                 STATE.client, STATE.chat_session = None, None
@@ -1315,7 +1322,8 @@ async def ask_for_connection_test(question: str, page: WaitingPage, on_start, on
     except HTTPException as e:   # no agent, one that is gone, one with no App, or a broken agent 名單
         raise PageQuestionError("no_chat_agent", e.detail) from e
     try:
-        await page_question.ask(c, space, app_id, question, page, on_start, on_item)
+        with ANSWERING.hold(space, app_id):
+            await page_question.ask(c, space, app_id, question, page, on_start, on_item)
     except PageQuestionError as e:
         if e.code == "not_logged_in" and STATE.client is c:   # the student can have a new login by now
             STATE.client, STATE.chat_session = None, None

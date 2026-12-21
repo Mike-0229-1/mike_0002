@@ -57,11 +57,12 @@ class MockAgents:
     def __init__(self):
         self.agents: dict[int, dict] = {}   # 每一個都有 "space"
         self.apps: dict[int, dict] = {}
+        self._last = FIRST_NUMBER - 1   # 刪掉的編號不再用
         self._lock = threading.Lock()
 
     def add(self, items: dict[int, dict], new: dict) -> int:
         with self._lock:
-            number = FIRST_NUMBER + len(self.agents) + len(self.apps)
+            number = self._last = self._last + 1
             items[number] = {**new, "id": number}
             return number
 
@@ -125,6 +126,9 @@ class MockClient:
                 *(app for app in self.made.apps.values() if app["space"] == space_id)]
         return [app for app in apps if name in (None, app["name"]) and agent_id in (None, app.get("parent_agent_id"))]
 
+    def list_apps_of(self, space_id: int, agent_id: int, step: str = "") -> tuple[list[dict], bool]:
+        return self.list_apps(space_id, agent_id=agent_id), False
+
     # --- 建立 agent（shell/project_agents.py 用的那幾個）
     def get_space(self, space_id: int, step: str = "") -> dict:
         self._check_space(space_id)
@@ -153,16 +157,24 @@ class MockClient:
         self.get_agent(space_id, agent_id)
         self.made.agents[agent_id].update(copy.deepcopy(fields))
 
+    def delete_agent(self, space_id: int, agent_id: int, step: str = "") -> None:
+        self.get_agent(space_id, agent_id)
+        if self.list_apps(space_id, agent_id=agent_id):
+            raise MitacError("還有人用它。", status=409)
+        del self.made.agents[agent_id]
+
     def agent_is_healthy(self, space_id: int, agent_id: int, step: str = "") -> bool:
         self.get_agent(space_id, agent_id)
         return True
 
     def get_app(self, space_id: int, app_id: int, step: str = "") -> dict:
-        if app_id >= FIRST_NUMBER:
-            return self.made.find(self.made.apps, space_id, app_id)
-        self._check_app(space_id, app_id)   # 小的編號不是在這裡建立的，例如舊專案 .env 裡的 App
-        return next((app for app in self.list_apps(space_id) if app["id"] == app_id),
-                    {"id": app_id, "name": "這個專案的 App（模擬）"})
+        if app_id < FIRST_NUMBER:   # 不是在這裡建立的，例如舊專案 .env 裡的 App。它沒有 agent
+            self._check_app(space_id, app_id)
+            return next((app for app in self.list_apps(space_id) if app["id"] == app_id),
+                        {"id": app_id, "name": "這個專案的 App（模擬）"})
+        app = self.made.find(self.made.apps, space_id, app_id)
+        parent = app.get("parent_agent_id")
+        return {**app, "agents": [] if parent is None else [{"id": parent}]}
 
     def parent_agent(self, space_id: int, app_id: int, step: str = "") -> dict:
         return self.get_agent(space_id, self.get_app(space_id, app_id).get("parent_agent_id"))
@@ -178,6 +190,10 @@ class MockClient:
     def attach_agent(self, space_id: int, app_id: int, agent_id: int, step: str = "") -> None:
         self.get_app(space_id, app_id), self.get_agent(space_id, agent_id)
         self.made.apps[app_id]["parent_agent_id"] = agent_id
+
+    def detach_agents(self, space_id: int, app_id: int, step: str = "") -> None:
+        self.get_app(space_id, app_id)
+        self.made.apps[app_id].pop("parent_agent_id", None)
 
     def list_mcp_servers(self, space_id: int, step: str = "") -> list[dict]:
         self._check_space(space_id)
