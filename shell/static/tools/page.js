@@ -7,7 +7,7 @@ let TOOLS = null;      // the last /api/tools list; null = no answer yet
 let CHOSEN = null;     // tool_name of the tool on the screen
 let SHOWN = "";        // the JSON of that tool, to draw only a change
 let ASKING = false;
-let SAVES = 0;         // how many saves changed TOOLS: an older list must not replace them
+let SAVES = 0;         // how many saves and restores changed TOOLS: an older list must not replace them
 
 const chosenTool = () => TOOLS.find(tool => tool.tool_name === CHOSEN);
 
@@ -23,7 +23,7 @@ async function refresh(){
   show();
 }
 
-// The answer of a save has the tool as the list gives it. Show it now, not after the next list.
+// The answer of a save or a restore has the tool as the list gives it. Show it now, not after the next list.
 function replaceTool(tool){
   SAVES++;
   TOOLS = TOOLS.map(old => old.tool_name === tool.tool_name ? tool : old);
@@ -67,7 +67,7 @@ function choose(name){
     if (hasUnsaved()) return showLeave(TOOLS.find(tool => tool.tool_name === name));
     endEdit();
   }
-  SAVED = "";
+  DONE = {version: "", say: ""};
   CHOSEN = name;
   show();
 }
