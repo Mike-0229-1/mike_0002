@@ -143,7 +143,7 @@ def test_connected_needs_the_tool_in_the_events_and_a_request(run_app, platform)
 def assert_not_connected(answer: dict) -> None:
     assert (answer["ok"], answer["state"]) == (True, "waiting")
     checks = "\n".join(answer["checks"])
-    for words in ("Vans MCP", "list_my_tools", "use_my_tool", "VansPod", "這個資料夾", "問老師"):
+    for words in ("有沒有接「我的工具」", "VansPod", "這個資料夾", "問老師"):
         assert words in checks
 
 
@@ -208,11 +208,16 @@ def test_the_test_asks_the_partner_of_the_chat(run_app, platform, monkeypatch):
         assert connection()["partner"] == "老師"
         assert press_test().json()["state"] == "connected"
         assert asked == [81]
+        platform.events = [SAYS_DONE]
+        assert press_test().json()["checks"][0] == "「老師」有沒有接「我的工具」。"
+        this_computer().post("/api/chat/partner", json={"app_id": 76})
+        assert connection()["checks"][0] == "「老師」有沒有接「我的工具」。"   # who the failed test asked
+        this_computer().post("/api/chat/partner", json={"app_id": 81})
         server.AGENTS_FILE.write_text(json.dumps({"space_id": 2, "default": "海盜", "agents": agents[:1]}), encoding="utf-8")
         answer = press_test().json()
         assert answer["ok"] is False and "「老師」不在了。請換一個人聊" in answer["message"]
         assert connection()["partner"] is None
-        assert asked == [81]   # nobody takes its place
+        assert asked == [81, 81]   # nobody takes its place
 
     run_app(while_open)
 
@@ -431,7 +436,7 @@ def test_a_platform_error_gives_the_reason_and_leaves_the_state(run_app, platfor
         call_tool_port(run_app.root)
         platform.app_gone = True
         answer = press_test().json()
-        assert answer["ok"] is False and "agent" in answer["message"]
+        assert answer["ok"] is False and "平台上找不到現在的 agent" in answer["message"]
         assert connection()["state"] == "connected"   # the test did not tell anything about the tools
         platform.app_gone = False
         platform.events = [{"error": "模型太忙", "error_type": "Busy"}]

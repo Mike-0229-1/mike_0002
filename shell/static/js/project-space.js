@@ -79,6 +79,7 @@ async function spaceSaved(r, text){
   if (r.status === 401) return handleAuthFail(r);
   if (r.ok) SET.auth = null;   // step 3 is about the tools of this Space
   saySpace(r.ok ? text : r.data.error || "沒有換。請再試一次。", r.ok, r.ok ? null : r.data.details);
+  readGoneAgain();
   await syncAgent();   // the 聊天對象 has another App now, or it has none
   await refreshSettings();
   document.getElementById("f-space")?.focus();
@@ -94,6 +95,7 @@ async function startRebuild(){
 async function rereadList(){
   saySpace("");
   SET.rebuild = false;
+  readGoneAgain();
   await syncAgent();
   await refreshSettings();
 }

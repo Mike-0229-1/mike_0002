@@ -57,6 +57,23 @@ function keepSpaceList(render){
   findSpaceAgents();
   const list = document.getElementById("space-list");
   if (list) list.scrollTop = top;
+  goToSpaceAgents();
+}
+
+// 「Space 裡其他的…」 of the chat: open the 連線設定 at this block. The block comes when the platform answered, so
+// each render goes there until then.
+let GO_TO_SPACE = false;
+function openSpaceAgents(){
+  GO_TO_SPACE = true;
+  openSettings();
+}
+function goToSpaceAgents(){
+  const box = document.getElementById("space-agents");
+  if (!GO_TO_SPACE || !SETTINGS_OPEN || !box) return;
+  (box.firstElementChild ? box : document.getElementById("set-2")).scrollIntoView({block: "start"});
+  if (SET.space === undefined) return;
+  GO_TO_SPACE = false;
+  if (!document.activeElement?.closest("input, select, textarea")) box.querySelector("button")?.focus({preventScroll: true});
 }
 
 // Draw the block again. The search field stays while the student types in it.

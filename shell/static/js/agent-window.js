@@ -54,6 +54,7 @@ async function reopenAgentWindow(){
 // An answer came: the list, and the first 聊天對象 can be new.
 async function agentsChanged(){
   loadPageHint(true);
+  readGoneAgain();
   await syncAgent();
   if (SETTINGS_OPEN) await refreshSettings();
 }

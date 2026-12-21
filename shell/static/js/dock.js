@@ -91,16 +91,17 @@ async function loadPartnerTools(){
   renderWhoBar();
 }
 
-// Why this agent cannot chat, or "". The last check of the list in the settings also knows what the platform says.
+// Why this agent cannot chat, or "". agent.why is from the files. The last check of the list also knows what the platform says.
 function cannotChat(agent){
   const row = (SET.project || []).find(a => a.app_id === agent.app_id && a.name === agent.name);
-  return agent.app_id === null || (row && !row.can_chat) ? (row && row.label) || "現在不能聊天" : "";
+  return agent.why || (row && !row.can_chat ? row.label || "現在不能聊天" : "");
 }
 const isPartner = agent => !!PARTNER.partner && PARTNER.partner.app_id === agent.app_id && PARTNER.partner.name === agent.name;
 
 function renderWhoBar(){
   const el = document.getElementById("whobar"), now = PARTNER.partner, usable = now && now.state !== "gone" && !PARTNER_GONE;
-  const shown = STATUS && STATUS.logged_in && (PARTNER.agents.length || now);   // an old project has no names
+  const shown = STATUS && STATUS.logged_in   // an old project has no names
+    && (PARTNER.agents.length || now || (STATUS.no_agent && STATUS.space_id));
   if (!shown || busy()) MENU_OPEN = false;
   const item = (agent, i) => {
     const why = cannotChat(agent), on = usable && isPartner(agent);
@@ -118,15 +119,19 @@ function renderWhoBar(){
     ${now && now.state === "replaced" ? `<p>專案的「${esc(now.name)}」換成新的了。
       <button class="sessbtn" onclick="talkTo(PARTNER.partner.new)" ${busy() ? "disabled" : ""}>和新的聊</button></p>` : ""}
     <div class="whomenu" id="whomenu" role="menu" aria-labelledby="who-lab" ${MENU_OPEN ? "" : "hidden"}>${PARTNER.agents.map(item).join("")
-      || `<p>還沒有別的 agent。</p>`}</div>`;
+      }<button type="button" role="menuitem" class="more" tabindex="-1" onclick="toggleWhoMenu(false, false); openSpaceAgents()"
+        ><i></i><span>Space 裡其他的…</span></button></div>`;
   if (WHO_HTML === html) return;   // no change: keep the focus
-  el.innerHTML = WHO_HTML = html;
+  const at = MENU_OPEN ? [...el.querySelectorAll("#whomenu button")].indexOf(document.activeElement) : -1;
+  keepFocus(el, () => { el.innerHTML = WHO_HTML = html; });
+  const items = el.querySelectorAll("#whomenu button");   // the reason in the item with the focus can be new
+  if (at >= 0 && !el.contains(document.activeElement)) items[Math.min(at, items.length - 1)].focus();
 }
 
 function toggleWhoMenu(open, focus = true){
   if (open === MENU_OPEN) return;
   MENU_OPEN = open; renderWhoBar();
-  if (open) loadPartner();   // the project can have a new agent
+  if (open){ loadPartner(); loadProjectAgents("?opened=1"); }   // a new agent, and who cannot chat now
   if (!focus) return;
   const menu = document.getElementById("whomenu");
   const to = open ? menu.querySelector("[aria-checked=true]") || menu.querySelector("button") : document.getElementById("whobtn");
@@ -165,7 +170,7 @@ async function talkTo(agent, sayWhyNot = showPartnerNote){
   if (r.status === 401) await loadStatus();
   if (!r.ok){ sayWhyNot(r.data.error || "換不了人。請再試一次。", r.data.code); return false; }
   renderWhoBar();
-  if (PARTNER_GONE) SESSIONS_FOR = "";   // the same agent again: ask the platform again
+  readGoneAgain();   // the student can choose the same agent again
   if (SETTINGS_OPEN) closeSettings();
   await syncAgent();
   return true;
@@ -175,7 +180,13 @@ async function talkTo(agent, sayWhyNot = showPartnerNote){
 function otherAgents(){
   const picks = PARTNER.agents.map((agent, i) => isPartner(agent) || cannotChat(agent) ? "" :
     `<button type="button" onclick="talkTo(PARTNER.agents[${i}])"><b>${esc(agent.name)}</b>${numberOf(agent)}</button>`).join("");
-  return picks && `<div class="talkto">${picks}</div>`;
+  return `<div class="talkto">${picks}<button type="button" onclick="openSpaceAgents()">Space 裡其他的…</button></div>`;
+}
+
+// The agents changed, and maybe the one that was gone is there again, for example after 重新建立. Then the next
+// syncAgent() asks the platform again, also when the App is the same.
+function readGoneAgain(){
+  if (PARTNER_GONE) SESSIONS_FOR = "";
 }
 
 // Read /api/status again. When the chat has another agent or App now (和它聊, another tab, a save, or a git pull),
@@ -219,7 +230,7 @@ function openSettings(){
   refreshSettings(true);
 }
 function closeSettings(){
-  SETTINGS_OPEN = false;
+  SETTINGS_OPEN = GO_TO_SPACE = false;
   document.body.classList.remove("settings-open");
   placePageHint();
   syncConn();
@@ -256,8 +267,9 @@ async function doRelogin(){
 
 // ---------- chat
 function errorHint(code){
+  if (code === "partner_gone") return otherAgents();
   if (code === "auth" || code === "config")
-    return `${code === "config" ? otherAgents() : ""}<br><a href="#" onclick="openSettings();return false">打開連線設定</a>`;
+    return `${code === "config" && PARTNER.partner ? otherAgents() : ""}<br><a href="#" onclick="openSettings();return false">打開連線設定</a>`;
   if (code === "network") return `<br>請確認這台電腦連得到學校的伺服器。`;
   return "";
 }
@@ -271,7 +283,7 @@ function activityText(m){
 
 function renderChatLog(){
   if (LIST_ERROR) return `<div class="card error"><div class="r">${esc(LIST_ERROR)}</div>${errorHint("auth")}</div>`;
-  if (NO_AGENT && !SENDING) return `<div class="empty">還沒有 agent。請打開「連線設定」，完成第 2 步。${errorHint("auth")}</div>`;
+  if (NO_AGENT && !SENDING) return `<div class="empty">還沒有 agent。請 Coding Agent 幫你做一個，或打開「連線設定」建立一個。${errorHint("auth")}</div>`;
   if (!CHAT.length)
     return `<div class="empty">在這裡和${STATUS && STATUS.agent ? `「${esc(STATUS.agent)}」聊` : "你在 Agent Builder 做的 agent 對話"}。它改了 <code>stage/</code> 裡的檔案，中間的舞台會自動更新。</div>`;
   return CHAT.map((m, i) => {
@@ -330,9 +342,14 @@ async function sendChat(){
   clearInterval(ticker);
   reply.pending = false; reply.activity = null;
   if (!reply.text && !reply.error && !reply.stopped) reply.error = "agent 沒有回覆文字。";
-  if (reply.code === "partner_changed"){   // another tab changed the agent: nothing was sent, so the text comes back
-    CHAT.splice(-2); PARTNER_NOTE = reply.error;
-    input.value = input.value || text;
+  if (reply.code === "partner_changed" || reply.code === "partner_gone"){   // nobody got the text, so it comes back
+    CHAT.splice(-2);
+    input.value = [text, input.value].filter(Boolean).join(" ");   // the student can have more words there now
+    if (reply.code === "partner_changed") PARTNER_NOTE = reply.error;
+    else {   // loadSessions() below asks the platform if the agent is really gone
+      PARTNER_GONE = true; SESSIONS = []; CURRENT = null;
+      CHAT.push({role: "agent", text: "", error: reply.error, code: reply.code, details: reply.details});
+    }
   }
   syncChatLog();
   // After 停止, wait until the backend has the stop. Then the next message starts after it.
@@ -377,9 +394,9 @@ function syncSessions(){
   if (!CURRENT) opts.unshift(`<option value="">（新對話）</option>`);
   pick.innerHTML = opts.join("");
   pick.value = CURRENT || "";
-  pick.disabled = busy() || !isConfigured();
+  pick.disabled = busy() || !isConfigured() || PARTNER_GONE;
   const send = document.getElementById("dsend");   // while the agent replies, it is the 停止 button
-  const stopped = !!LIST_ERROR || NO_AGENT || PARTNER_GONE;
+  const stopped = !!LIST_ERROR || NO_AGENT || PARTNER_GONE || noApp();
   send.disabled = LOADING || (stopped && !SENDING) || (SENDING && !!CURRENT_REPLY && !!CURRENT_REPLY.request);
   document.getElementById("dmsg").disabled = stopped;
   send.textContent = SENDING ? "■ 停止" : "送出";
@@ -415,7 +432,7 @@ async function loadSessions(openNewest){
   LOADING = false;
   if ([400, 403, 404].includes(r.status) && !LIST_ERROR){   // the 聊天對象 does not work: say why, use no other agent
     SESSIONS = []; CURRENT = null; PARTNER_GONE = r.data.code === "partner_gone";
-    if (openNewest){ CHAT.length = 0; chatError(r.data.error, "config", r.data.details); }   // else the failed reply already says it
+    if (openNewest){ CHAT.length = 0; chatError(r.data.error, PARTNER_GONE ? "partner_gone" : "config", r.data.details); }   // else the failed reply already says it
     syncSessions(); return;
   }
   if (!r.ok){ if (r.status === 401) await loadStatus(); syncSessions(); return; }
