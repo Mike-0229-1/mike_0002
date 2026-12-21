@@ -121,9 +121,10 @@ async function saveEdit(){
     return;
   }
   edit.wrong = wrongOf(r.data);
-  if (r.status === 0) edit.unsure = true;   // it stays: a later change of the file can be this save
-  if (!edit.wrong) edit.problem = r.status === 0
-    ? "VCStage 沒有回應，不知道有沒有存檔。先複製你的文字，再重新整理網頁，看看程式。如果沒有存到，再貼上並存檔。"
+  const noAnswer = r.status === 0 || (r.ok && r.data.ok === undefined);   // or nobody can read the answer
+  if (noAnswer) edit.unsure = true;   // it stays: a later change of the file can be this save
+  if (!edit.wrong) edit.problem = noAnswer
+    ? "沒有收到 VCStage 的回答，不知道有沒有存檔。先複製你的文字，再重新整理網頁，看看程式。如果沒有存到，再貼上並存檔。"
     : r.data.message || r.data.error || `沒有存檔：VCStage 回覆了錯誤（HTTP ${r.status}）。`;
   updateEdit();
   edit.box.focus();

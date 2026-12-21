@@ -21,6 +21,7 @@ from pathlib import Path
 import uvicorn
 from dotenv import load_dotenv, set_key
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
@@ -592,6 +593,21 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
                 pass   # only a leftover test Session in the list
 
 
+class ReplyResponse(StreamingResponse):
+    """The answer of /api/chat. When it ends, it closes stream_reply() at once. After the browser left in the middle
+    of a reply, Python can do that much later, and STATE.reply stays until then."""
+
+    def __init__(self, reply, **options):
+        super().__init__(reply, **options)
+        self._reply = reply
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await run_in_threadpool(self._reply.close)   # it can call the platform
+
+
 def error_stream(e: HTTPException) -> StreamingResponse:
     # 403 and 404: this account cannot use the App of the 預設 agent
     code = {401: "auth", 400: "config", 403: "config", 404: "config", 502: "network"}.get(e.status_code, "agent")
@@ -672,10 +688,10 @@ def chat(body: ChatBody, request: Request):
             session_id = STATE.chat_session
     except HTTPException as e:
         return error_stream(e)
-    return StreamingResponse(stream_reply(c, space, app_id, session_id, body.message, throwaway=body.test,
-                                          reply_id=body.reply_id, after_stop=after_stop),
-                             media_type="text/event-stream",
-                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    return ReplyResponse(stream_reply(c, space, app_id, session_id, body.message, throwaway=body.test,
+                                      reply_id=body.reply_id, after_stop=after_stop),
+                         media_type="text/event-stream",
+                         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @app.post("/api/chat/stop")
