@@ -7,6 +7,7 @@ from clients import another_computer, this_computer
 from test_agent_list import MADE, PIRATE, RECORD, TEACHER, a_list, project  # noqa: F401  (project is a fixture)
 
 from shell import agent_files, server
+from shell.mitac import ForbiddenError, NetworkError, NotFoundError
 
 
 def choose(app_id, **more):
@@ -103,6 +104,31 @@ def test_without_a_default_it_is_the_first_one_of_the_list(project):  # noqa: F8
     assert asked(project) == [81]
 
 
+def write_pages(project, monkeypatch, **pages):  # noqa: F811
+    """pages: the name of the file, and the agent that it asks."""
+    stage = project.agents.parent / "stage"
+    stage.mkdir()
+    for file, name in pages.items():
+        (stage / f"{file}.html").write_text(f"<script>agent.ask(q, {{ agent: '{name}' }})</script>", encoding="utf-8")
+    monkeypatch.setattr(server, "STAGE", stage)
+
+
+def test_without_a_default_it_is_the_one_that_most_pages_ask(project, monkeypatch):  # noqa: F811
+    project.write(a_list(PIRATE, {**TEACHER, "other_names": ["考試老師"]}, default=""))
+    write_pages(project, monkeypatch, shop="海盜店長", quiz="出題老師", exam="考試老師")
+    project.chat()
+    assert asked(project) == [81]
+    for number in range(3):
+        (server.STAGE / f"new{number}.html").write_text("<script>agent.ask(q, { agent: '海盜店長' })</script>",
+                                                        encoding="utf-8")
+    assert partner()["name"] == "出題老師"   # the first decision stays
+
+
+def test_the_default_comes_before_the_pages(two, monkeypatch):
+    write_pages(two, monkeypatch, quiz="出題老師")
+    assert partner()["name"] == "海盜店長"
+
+
 def test_an_old_project_with_only_env_has_a_chat_and_no_choice(project):  # noqa: F811
     assert this_computer().get("/api/chat/partner").json() == {"partner": None, "agents": []}
     assert project.chat()[-1] == {"done": True}
@@ -135,7 +161,7 @@ def test_an_agent_that_left_the_project_is_gone_and_nobody_takes_its_place(two):
     status = two.status()
     assert (status["partner"], status["agent"], status["app_id"], status["no_agent"]) == ("gone", "出題老師", "", False)
     [answer] = two.chat()
-    assert answer["code"] == "config" and answer["error"].startswith("「出題老師」不在了。請換一個人聊")
+    assert answer["code"] == "partner_gone" and answer["error"].startswith("「出題老師」不在了。請換一個人聊")
     listed = this_computer().get("/api/sessions")
     assert (listed.status_code, listed.json()["code"]) == (400, "partner_gone")
     assert two.platform.calls == []
@@ -150,6 +176,54 @@ def test_a_new_name_keeps_the_agent(two):
     choose(81)
     two.write(a_list(PIRATE, {**TEACHER, "name": "考試老師"}))
     assert (partner()["name"], partner()["state"]) == ("考試老師", "ok")
+    assert (two.status()["agent"], two.status()["app_id"]) == ("考試老師", "81")
+    two.write(a_list(PIRATE, {**TEACHER, "name": "考試老師", "app_id": 90}))   # the new name counts from now on
+    assert (partner()["name"], partner()["state"]) == ("考試老師", "replaced")
+
+
+@pytest.mark.parametrize("error, says", [(ForbiddenError, "你的帳號看不到「出題老師」。請換一個人聊"),
+                                         (NotFoundError, "「出題老師」不在了。請換一個人聊")])
+def test_an_agent_that_the_platform_does_not_give_is_gone_in_an_open_session(two, error, says):
+    choose(81)
+    two.chat()
+
+    def closed(*_, **__):
+        raise error("x")
+    two.platform.run_sse = two.platform.list_sessions = closed
+    before = chat_file(two).read_bytes()
+    [answer] = two.chat()
+    assert answer["code"] == "partner_gone" and answer["error"].startswith(says)
+    listed = this_computer().get("/api/sessions")
+    assert (listed.json()["code"], listed.json()["error"]) == ("partner_gone", answer["error"])
+    assert chat_file(two).read_bytes() == before
+
+
+def test_a_session_that_is_gone_does_not_mean_that_the_agent_is_gone(two):
+    two.chat()
+
+    def gone(*_, **__):
+        raise NotFoundError("x")
+    two.platform.run_sse = gone
+    [answer] = two.chat()
+    assert answer == {"error": "找不到這個對話，也可能是這個 agent 已經不在了。請按「新對話」再試一次。還是不行時，請換一個人聊。",
+                      "code": "config"}
+
+
+def test_a_platform_that_does_not_answer_does_not_make_the_agent_gone(two, monkeypatch):
+    choose(81)
+    before = chat_file(two).read_bytes()
+
+    def silent(*_, **__):
+        raise NetworkError("連不到")
+    monkeypatch.setattr(two.platform, "list_sessions", silent)
+    monkeypatch.setattr(two.platform, "create_session", silent)
+    monkeypatch.setattr(two.platform, "check_connection", lambda *_: "unreachable")
+    listed = this_computer().get("/api/sessions")
+    assert listed.status_code == 502 and "code" not in listed.json()
+    assert two.chat()[0]["code"] == "network"
+    assert this_computer().get("/api/connection").json() == {"state": "unreachable"}
+    assert (partner()["name"], partner()["state"]) == ("出題老師", "ok")
+    assert chat_file(two).read_bytes() == before
 
 
 def test_another_agent_with_the_same_name_does_not_take_the_chat(two):
@@ -183,6 +257,18 @@ def test_an_agent_that_is_made_but_not_in_the_list_can_chat(two):
     assert two.read() == a_list(PIRATE, TEACHER)
 
 
+def test_the_menu_has_each_agent_of_the_project_and_says_who_cannot_chat(two, monkeypatch):
+    two.write(a_list(PIRATE, {**TEACHER, "app_id": None}))
+    agent_files.write_record(two.agents.parent, "snack", RECORD)   # made, and in no page and not in the 名單
+    folder = two.agents.parent / "agents"
+    folder.mkdir(exist_ok=True)
+    (folder / "story.md").write_text("---\n名字：故事姐姐\n用途：說故事\n工具：我的工具\n---\n你會說故事。\n", encoding="utf-8")
+    menu = {agent["name"]: (agent["app_id"], agent["why"])
+            for agent in this_computer().get("/api/chat/partner").json()["agents"]}
+    assert menu == {"海盜店長": (76, None), "出題老師": (None, "還沒接上"), "點心師傅": (90, None),
+                    "故事姐姐": (None, "還沒送出")}
+
+
 def test_only_an_agent_of_the_project_can_be_chosen(two):
     assert choose(999).status_code == 404
     assert not chat_file(two).exists()
@@ -193,6 +279,8 @@ def test_a_message_from_a_screen_with_another_agent_is_not_sent(two):
     [answer] = two.chat(app_id=76)
     assert answer == {"error": "你在另一個分頁換人了。請再看一次和誰聊。", "code": "partner_changed"}
     assert two.platform.calls == []
+    [answer] = two.chat(app_id=76, test=True)   # the test in step 4 says who it asks
+    assert answer["code"] == "partner_changed" and two.platform.calls == []
     assert two.chat(app_id=81)[-1] == {"done": True}
 
 

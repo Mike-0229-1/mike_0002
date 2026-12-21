@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Callable
 
-from . import agent_files, agent_link, agent_names
+from . import agent_files, agent_link, agent_names, chat_partner
 from .agent_files import ALL_TOOLS, Place, same_text
 from .agent_steps import NO_ANSWER, Steps, is_refusal, platform_name
 from .agent_tools import find_tools
@@ -306,6 +306,11 @@ class Making(Steps):
         replaces = self._work.get("replaces")
         name = agent_names.listed_name(self._desk, replaces) if replaces else None
         write_agent(self._client, self._place, self._work["file"], record, replaces, self._work.get("agreed", ""))
+        if replaces and self._work.get("old_app") is not None:   # 重新建立. After 建立自己的 the chat stays with the old one
+            try:
+                chat_partner.follow(self._place, replaces, record)
+            except OSError:
+                pass   # the agent is ready. The chat shows 和新的聊
         return agent_names.with_reminder(self._desk, name, success(self._work["file"], record, self._notes, tools.details))
 
     # --- the agent and the App

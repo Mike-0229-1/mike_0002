@@ -248,7 +248,7 @@ def check(data) -> dict:
             raise BadList(f"名字「{name}」重複了")
     default = data["default"].strip()
     if default and default not in names:
-        raise BadList(f"預設 agent「{default}」不在名單裡")
+        raise BadList(f"沒有寫名字的網頁問的「{default}」不在名單裡")
     return {**data, "default": default, "agents": agents}
 
 

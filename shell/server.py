@@ -118,7 +118,7 @@ class ApiError(HTTPException):
         self.code, self.details = code, details
 
 
-NO_AGENT = "還沒有 agent。請打開右邊的「連線設定」，完成第 2 步。"
+NO_AGENT = "還沒有 agent。請打開「連線設定」完成第 2 步。"
 
 
 def no_agent() -> ApiError:
@@ -130,9 +130,18 @@ def this_place() -> agent_files.Place:
     return agent_files.Place(env("MITAC_BASE_URL"), env("MITAC_EMAIL"), AGENTS_FILE.parent)
 
 
-def chat_agent(agents: dict) -> dict | None:
+def chat_agent(agents: dict, remember: bool = True) -> dict | None:
     """The 聊天對象: the agent of the chat on the right, its connection state and its tests, or None (chat_partner.find)."""
-    return chat_partner.find(this_place(), agents, remember=bool(STATE.client and STATE.client.token))
+    return chat_partner.find(this_place(), agents, remember and bool(STATE.client and STATE.client.token),
+                             lambda: rows_from_files(agents))
+
+
+def rows_from_files(agents: dict) -> list[dict]:
+    """The list of step 2 as the files say, or [] when another program has made-agents.json."""
+    try:
+        return project_agents_list.from_files(this_place(), agents, pages_now())
+    except OSError:
+        return []
 
 
 def require_ids() -> tuple[int, int]:
@@ -146,7 +155,7 @@ def require_ids() -> tuple[int, int]:
     if agent["state"] == chat_partner.GONE:
         raise partner_gone(400, agent["name"])
     if agent["app_id"] is None:
-        raise HTTPException(400, f"「{agent['name']}」還沒有選 App，請到「連線設定」選一個。")
+        raise HTTPException(400, f"「{agent['name']}」還不能聊天。請打開「連線設定」，看第 2 步的說明。")
     return agents["space_id"], agent["app_id"]
 
 
@@ -199,8 +208,8 @@ def chat_problem(status: int, details: dict | None = None) -> ApiError:
     if agent:
         return partner_gone(status, agent["name"], details)
     # an old project with no agent 名單, or the list broke after the call started
-    reason = "你的帳號不能用現在的 App" if status == 403 else "找不到現在的 App"
-    return ApiError(status, f"{reason}，請到「連線設定」換成自己的 App。", details=details)
+    reason = "你的帳號看不到現在的 agent" if status == 403 else "平台上找不到現在的 agent"
+    return ApiError(status, f"{reason}，請換一個人聊，或打開「連線設定」。", details=details)
 
 
 def call_chat(fn, *args):
@@ -837,11 +846,21 @@ def files_for_command() -> None:
 
 @app.get("/api/chat/partner")
 def get_partner():
-    """The 聊天對象, and the agents that can take its place. new: only when partner.state is replaced."""
+    """The 聊天對象, and each agent of the project. new: only when partner.state is replaced.
+    why: why nobody can chat with this agent, as the files say, or None."""
     agents = read_agents()
     if agents is None:   # an old project: the App of .env, without a name
         return {"partner": None, "agents": []}
-    return {"partner": chat_agent(agents), "agents": chat_partner.everyone(AGENTS_FILE.parent, agents)}
+    return {"partner": chat_agent(agents), "agents": menu_of_the_chat(agents)}
+
+
+def menu_of_the_chat(agents: dict) -> list[dict]:
+    rows = rows_from_files(agents)
+    if not rows:
+        return [{**one, "why": None if one["app_id"] is not None else "現在不能聊天"}
+                for one in chat_partner.everyone(AGENTS_FILE.parent, agents)]
+    return [{"name": row["name"], "agent_id": row["agent_id"], "app_id": row["app_id"],
+             "why": None if row["can_chat"] else row["label"] or "現在不能聊天"} for row in rows]
 
 
 @app.get("/api/chat/partner/tools")
@@ -967,7 +986,7 @@ def check_one(run_check, space: int, item_id: int) -> dict:
 # --- chat
 # The platform gives the same 404 when only the Session is gone and when the App is deleted.
 SESSION_OR_APP_GONE = ("找不到這個對話，也可能是這個 agent 已經不在了。請按「新對話」再試一次。"
-                       "還是不行時，請換一個人聊，或打開「連線設定」。")
+                       "還是不行時，請換一個人聊。")
 
 
 def sse_error(text: str, code: str, details: dict | None = None) -> str:
@@ -977,6 +996,27 @@ def sse_error(text: str, code: str, details: dict | None = None) -> str:
 
 def sse(obj: dict) -> str:
     return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
+
+def chat_code(e: HTTPException) -> str:
+    """The code of an error for the chat: partner_gone means that the student must choose another agent."""
+    return "partner_gone" if getattr(e, "code", None) == "partner_gone" else "config"
+
+
+def session_or_agent_gone(client, space: int, app_id: int, throwaway: bool) -> tuple[str, str]:
+    """(the text, the code) after a 404 for a message. The list of the Sessions tells if the agent is there. The
+    Session of the settings test is new, so there only the agent can be gone."""
+    status = 404
+    if not throwaway:
+        try:
+            client.list_sessions(space, app_id)
+            return SESSION_OR_APP_GONE, "config"
+        except (ForbiddenError, NotFoundError) as e:
+            status = 403 if isinstance(e, ForbiddenError) else 404
+        except MitacError:   # nobody knows it
+            return SESSION_OR_APP_GONE, "config"
+    problem = chat_problem(status)
+    return problem.detail, chat_code(problem)
 
 
 def for_browser(item: dict) -> dict:
@@ -1015,9 +1055,10 @@ def stream_reply(client, space: int, app_id: int, session_id: str, text: str, th
     except NetworkError as e:
         yield sse_error(str(e), "network", e.details)
     except ForbiddenError as e:
-        yield sse_error(chat_problem(403).detail, "config", e.details)
-    except NotFoundError as e:   # the Session of the settings test is new, so there only the App can be gone
-        yield sse_error(chat_problem(404).detail if throwaway else SESSION_OR_APP_GONE, "config", e.details)
+        problem = chat_problem(403)
+        yield sse_error(problem.detail, chat_code(problem), e.details)
+    except NotFoundError as e:
+        yield sse_error(*session_or_agent_gone(client, space, app_id, throwaway), e.details)
     except MitacError as e:
         yield sse_error(str(e), "agent", e.details)
     finally:
@@ -1052,7 +1093,7 @@ class ReplyResponse(StreamingResponse):
 
 def error_stream(e: HTTPException) -> StreamingResponse:
     # 403 and 404: this account cannot use the App of the agent
-    code = {401: "auth", 400: "config", 403: "config", 404: "config", 409: "partner_changed",
+    code = {401: "auth", 400: chat_code(e), 403: chat_code(e), 404: chat_code(e), 409: "partner_changed",
             502: "network"}.get(e.status_code, "agent")
     return StreamingResponse(iter([sse_error(e.detail, code, getattr(e, "details", None))]),
                              media_type="text/event-stream")
@@ -1374,7 +1415,7 @@ def who_gets_the_connection_test() -> str | None:
         agents = read_agents()
     except HTTPException:
         return None
-    agent = agents and chat_partner.find(this_place(), agents, remember=False)
+    agent = agents and chat_agent(agents, remember=False)
     return agent["name"] if agent and agent["state"] != chat_partner.GONE and agent["app_id"] is not None else None
 
 

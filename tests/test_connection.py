@@ -102,6 +102,11 @@ def test_the_endpoint_checks_the_partner_of_the_chat_and_not_the_default(chosen_
     assert this_computer().get("/api/connection").json() == {"state": "ok"}
     assert fake.asked == [(2, 81)]
 
+    fake.state = "unreachable"   # no answer does not mean that the agent is gone
+    assert this_computer().get("/api/connection").json() == {"state": "unreachable"}
+    assert this_computer().get("/api/chat/partner").json()["partner"]["state"] == "ok"
+    fake.asked.pop()
+
     server.AGENTS_FILE.write_text(json.dumps({"space_id": 2, "default": "海盜", "agents": agents[:1]}), encoding="utf-8")
     assert this_computer().get("/api/connection").json() == {"state": "app_missing"}   # gone, and nobody takes its place
     assert fake.asked == [(2, 81)]

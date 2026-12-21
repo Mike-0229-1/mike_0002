@@ -15,8 +15,7 @@ TEST_SECONDS = 60.0   # a test is one short reply, so it does not wait as long a
 LIST_TOOL = "list_my_tools"
 QUESTION = f"這是連線測試。請執行一次 {LIST_TOOL} 工具，不要執行其他工具。看到清單以後，只回答「好」。"
 
-CHECKS = [
-    "Agent Builder 的 agent 有沒有加入 Vans MCP，並勾選 list_my_tools 和 use_my_tool。",
+CHECKS = [   # after the first one, which has the name of the agent
     "VansPod 有沒有打開，並允許 Agent 使用這台電腦。",
     "VansPod 選的是不是這個資料夾。",
     "都對的時候，請問老師：這個帳號可能還沒有開放我的工具。",
@@ -42,6 +41,7 @@ class ToolConnection:
         self._partner = partner
         self._reached_before = False   # only during a test: port.reached from before it
         self._failed = False           # the last finished test did not pass
+        self._asked: str | None = None   # who got that test
 
     def state(self) -> dict:
         """state: off (with message) | waiting | connected. checks: what to look at after a failed test.
@@ -51,7 +51,7 @@ class ToolConnection:
                     "partner": None}
         connected = self._port.reached or self._reached_before
         return {"ok": True, "state": "connected" if connected else "waiting",
-                "checks": CHECKS if self._failed and not connected else [], "cannot_test": self._cannot_test(),
+                "checks": checks(self._asked) if self._failed and not connected else [], "cannot_test": self._cannot_test(),
                 "partner": self._partner()}
 
     async def test(self, has_left: Callable[[], Awaitable[bool]]) -> dict:
@@ -71,7 +71,9 @@ class ToolConnection:
             tool_seen = tool_seen or item.get("tool") == LIST_TOOL
 
         try:
+            asked = self._partner()
             await self._ask_agent(WaitingPage(has_left, TEST_SECONDS), start, look)
+            self._asked = asked
             self._failed = not (tool_seen and self._port.reached)
             self._port.reached, self._reached_before = not self._failed, False
         except PageQuestionError as error:
@@ -87,6 +89,11 @@ class ToolConnection:
         except PageQuestionError as error:
             if error.code != "empty_answer":   # the agent can use the tool and say nothing
                 raise
+
+
+def checks(name: str | None) -> list[str]:
+    """What to look at after a test that did not pass. name: who got the test, or None when nobody knows a name."""
+    return [f"{f'「{name}」' if name else '現在的 agent '}有沒有接「我的工具」。", *CHECKS]
 
 
 def explain(error: PageQuestionError) -> str:

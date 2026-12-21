@@ -220,7 +220,7 @@ def test_the_chat_says_why_its_agent_does_not_work_and_uses_no_other_agent(other
     other.write(a_list(agent, {**PIRATE, "name": "我的", "app_id": 90}, default=agent["name"]))
 
     [answer] = other.chat()
-    assert answer["code"] == "config" and reason in answer["error"] and "連線設定" in answer["error"]
+    assert answer["code"] == "partner_gone" and reason in answer["error"] and "連線設定" in answer["error"]
     listed = this_computer().get("/api/sessions")
     assert listed.status_code in (403, 404) and listed.json()["error"] == answer["error"]
     assert other.platform.calls == []
@@ -234,7 +234,7 @@ def test_an_open_session_also_says_that_the_account_lost_the_agent(other):
         raise ForbiddenError("沒有權限（403）。")
     other.platform.run_sse = closed
     [answer] = other.chat()
-    assert answer["code"] == "config" and "你的帳號看不到「海盜店長」" in answer["error"]
+    assert answer["code"] == "partner_gone" and "你的帳號看不到「海盜店長」" in answer["error"]
 
 
 def test_an_open_session_that_is_not_found_gives_both_reasons(other):
@@ -247,7 +247,7 @@ def test_an_open_session_that_is_not_found_gives_both_reasons(other):
     other.platform.run_sse = gone
     [answer] = other.chat()
     assert answer["code"] == "config"
-    for part in ("找不到這個對話", "agent 已經不在了", "新對話", "連線設定"):
+    for part in ("找不到這個對話", "agent 已經不在了", "新對話", "換一個人聊"):
         assert part in answer["error"]
     [answer] = other.chat(test=True)   # the Session of the settings test is new, so only the App can be gone
     assert "「海盜店長」不在了" in answer["error"] and "新對話" not in answer["error"]
@@ -265,4 +265,4 @@ def test_the_authorization_step_names_step_2_as_it_is_now(other):
 
 def test_an_old_project_with_no_list_says_why_its_app_does_not_work(other):
     [answer] = other.chat()   # App 74 of .env
-    assert answer["code"] == "config" and "找不到現在的 App" in answer["error"]
+    assert answer["code"] == "config" and "平台上找不到現在的 agent" in answer["error"]

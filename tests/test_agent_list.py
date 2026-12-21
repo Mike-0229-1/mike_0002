@@ -241,7 +241,7 @@ def test_a_new_project_with_no_list_and_no_app_says_what_to_do(project, monkeypa
 def test_a_default_agent_with_no_app_cannot_chat(project):
     project.write(a_list({**PIRATE, "app_id": None}, TEACHER))
     [answer] = project.chat()
-    assert answer["code"] == "config" and "「海盜店長」還沒有選 App" in answer["error"]
+    assert answer["code"] == "config" and "「海盜店長」還不能聊天" in answer["error"]
     assert (project.status()["space_id"], project.status()["app_id"]) == ("2", "")
     assert project.status()["agent"] == "海盜店長"   # the chat says which agent has no App
     assert this_computer().get("/api/connection").json() == {"state": "setup"}
@@ -378,7 +378,7 @@ def test_with_no_agent_to_chat_with_everything_opens_and_says_what_to_do(project
     assert (status["no_agent"], status["list_error"]) == (True, None)
     assert this_computer().get("/api/connection").json() == {"state": "no_agent"}
     for answer in (project.chat()[0], project.chat(test=True)[0]):
-        assert answer == {"error": "還沒有 agent。請打開右邊的「連線設定」，完成第 2 步。", "code": "config"}
+        assert answer == {"error": "還沒有 agent。請打開「連線設定」完成第 2 步。", "code": "config"}
     listed = this_computer().get("/api/sessions")
     assert (listed.status_code, listed.json()["code"]) == (400, "no_agent")
     assert this_computer().get("/").status_code == this_computer().get("/stage/index.html").status_code == 200

@@ -2,6 +2,7 @@
 
 The choice is in .vcstage/chat.json, for one account and one Space. It never changes agents.json, so the pages keep
 their agents. VCStage never changes the choice by itself: when the agent is gone, the student chooses another one.
+Only 重新建立 moves it: the student made the new agent in the place of the old one (follow).
 This module knows nothing about HTTP and never asks the platform.
 """
 
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
+from typing import Callable
 
 from . import agent_files, agent_list
 
@@ -39,36 +41,55 @@ def person(entry: dict) -> dict:
     return {"name": entry["name"], "agent_id": entry.get("agent_id"), "app_id": entry["app_id"]}
 
 
-def find(place: agent_files.Place, agents: dict, remember: bool) -> dict | None:
+def find(place: agent_files.Place, agents: dict, remember: bool,
+         rows: Callable[[], list[dict]] = lambda: []) -> dict | None:
     """The 聊天對象: {name, agent_id, app_id, state}, or None when the project has no agent.
 
     state: ok | gone (not in the project any more) | replaced (the project has another agent with this name now, in
     "new"; the chat goes on with the old one). remember: write the first decision, so that a new 預設 agent does not
-    change it."""
+    change it, and a new name or App of the same agent. rows: the list of step 2, which knows the pages of each agent."""
     with LOCK:
         people = everyone(place.root, agents)
         chosen = agent_files.read_chat(place, agents["space_id"]) if is_known(place) else None
         if chosen is None:
-            first = first_partner(agents, people)
+            first = first_partner(agents, people, rows)
             if first and remember and is_known(place) and first["app_id"] is not None:
                 try:
                     write(place, agents["space_id"], first)
                 except OSError:
                     pass   # the chat works. The next call decides again
             return first and {**first, "state": OK}
-    same = [other for other in people if same_agent(other, chosen)]
-    if same:   # two names can have one App
-        return {**next((other for other in same if other["name"] == chosen["name"]), same[0]), "state": OK}
+        same = [other for other in people if same_agent(other, chosen)]
+        if same:   # two names can have one App
+            now = next((other for other in same if other["name"] == chosen["name"]), same[0])
+            if remember and now["app_id"] is not None and now != person(chosen):
+                try:
+                    write(place, agents["space_id"], now, from_space=chosen.get("from_space") is True)
+                except OSError:
+                    pass   # the next call writes it
+            return {**now, "state": OK}
     if chosen.get("from_space") is True:   # it never was in the project. Only the platform knows if it is gone
         return {**person(chosen), "state": OK}
     new = next((other for other in people if other["name"] == chosen["name"] and other["app_id"] is not None), None)
     return {**person(chosen), "state": REPLACED, "new": new} if new else {**person(chosen), "state": GONE}
 
 
-def first_partner(agents: dict, people: list[dict]) -> dict | None:
-    """Nobody chose yet: the 預設 agent, also when it cannot chat, or else the first one of the list."""
+def first_partner(agents: dict, people: list[dict], rows: Callable[[], list[dict]]) -> dict | None:
+    """Nobody chose yet: the 預設 agent, also when it cannot chat, or else the one that most pages ask, or else the
+    first one of the list."""
     default = agent_list.default_agent(agents)
-    return person(default) if default else next(iter(people), None)
+    if default:
+        return person(default)
+    pages = {(row["name"], row["app_id"]): len(row["pages"]) for row in rows()} if len(people) > 1 else {}
+    return max(people, key=lambda one: pages.get((one["name"], one["app_id"]), 0), default=None)   # the first of equals
+
+
+def follow(place: agent_files.Place, old: dict, record: dict) -> None:
+    """重新建立 made a new agent in the place of old, which is gone. The chat with old goes on with the new one."""
+    with LOCK:
+        chosen = agent_files.read_chat(place, record["space_id"]) if is_known(place) else None
+        if chosen and same_agent(chosen, old):
+            write(place, record["space_id"], person(agent_files.list_entry(record)))
 
 
 def choose(place: agent_files.Place, agents: dict, app_id: int, name: str | None) -> dict | None:
