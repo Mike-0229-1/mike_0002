@@ -113,21 +113,21 @@ class World:
         git(self.project, "add", "-A")
         git(self.project, "commit", "--quiet", "-m", "student")
 
-    def run(self, command, env=None, project=None):
+    def run(self, command, *more, env=None, project=None):
         # -I: the program needs nothing from the folder or the .venv that the test runs in
         return subprocess.run([sys._base_executable, "-I", str(self.clone / "shell" / "update_vcstage"), command,
-                               str(project or self.project)], cwd=self.place, capture_output=True, env=env, timeout=120)
+                               str(project or self.project), *more], cwd=self.place, capture_output=True, env=env, timeout=120)
 
-    def ok(self, command):
-        done = self.run(command)
+    def ok(self, command, *more):
+        done = self.run(command, *more)
         assert done.returncode == 0, done.stderr.decode("utf-8")
         assert done.stderr == b""
         return done.stdout.decode("utf-8")
 
-    def stops(self, command, why, **options):
+    def stops(self, command, why, *more, **options):
         """The command stops: it gives the reason and the next step, and it changes nothing in the project."""
         before = self.state()
-        done = self.run(command, **options)
+        done = self.run(command, *more, **options)
         said = done.stderr.decode("utf-8")
         assert done.returncode == 1, done.stdout.decode("utf-8") + said
         assert why in said and "請" in said and "Traceback" not in said
@@ -273,6 +273,7 @@ def test_an_update_replaces_only_the_files_that_only_we_changed(world):
     assert "2027-01-02（2222222）" in said and "push" in said
     assert section(said, "換成新版") == ["shell/a.py", "stage/db.js"]
     assert section(said, "只有你改過") == ["shell/b.py", "shell/same.py"]
+    assert section(said, "新增") == ["shell/新的/檔案.py"]
     assert "已經是最新版" in world.ok("check")
 
 
@@ -322,19 +323,240 @@ def test_an_ignored_template_file_also_gets_into_the_update_commit(world):
     assert "shell/新的/檔案.py" in world.committed()
 
 
-def test_a_file_that_both_sides_changed_stops_the_update(world):
-    write(world.project, {"shell/a.py": "mine\n", "stage/index.html": "my page\n"})
-    said = world.ok("check")
-    assert section(said, "你和新版都改過") == ["shell/a.py"]
-    assert "shell/a.py" in world.stops("start", "都改過")
+# --- files that both sides changed
+def test_check_and_start_separate_what_to_combine_and_what_to_ask(world):
+    write(world.project, {"shell/a.py": "mine\n", "stage/db.js": None, "shell/gone/old.py": "mine\n",
+                          "shell/新的/檔案.py": "my file\n", "stage/index.html": "my page\n"})
+    before = world.files()
+    for command in ("check", "start"):
+        said = world.ok(command)
+        assert section(said, "要合併") == ["shell/a.py"]
+        assert section(said, "要問學生") == [
+            "shell/gone/old.py（新版刪掉了，但是你改過）", "shell/新的/檔案.py（新版的新檔案，和你的檔案同名）",
+            "stage/db.js（你刪掉了，但是新版改過）"]
+        assert "老師" not in said
+        assert world.files() == before
 
 
-@pytest.mark.parametrize("mine", [
-    {"shell/新的/檔案.py": "my file\n"}, {"shell/新的": "a file, not a folder\n"},
-    {"shell/新的/檔案.py/x.txt": "a folder, not a file\n"}, {"shell/gone/old.py": "mine\n"}])
-def test_the_student_uses_the_name_of_a_new_file_or_changed_a_deleted_one(world, mine):
+def test_a_file_that_is_not_text_is_a_question(world):
+    write(world.project, {"shell/a.py": "mine\0\n"})
+    assert section(world.ok("check"), "要問學生") == ["shell/a.py（不是一般的文字檔，不能合併）"]
+
+
+def contents(said):
+    """The three folders that the output names."""
+    return {line.split("：")[0]: Path(line.split("：", 1)[1]) for line in section(said, "三份內容")}
+
+
+def test_the_three_contents_are_easy_to_read_and_never_in_a_commit(world):
+    write(world.project, {"shell/a.py": "mine\r\n"})
+    folders = contents(world.ok("start"))
+    assert {name: (folder / "shell/a.py").read_bytes() for name, folder in folders.items()} == {
+        "舊版": b"a1\r\n", "學生的": b"mine\r\n", "新版": b"a2\r\n"}
+    write(world.project, {"stage/index.html": "while the update waits\n"})
+    world.commit()   # the student commits everything
+    write(world.project, {"shell/a.py": "a2 and mine\n"})
+    world.ok("choose", "combined", "shell/a.py")
+    world.ok("finish")
+    assert not [path for at in ("HEAD", "HEAD~1", "HEAD~2") for path in world.committed(at)
+                if path not in [*FIRST, *SECOND, VERSION] and not path.startswith("shell/update_vcstage/")]
+    assert not [folder for folder in folders.values() if folder.exists()]
+    assert git(world.project, "status", "--porcelain") == ""
+
+
+def test_a_combined_file_gets_into_the_update(world):
+    write(world.project, {"shell/a.py": "mine\r\n", "stage/index.html": "my page\n"})
+    world.ok("start")
+    write(world.project, {"shell/a.py": "a2\nmine\n", "stage/index.html": "later\n"})
+    world.ok("choose", "combined", "shell/a.py")
+    assert world.files()["shell/a.py"] == b"a2\r\nmine\r\n"   # the line ends of the student
+    said = world.ok("finish")
+    assert section(said, "合併了") == ["shell/a.py"]
+    assert section(said, "換成新版") == ["stage/db.js"]
+    assert "要合併" not in said and "要問學生" not in said
+    assert world.show("shell/a.py") == "a2\nmine\n" and world.show("shell/a.py", "HEAD~1") == "mine\n"
+    assert git(world.project, "status", "--porcelain", "-z") == " M stage/index.html\0"
+
+
+def test_finish_waits_for_each_file(world):
+    write(world.project, {"shell/a.py": "mine\n", "shell/gone/old.py": "mine\n"})
+    world.ok("start")
+    write(world.project, {"shell/a.py": "edited, but not handed in\n"})
+    said = world.stops("finish", "還有檔案沒有處理")
+    assert section(said, "要合併") == ["shell/a.py"]
+    assert section(said, "要問學生") == ["shell/gone/old.py（新版刪掉了，但是你改過）"]
+    assert contents(said)
+    world.ok("choose", "combined", "shell/a.py")
+    said = world.stops("finish", "還有檔案沒有處理")
+    assert "shell/a.py" not in said and "shell/gone/old.py" in said
+    world.ok("choose", "mine", "shell/gone/old.py")
+    world.ok("finish")
+
+
+@pytest.mark.parametrize("left", ["<<<<<<< mine\nx\n=======\ny\n>>>>>>> new\n", "x\n=======\ny\n", None])
+def test_a_result_with_conflict_markers_or_without_a_file_is_not_handled(world, left):
+    write(world.project, {"shell/a.py": "mine\n"})
+    world.ok("start")
+    write(world.project, {"shell/a.py": left})
+    world.stops("choose", "還沒有合併好", "combined", "shell/a.py")
+    write(world.project, {"shell/a.py": "both\n"})
+    world.ok("choose", "combined", "shell/a.py")
+    write(world.project, {"shell/a.py": left})
+    assert "shell/a.py" in world.stops("finish", "還有檔案沒有處理")
+
+
+def test_a_line_that_a_side_already_had_is_no_conflict_marker(world):
+    write(world.project, {"shell/a.py": "Title\n=======\n"})
+    world.ok("start")
+    world.ok("choose", "combined", "shell/a.py")   # the result can also be equal to one side
+    said = world.ok("finish")
+    assert section(said, "合併了") == ["shell/a.py"]
+    assert world.text("shell/a.py") == "Title\n=======\n"
+
+
+def test_the_student_chooses_the_new_version(world):
+    paths = ["shell/a.py", "shell/gone/old.py", "shell/新的/檔案.py", "stage/db.js"]
+    write(world.project, {"shell/a.py": "mine\n", "stage/db.js": None, "shell/gone/old.py": "mine\n",
+                          "shell/新的/檔案.py": "my file\n"})
+    world.ok("start")
+    world.ok("choose", "new", *paths)
+    said = world.ok("finish")
+    assert section(said, "你選了用新版的") == paths
+    assert section(said, "新增") == []
+    assert world.text("shell/a.py") == "a2\n" and world.text("stage/db.js") == "db2\n"
+    assert world.text("shell/新的/檔案.py") == "new\n" and not (world.project / "shell/gone").exists()
+    assert world.show("shell/新的/檔案.py", "HEAD~1") == "my file\n"
+    assert git(world.project, "status", "--porcelain") == ""
+
+
+def test_the_student_keeps_the_own_files(world):
+    paths = ["shell/a.py", "shell/gone/old.py", "shell/新的/檔案.py", "stage/db.js"]
+    write(world.project, {"shell/a.py": "mine\n", "stage/db.js": None, "shell/gone/old.py": "mine\n",
+                          "shell/新的/檔案.py": "my file\n"})
+    before = world.files()
+    world.ok("start")
+    write(world.project, {"shell/a.py": "half combined\n"})
+    world.ok("choose", "new", *paths[1:])   # the student can choose again
+    world.ok("choose", "mine", *paths)
+    said = world.ok("finish")
+    assert section(said, "你選了留著我的") == paths
+    assert {path: text for path, text in world.files().items() if path != VERSION} == before
+    assert git(world.project, "show", "--format=", "--name-only", "HEAD").split() == [VERSION]
+    assert "已經是最新版" in world.ok("check")
+
+
+def test_an_edit_during_the_wait_is_not_lost(world):
+    write(world.project, {"shell/gone/old.py": "mine\n"})
+    world.ok("start")
+    write(world.project, {"shell/gone/old.py": "mine, later\n"})
+    world.stops("choose", "又改過", "new", "shell/gone/old.py")
+    world.ok("choose", "mine", "shell/gone/old.py")
+    world.app_fails()
+    assert world.run("finish").returncode == 1
+    assert world.text("shell/gone/old.py") == "mine, later\n"
+
+
+def test_choose_takes_only_files_of_this_update_and_answers_that_fit(world):
+    write(world.project, {"shell/a.py": "mine\n", "shell/gone/old.py": "mine\n"})
+    world.stops("choose", "還沒有開始更新", "new", "shell/a.py")
+    world.ok("start")
+    for path in ("stage/index.html", "stage/db.js", VERSION):
+        assert path in world.stops("choose", "不用選", "new", "shell/a.py", path)
+    world.stops("choose", "不能合併", "combined", "shell/gone/old.py")
+    world.stops("finish", "還有檔案沒有處理")
+
+
+@pytest.mark.parametrize("mine, in_the_way", [
+    ({"shell/新的": "a file, not a folder\n"}, "shell/新的"),
+    ({"shell/新的/檔案.py/x.txt": "a folder, not a file\n"}, "shell/新的/檔案.py")])
+def test_something_of_the_student_in_the_way_of_a_new_file_is_never_deleted(world, mine, in_the_way):
     write(world.project, mine)
-    world.stops("start", "都改過")
+    world.ok("start")
+    assert in_the_way in world.stops("choose", "移到別的名字", "new", "shell/新的/檔案.py")
+    (world.project / in_the_way).rename(world.project / "shell/moved")
+    world.ok("choose", "new", "shell/新的/檔案.py")
+    world.ok("choose", "mine", "shell/新的/檔案.py")
+    assert not (world.project / in_the_way).exists()
+    world.ok("choose", "new", "shell/新的/檔案.py")
+    world.ok("finish")
+    assert world.show("shell/新的/檔案.py") == "new\n"
+    assert (world.project / "shell/moved").exists()
+
+
+@pytest.mark.parametrize("way", ["cancel", "finish"])
+def test_combined_and_chosen_files_go_back_to_the_exact_bytes(world, way):
+    write(world.project, {"shell/a.py": "mine\r\nmixed\n", "stage/db.js": None, "shell/gone/old.py": "mine\n",
+                          "shell/新的/檔案.py": "my file\n"})
+    before = world.files()
+    world.ok("start")
+    write(world.project, {"shell/a.py": "both\n", "stage/later.html": "later\n"})
+    world.ok("choose", "combined", "shell/a.py")
+    world.ok("choose", "new", "stage/db.js", "shell/gone/old.py", "shell/新的/檔案.py")
+    if way == "finish":
+        world.app_fails()
+        assert "已經全部退回" in world.run("finish").stderr.decode("utf-8")
+    else:
+        world.ok("cancel")
+    assert world.files() == {**before, "stage/later.html": b"later\n"}
+    assert git(world.project, "status", "--porcelain", "-z") == "?? stage/later.html\0"
+
+
+def test_cancel_takes_back_a_file_that_is_only_half_combined(world):
+    write(world.project, {"shell/a.py": "mine\n"})
+    before = world.files()
+    world.ok("start")
+    write(world.project, {"shell/a.py": "<<<<<<< half\n"})
+    world.ok("cancel")
+    assert world.files() == before
+
+
+@pytest.mark.parametrize("event, path", [("open", "學生 專案/stage/db.js"), ("os.remove", "學生 專案/shell/gone/old.py")])
+def test_choose_works_again_after_the_program_stopped_halfway(world, event, path):
+    write(world.project, {"stage/db.js": None, "shell/gone/old.py": "mine\n"})
+    before, name = world.files(), path.split("/", 1)[1]
+    world.ok("start")
+    world.goes_off_at(event, path)
+    assert world.run("choose", "new", name).returncode == 9
+    world.is_on_again()
+    assert name in world.stops("finish", "還有檔案沒有處理")
+    world.ok("choose", "new", name)
+    world.ok("cancel")
+    assert world.files() == before
+
+
+# --- the vcstage skill
+SKILL = ".agents/skills/vcstage/"
+
+
+def test_the_vcstage_skill_is_always_the_new_one(world):
+    """Also a file that the student changed and we did not, that the student deleted, and that we delete."""
+    write(world.template, {SKILL + "gone.md": "gone\n", SKILL + "plain.md": "plain1\n", SKILL + "both.md": "both1\n"})
+    world.publish({}, "3")
+    world.make_project()
+    world.publish({SKILL + "gone.md": None, SKILL + "plain.md": "plain2\n", SKILL + "both.md": "both2\n",
+                   SKILL + "added.md": "added\n"}, "4")
+    write(world.project, {SKILL + "SKILL.md": "mine\n", SKILL + "gone.md": "mine\n", SKILL + "both.md": None,
+                          SKILL + "added.md": "my name\n", SKILL + "my_own.md": "my own\n", ".gitignore": ".agents/\n"})
+    changed = [SKILL + name for name in ("SKILL.md", "added.md", "both.md", "gone.md")]
+    said = world.ok("check")
+    assert section(said, "你改過的 vcstage skill") == changed
+    assert "要問學生" not in said and "要合併" not in said
+    world.ok("start")
+    said = world.ok("finish")
+    assert section(said, "你改過的 vcstage skill") == changed
+    assert section(said, "換成新版") == [SKILL + "plain.md"]
+    for name, text in {"SKILL.md": "skill1\n", "plain.md": "plain2\n", "both.md": "both2\n", "added.md": "added\n",
+                       "my_own.md": "my own\n"}.items():
+        assert world.text(SKILL + name) == text
+    assert not (world.project / SKILL / "gone.md").exists()
+    assert world.show(SKILL + "added.md", "HEAD~1") == "my name\n"   # the old text stays, also when .gitignore names it
+
+
+def test_a_folder_in_the_place_of_a_skill_file_stops(world):
+    write(world.project, {SKILL + "SKILL.md": None})
+    write(world.project, {SKILL + "SKILL.md/x.txt": "x\n"})
+    for command in ("check", "start"):
+        assert SKILL + "SKILL.md" in world.stops(command, "移到別的名字")
 
 
 # --- the check that the app opens
@@ -618,4 +840,8 @@ def test_nothing_is_pushed(world):
 
 def test_a_project_without_shell_can_run_the_program(world):
     remove_tree(world.project / "shell")
-    assert "shell/a.py" in world.stops("start", "都改過")   # the student deleted it, and we changed it
+    said = world.ok("start")
+    assert "shell/a.py（你刪掉了，但是新版改過）" in section(said, "要問學生")
+    world.ok("choose", "new", "shell/a.py")
+    world.ok("finish")
+    assert world.text("shell/a.py") == "a2\n"

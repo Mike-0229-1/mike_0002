@@ -1,4 +1,5 @@
-"""One update that is not complete: what it changed, and the bytes of each file before it.
+"""One update that is not complete: what it changed, the bytes of each file before it, and the files that still wait
+for the Coding Agent or the student.
 
 It is in the git folder of the project, so it never gets into a commit. The old bytes are there before the first file
 changes. So undo() also works when the program stopped halfway."""
@@ -7,15 +8,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
 from repo import GitError, Stop, git, head
 from project import Project
-from template import VERSION, File, Version, same
+from template import ASK, COMBINE, VERSION, WAITING, File, Version, in_the_way, is_text, same, unix, with_line_ends_of
 
 FOLDER = "vcstage-update"
 CHANGING, STARTED, COMMITTING = "changing", "started", "committing"
+COMBINED, USE_NEW, KEEP_MINE = "combined", "new", "mine"   # the answers for a file that waits
+SIDES = {"old": "舊版", "mine": "學生的", "new": "新版"}   # the folders with the three contents of these files
+MARKER = re.compile(rb"^(<{7}|\|{7}|={7}|>{7})( .*)?$")
 
 
 class Progress:
@@ -48,18 +53,27 @@ class Progress:
         self.folder.mkdir(exist_ok=True)
         (self.folder / "version").write_bytes(new.content)
         kept = []
-        for number, path in enumerate([*(file.path for file in files), VERSION]):
-            place = self.project.folder / path
+        for number, file in enumerate([*files, File(VERSION, "", None, None, None)]):
+            place = self.project.folder / file.path
             exists = place.is_file()
             if exists:
                 (self.folder / f"before-{number}").write_bytes(place.read_bytes())
-            missing = [parent.relative_to(self.project.folder).as_posix() for parent in place.parents
-                       if self.project.folder in parent.parents and not parent.exists()]
-            kept.append({"path": path, "existed": exists, "mode": place.stat().st_mode if exists else None,
-                         "new_folders": missing})
+            if file.what in WAITING:
+                old = file.old and with_line_ends_of(file.old, file.ours)   # so a comparison shows only real changes
+                for side, content in zip(SIDES, (old, file.ours, file.new)):
+                    if content is not None:
+                        write(self.folder / side / file.path, content)
+            # "ours": can the update have changed this file? A question changes it only after the answer
+            kept.append({"path": file.path, "existed": exists, "mode": place.stat().st_mode if exists else None,
+                         "new_folders": self._missing_folders(place), "what": file.what, "title": str(file),
+                         "is_program": file.is_program, "ours": file.what != ASK, "answer": None})
         self.data = {"phase": CHANGING, "branch": self.project.branch(), "head": head(self.project.folder),
                      "version": str(new), "files": kept, "report": report}
         self._write()
+
+    def _missing_folders(self, place: Path) -> list[str]:
+        return [parent.relative_to(self.project.folder).as_posix() for parent in place.parents
+                if self.project.folder in parent.parents and not parent.exists()]
 
     def move_to(self, phase: str) -> None:
         self.data["phase"] = phase
@@ -74,37 +88,145 @@ class Progress:
         os.replace(new, self.note)
 
     def paths(self) -> list[str]:
-        return [file["path"] for file in self.data["files"]]
+        """What the update commits. A file that the student keeps is not in it."""
+        return [file["path"] for file in self.data["files"] if file["ours"] and file["answer"] != KEEP_MINE]
+
+    def waiting(self) -> list[dict]:
+        """The files that need an answer, also when they have one."""
+        return [file for file in self.data["files"] if file["what"] in WAITING]
+
+    def not_handled(self) -> dict[str, list[str]]:
+        """The files without an answer, and the combined files that are not correct any more."""
+        found = {COMBINE: [], ASK: []}
+        for file in self.waiting():
+            why = self._why_not_combined(file) if file["answer"] == COMBINED else ""
+            if why or file["answer"] is None:
+                found[file["what"]].append(f"{file['title']}（{why}）" if why else file["title"])
+        return found
+
+    def answered(self) -> dict[str, list[str]]:
+        return {answer: [file["path"] for file in self.waiting() if file["answer"] == answer]
+                for answer in (COMBINED, USE_NEW, KEEP_MINE)}
+
+    def contents(self) -> list[str]:
+        """Where the Coding Agent finds the three contents."""
+        return [f"{name}：{self.folder / side}" for side, name in SIDES.items()]
+
+    def _side(self, side: str, path: str) -> bytes | None:
+        place = self.folder / side / path
+        return place.read_bytes() if place.is_file() else None
+
+    def _why_not_combined(self, file: dict) -> str:
+        """"" when the file in the project can be the result."""
+        place = self.project.folder / file["path"]
+        if not place.is_file():
+            return "檔案不見了"
+        content = place.read_bytes()
+        if not is_text(content):
+            return "不是一般的文字檔"
+        known = {line for side in SIDES for line in unix(self._side(side, file["path"])).split(b"\n")}
+        left = [line for line in unix(content).split(b"\n") if MARKER.match(line) and line not in known]
+        return f"還有衝突的記號 {left[0].decode('utf-8')}" if left else ""
+
+    def why_not(self, answer: str, file: dict) -> str:
+        """Why this answer is not possible now, with the next step. "" when it is."""
+        path = file["path"]
+        if answer == COMBINED:
+            if file["what"] == ASK:
+                return f"{path} 不能合併，請讓學生選 new（用新版的）或 mine（留著我的）。"
+            why = self._why_not_combined(file)
+            return why and f"{path} 還沒有合併好：{why}，請改好專案裡的這個檔案，再試一次。"
+        if answer == USE_NEW:
+            blocker = in_the_way(self.project.folder, path)
+            if blocker and self._side("new", path) is not None:
+                return f"專案裡的 {blocker} 擋住了新版的檔案，請先把它移到別的名字，再試一次。"
+            if not file["ours"] and not self._is_as_before(file):
+                return (f"{path} 在開始更新以後又改過，換成新版會讓這次的修改不見，請選 mine（留著我的），"
+                        "或執行 cancel 再重新開始。")
+        return ""
+
+    def _is_as_before(self, file: dict) -> bool:
+        place = self.project.folder / file["path"]
+        if not place.is_file():   # the student can also move a file that was in the way
+            return True
+        return file["existed"] and place.read_bytes() == self._before(file)
+
+    def _before(self, file: dict) -> bytes:
+        return (self.folder / f"before-{self.data['files'].index(file)}").read_bytes()
+
+    def answer(self, answer: str, file: dict) -> None:
+        """Do what why_not() allowed. The note comes first, so cancel also works when the program stops halfway."""
+        place = self.project.folder / file["path"]
+        file["answer"] = None
+        if answer == USE_NEW:
+            if not file["ours"]:
+                file["ours"], file["new_folders"] = True, self._missing_folders(place)
+            self._write()
+            put(self.project.folder, file["path"], self._side("new", file["path"]), file["is_program"])
+        elif answer == KEEP_MINE:
+            self._write()
+            if file["ours"]:
+                self._put_back(file)
+                file["ours"] = file["what"] != ASK
+        else:
+            self._write()
+            content, before = place.read_bytes(), self._before(file)
+            # An editor can write other line ends, and it can make a new file without the executable bit
+            right = before if same(content, before) else with_line_ends_of(unix(content), before)
+            if right != content:
+                write(place, right)
+            os.chmod(place, file["mode"] | (0o111 if file["is_program"] else 0))
+        file["answer"] = answer
+        self._write()
 
     def undo(self) -> None:
         """Each file of this update gets the bytes from before it. No other file changes."""
         failed = []
-        for number, file in enumerate(self.data["files"]):
-            place = self.project.folder / file["path"]
+        ours = [file for file in self.data["files"] if file["ours"]]
+        for file in ours:
             try:
-                if file["existed"]:
-                    before = (self.folder / f"before-{number}").read_bytes()
-                    if not place.is_file() or place.read_bytes() != before:
-                        write(place, before)
-                        os.chmod(place, file["mode"])
-                else:
-                    remove(place)
-                    for folder in file["new_folders"]:   # the inner one first
-                        remove_empty(self.project.folder / folder)
+                self._put_back(file)
             except OSError:
                 failed.append(file["path"])
         if failed:
             raise Stop(f"這些檔案還沒有退回：{'、'.join(failed)}，請關掉正在用它們的程式，再執行 cancel。")
         try:
-            self.project.unstage(self.paths())
+            self.project.unstage([file["path"] for file in ours])
         except GitError:
             pass   # the files are back. The next commit of the student takes the files, not this
         self.close()
+
+    def _put_back(self, file: dict) -> None:
+        place = self.project.folder / file["path"]
+        if file["existed"]:
+            before = self._before(file)
+            if not place.is_file() or place.read_bytes() != before:
+                write(place, before)
+            if place.stat().st_mode != file["mode"]:
+                os.chmod(place, file["mode"])
+            return
+        remove(place)
+        for folder in file["new_folders"]:   # the inner one first
+            remove_empty(self.project.folder / folder)
 
     def close(self) -> None:
         self.note.unlink(missing_ok=True)   # first: without the note there is no update
         shutil.rmtree(self.folder, ignore_errors=True)
         self.data = None
+
+
+def put(folder: Path, path: str, content: bytes | None, is_program: bool) -> None:
+    """Give a file of the project its new content. None: delete it, and the folders that are empty then."""
+    place = folder / path
+    if content is None:
+        remove(place)
+        for parent in place.parents:
+            if folder in parent.parents:
+                remove_empty(parent)
+        return
+    write(place, content)
+    if is_program:
+        place.chmod(place.stat().st_mode | 0o111)
 
 
 def write(place: Path, content: bytes) -> None:

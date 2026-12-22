@@ -10,6 +10,7 @@ from repo import GitError, Stop, git, head, is_root, names, text
 
 VERSION = "vcstage-version.json"
 FOLDERS = ("shell/", ".agents/skills/")
+SKILL = ".agents/skills/vcstage/"   # the project always gets the new one, because it protects the data of the student
 FILES = {"stage/db.js", "stage/agent.js", "SETUP.md", "tools/README.md", "agents/README.md", "pyproject.toml", "uv.lock",
          ".mcp.json", ".gitignore", ".gitattributes", ".env.example"}
 ASK_TEACHER = "所以沒有改任何檔案，請找老師幫忙。"
@@ -109,9 +110,12 @@ class Template:
         return found
 
 
-# What happens to a file. NEW, REPLACED and DELETED need no question.
-NEW, REPLACED, DELETED, KEPT, BOTH = "new", "replaced", "deleted", "kept", "both"
-CHANGES = (NEW, REPLACED, DELETED)
+# What happens to a file. The CHANGES need no work of the Coding Agent. The WAITING files need it: it combines COMBINE,
+# and it asks the student about ASK, because the two sides cannot both stay.
+NEW, REPLACED, DELETED, RENEWED, KEPT = "added", "replaced", "deleted", "renewed", "kept"
+COMBINE, ASK = "combine", "ask"
+CHANGES = (NEW, REPLACED, DELETED, RENEWED)
+WAITING = (COMBINE, ASK)
 
 
 @dataclass(frozen=True)
@@ -123,6 +127,10 @@ class File:
     ours: bytes | None    # of the student
     new: bytes | None     # what goes into the project, with the line ends of the student
     is_program: bool = False
+    why: str = ""         # why the student must choose
+
+    def __str__(self) -> str:
+        return f"{self.path}（{self.why}）" if self.why else self.path
 
 
 def same(one: bytes | None, other: bytes | None) -> bool:
@@ -134,6 +142,32 @@ def unix(content: bytes) -> bytes:
     return content if b"\0" in content else content.replace(b"\r\n", b"\n")
 
 
+def is_text(content: bytes) -> bool:
+    try:
+        return "\0" not in content.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+
+
+def in_the_way(project: Path, path: str) -> str | None:
+    """A folder with the name of this file, or a file with the name of one of its folders."""
+    place = project / path
+    found = [place] if place.is_dir() else [parent for parent in place.parents
+                                            if project in parent.parents and parent.is_file()]
+    return found[0].relative_to(project).as_posix() if found else None
+
+
+def why_not_combine(old: bytes | None, student: bytes | None, new: bytes | None) -> str:
+    """"" when the Coding Agent can combine the two sides."""
+    if new is None:
+        return "新版刪掉了，但是你改過"
+    if old is None:
+        return "新版的新檔案，和你的檔案同名"
+    if student is None:
+        return "你刪掉了，但是新版改過"
+    return "" if all(map(is_text, (old, student, new))) else "不是一般的文字檔，不能合併"
+
+
 def with_line_ends_of(content: bytes, other: bytes | None) -> bytes:
     if other is None or b"\r\n" not in other or b"\0" in content or b"\0" in other:
         return content
@@ -141,7 +175,7 @@ def with_line_ends_of(content: bytes, other: bytes | None) -> bytes:
 
 
 def compare(template: Template, old: Version, new: Version, project: Path) -> list[File]:
-    """Each 範本檔案 that the update changes, that the student changed, or both."""
+    """Each 範本檔案 that the update changes, that the student changed, or both. No file changes here."""
     before, after = template.files(old), template.files(new)
     contents = template.contents({blob for _mode, blob in (*before.values(), *after.values())})
     found = []
@@ -149,19 +183,28 @@ def compare(template: Template, old: Version, new: Version, project: Path) -> li
         old_file, new_file = (contents[side[path][1]] if path in side else None for side in (before, after))
         place = project / path
         is_folder = place.is_dir()   # the student uses the name for a folder
-        is_below_file = any(parent.is_file() for parent in place.parents if project in parent.parents)
+        blocker = in_the_way(project, path)
         student = place.read_bytes() if place.exists() and not is_folder else None
-        if same(old_file, new_file):
+        why = ""
+        if path.startswith(SKILL):
+            if blocker and new_file is not None:
+                raise Stop(f"專案裡的 {blocker} 擋住了 vcstage skill 的檔案，所以沒有改任何檔案，"
+                           "請先讓 Coding Agent 把它移到別的名字，再試一次。")
+            what = None if same(student, new_file) else RENEWED if not same(student, old_file) else \
+                NEW if old_file is None else DELETED if new_file is None else REPLACED
+        elif same(old_file, new_file):
             what = None if same(student, old_file) and not is_folder else KEPT
         elif is_folder:
-            what = BOTH if new_file is not None else None
+            what = ASK if new_file is not None else None
         elif same(student, new_file):
             what = None
-        elif not same(student, old_file) or is_below_file:
-            what = BOTH
+        elif not same(student, old_file) or blocker:
+            what = ASK if why_not_combine(old_file, student, new_file) else COMBINE
         else:
             what = NEW if old_file is None else DELETED if new_file is None else REPLACED
+        if what == ASK:
+            why = why_not_combine(old_file, student, new_file)
         if what:
             content = None if new_file is None else with_line_ends_of(new_file, student)
-            found.append(File(path, what, old_file, student, content, path in after and after[path][0] == "100755"))
+            found.append(File(path, what, old_file, student, content, path in after and after[path][0] == "100755", why))
     return found

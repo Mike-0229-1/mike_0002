@@ -115,8 +115,9 @@ class Project:
     def _tracked(self) -> set[str]:
         return set(names(git(self.folder, "ls-files", "-z")))
 
-    def commit_student_work(self, message: str) -> list[str]:
-        """Commit all that the student has now. Gives the files that stay out and that .gitignore does not name."""
+    def commit_student_work(self, message: str, always: list[str]) -> list[str]:
+        """Commit all that the student has now. Gives the files that stay out and that .gitignore does not name.
+        `always`: files that the update can replace. They get into the commit also when .gitignore names them."""
         staged = [path for path in self._tracked() - self._committed() if stays_out(path)]
         if staged:   # the file stays, only git forgets it
             git(self.folder, "update-index", "-z", "--force-remove", "--stdin", given=listed(staged))
@@ -126,6 +127,9 @@ class Project:
         git(self.folder, "add", "-u")
         if new:
             git(self.folder, "add", *FROM_LIST, given=listed(new))
+        ignored = [path for path in always if (self.folder / path).is_file() and not stays_out(path)]
+        if ignored:
+            git(self.folder, "add", "-f", *FROM_LIST, given=listed(ignored))
         if head(self.folder) is None or names(git(self.folder, "diff", "--cached", "--name-only", "-z", "HEAD")):
             git(self.folder, "commit", "--quiet", "--allow-empty", "-m", message)
         return sorted(path for path in others if path.endswith("/") or is_env(path))
