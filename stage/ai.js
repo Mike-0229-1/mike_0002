@@ -1,6 +1,7 @@
 // ai.js：網頁朗讀、語音輸入和決策的唯一入口。
 // 它把內容送到殼層的 /api/ai/ 下面，每一種功能有自己的網址。課堂金鑰由殼層處理，網頁裡沒有金鑰。
-// 規則都在殼層（shell/ai.py 和 shell/ai_speak.py）。要改這個檔案，也要一起看那裡。
+// 規則都在殼層：共用的在 shell/ai.py，每一種功能的在 shell/ai_speak.py、shell/ai_listen.py 和 shell/ai_decide.py。
+// 要改這個檔案，也要一起看那裡。
 //
 // 失敗時都丟出 Error：message 是可以直接給使用者看的中文說明，code 給程式判斷（例如 "busy"）。
 //
