@@ -139,13 +139,20 @@ def why_it_does_not_open(folder: Path, seconds: float = START_SECONDS) -> str | 
         return f"uv run app 打不開：\n{output.read().decode('utf-8', 'replace')[-2000:]}"
 
 
+def check(folder: Path, rules: list[str]) -> None:
+    problems = problems_in(folder, rules)
+    problem = None if problems else why_it_does_not_open(folder)
+    if problems or problem:
+        raise PublishError("\n".join(problems or [problem]))
+
+
 def publish(source: Path, ref: str, template: str, push: bool) -> list[str]:
     """List, copy and check. With push, also publish. Gives the changed files."""
     commit = git(source, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
     if push and git(source, "rev-list", "--max-count=1", commit, f"^{MERGED}"):
         raise PublishError(f"{commit[:7]} 還沒合併到 {MERGED}，不能發布。")
     with tempfile.TemporaryDirectory(prefix="vcstage-template-", ignore_cleanup_errors=True) as place:
-        copy, fresh = Path(place) / "copy", Path(place) / "fresh"
+        copy, fresh, published = (Path(place) / name for name in ("copy", "fresh", "published"))
         git(source, "clone", "--quiet", "--no-checkout", template, str(copy))
         if not git(copy, "for-each-ref", "refs/remotes/origin"):   # the first time, vcstage-template is empty
             git(copy, "symbolic-ref", "HEAD", "refs/heads/main")
@@ -155,16 +162,23 @@ def publish(source: Path, ref: str, template: str, push: bool) -> list[str]:
         if not changes:
             return changes
         git(source, "clone", "--quiet", str(copy), str(fresh))
-        problems = problems_in(fresh, rules_in(git(source, "show", f"{commit}:{LIST}")))
-        problem = None if problems else why_it_does_not_open(fresh)
-        if problems or problem:
-            raise PublishError("檢查沒有通過，沒有發布：\n" + "\n".join(problems or [problem]))
+        rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
+        try:
+            check(fresh, rules)
+        except PublishError as error:
+            raise PublishError(f"檢查沒有通過，沒有發布：\n{error}") from error
         print("\n檢查通過：沒有清單以外的檔案，uv run app 打得開。")
         if push:   # the checked commit itself, so the students get what the check saw
             git(copy, "push", "--quiet", "origin", "HEAD")
-            print("已經發布。")
+            git(source, "clone", "--quiet", template, str(published))   # what a student gets now
+            try:
+                check(published, rules)
+            except PublishError as error:
+                raise PublishError(f"已經發布，但是發布後的檢查沒有通過，請馬上處理：\n{error}") from error
+            print("已經發布，發布後的檢查也通過。")
         else:
-            print(f"還沒發布。要發布時執行：uv run python -m publish.template --ref {commit} --push")
+            to = "" if template == TEMPLATE else f' --to "{template}"'
+            print(f"還沒發布。要發布時執行：uv run python -m publish.template --ref {commit}{to} --push")
         return changes
 
 
@@ -172,14 +186,16 @@ def main() -> None:
     for stream in (sys.stdout, sys.stderr):   # a pipe on Windows is not UTF-8 by default
         stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="把學生需要的檔案從 vcstage 複製到 vcstage-template")
-    parser.add_argument("--ref", default=MERGED, help=f"要發布的 commit（預設 {MERGED}）")
+    parser.add_argument("--ref", help=f"要發布的 commit（預設 {MERGED}）")
     parser.add_argument("--to", default=TEMPLATE, help="學生的 repo")
     parser.add_argument("--push", action="store_true", help="真的發布。沒有這個選項時，只列出改變和檢查")
     args = parser.parse_args()
+    if args.push and not args.ref:   # the newest commit can have changes that nobody saw in the list
+        parser.error("--push 要和 --ref 一起用。先不加 --push 執行一次，看完清單，再執行最後印出來的指令。")
     try:
         git(REPO, "fetch", "--quiet", "origin")
-        publish(REPO, args.ref, args.to, args.push)
-    except PublishError as error:
+        publish(REPO, args.ref or MERGED, args.to, args.push)
+    except (PublishError, FileNotFoundError) as error:   # FileNotFoundError: no git or no uv
         raise SystemExit(f"\n{error}")
 
 

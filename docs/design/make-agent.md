@@ -1345,7 +1345,7 @@ Vans 在 2026-12-21（VC-369）要求：「Agent 設定」可以收合。展開�
   - 老師發範例專案時，學生第一次修改會看到「已經有人建好了」的視窗，要選「建立自己的」。
   - 學生用還不能聊天的 agent 時，VCStage 問過學生以後會建一個 App。它的說明是「VCStage 為 <agent 的平台名字> 準備的」。沒有人用時不會自動刪掉，老師可以在平台刪。
 - `agents/README.md`：給學生的說明，和不可以寫密碼。格式、限制和一個完整的例子在 skill 的 `references/make-agent.md`。
-- `.gitattributes` 沒有 `agents/`，因為要給學生。`.vcstage/` 在 `.gitignore` 裡。
+- `publish/student-files.txt` 有 `agents/`，因為要給學生。`.vcstage/` 在 `.gitignore` 裡。
 - `docs/design/page-question.md`、`docs/design/my-tools-page.md` 和 `docs/design/this-computer.md` 寫的是新的做法，細節指到這裡。
 
 ### 11.5 聊天對象

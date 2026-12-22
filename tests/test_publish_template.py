@@ -113,6 +113,27 @@ def test_a_copy_that_does_not_open_is_not_published(repos, monkeypatch):
     assert git(repos.template, "for-each-ref") == ""
 
 
+def test_the_published_copy_is_checked_again(repos, monkeypatch):
+    opened = []
+    monkeypatch.setattr(template, "why_it_does_not_open",
+                        lambda folder: opened.append(folder.name) or ("打不開" if len(opened) == 2 else None))
+    with pytest.raises(template.PublishError, match="已經發布，但是"):
+        repos.publish()
+    assert opened == ["fresh", "published"]
+
+
+def test_the_printed_command_has_the_same_target(repos, capsys):
+    repos.publish(push=False)
+    assert f'--to "{repos.template}" --push' in capsys.readouterr().out
+
+
+def test_push_needs_the_commit_of_the_list(monkeypatch):
+    monkeypatch.setattr("sys.argv", ["template", "--push"])
+    monkeypatch.setattr(template, "publish", lambda *_: pytest.fail("published"))
+    with pytest.raises(SystemExit):
+        template.main()
+
+
 def test_the_section_for_the_teacher_ends_at_the_next_section():
     assert template.without_teacher_section(SETUP + "\n## 最後\n\n字\n") == "# 設定\n\n## 開始\n\n三步\n\n## 最後\n\n字\n"
 

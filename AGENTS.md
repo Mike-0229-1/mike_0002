@@ -13,11 +13,14 @@ agents only. Students do not get them.
 Do not change files in `vcstage-template`: the next publish writes over them.
 
 1. Merge the change into `master` and try it.
-2. Run `uv run python -m publish.template`. It lists the files that are new, changed or deleted. It also makes the
-   copy in a temporary folder, and checks that it has only listed files and that `uv run app` opens.
-   It does not publish.
+2. Run `uv run python -m publish.template`. It lists the files that are new, changed or deleted. It does not publish.
+   It makes the copy in a temporary folder and checks it there:
+   - The copy has only listed files.
+   - `SETUP.md` has no section 「給老師」, and no file has the words "Claude Code".
+   - `uv run app` opens.
 3. Show the list to the user. An agent stops here.
 4. The user runs the command that step 2 printed at the end. It has `--push`, and it publishes the same commit.
+   Then it does the checks again on the published copy.
 
 When you add a file or a folder that students need, add it to the list. A new file in a listed folder goes along.
 
