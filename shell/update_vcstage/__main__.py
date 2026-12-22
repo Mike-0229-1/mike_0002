@@ -10,7 +10,7 @@ from pathlib import Path
 if sys.version_info < (3, 11):   # tomllib is new in 3.11. This comes before the imports that need it
     sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.exit(f"這台電腦的 Python 是 {sys.version_info[0]}.{sys.version_info[1]}，更新程式需要 3.11 以上，所以沒有改任何檔案，"
-             "請讓 Coding Agent 把指令開頭的 python 改成 uv run --no-project --python 3.13 python，再試一次。")
+             "請讓 Coding Agent 把指令開頭的 python 改成 uv run --isolated --no-project --no-config --python 3.13 python，再試一次。")
 
 from progress import (COMBINED, COMMITTING, KEEP_MINE, STARTED, USE_NEW, Progress, exposed_text, put, section, write)
 from project import GITIGNORE, Project

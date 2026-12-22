@@ -199,16 +199,17 @@ EXPOSED = ".gitignore 換過以後，git 不再擋住這些檔案"
 
 
 def test_files_that_only_the_student_ignored_are_named_and_not_committed(world):
-    write(world.project, {".gitignore": RULES + "gkey.json\n/private/\nnode_modules/\n*.bak\n!keep.bak\n",
+    write(world.project, {".gitignore": RULES + "gkey.json\n/private/\nnode_modules/\n/venv/\n*.bak\n!keep.bak\n",
                           "gkey.json": SECRET, "tools/gkey.json": SECRET, "private/a.txt": SECRET, "a.bak": "x\n",
                           "keep.bak": "x\n", ".env": SECRET, ".venv/x.py": "x\n", "stage/own/.gitignore": "*.txt\n",
                           "stage/own/safe.txt": SECRET, "shell/a.py": "broken\n"})
     write(world.project, {f"node_modules/p{number}/x.js": "x\n" for number in range(30)})
+    write(world.project, {f"venv/Lib/{number}.py": "x\n" for number in range(7)})
     write(world.project, {f"private/key-{number}.pem": SECRET for number in range(8)})   # a key file is never only a number
     lines = ["a.bak（這一行：*.bak）", "gkey.json（這一行：gkey.json）", "private/a.txt（這一行：/private/）",
              *(f"private/key-{number}.pem（這一行：/private/）" for number in range(8)),
              "private/repo/（這一行：/private/）",
-             "tools/gkey.json（這一行：gkey.json）"]
+             "tools/gkey.json（這一行：gkey.json）", "venv/ 裡的 7 個檔案（這一行：/venv/）"]
     git(world.project, "init", "--quiet", "private/repo")
     listed = section(world.ok("restore-list"), EXPOSED)
     many = [line for line in listed if line.startswith("node_modules/")]
@@ -217,7 +218,7 @@ def test_files_that_only_the_student_ignored_are_named_and_not_committed(world):
     said = restore_ok(world)
     assert section(said, EXPOSED) == listed and "金鑰" in said and "加回 .gitignore" in said
     for at in ("HEAD", "HEAD~1"):
-        assert not [path for path in world.committed(at) if path.startswith(("gkey", "tools/gkey", "private", "node_"))]
+        assert not [path for path in world.committed(at) if path.startswith(("gkey", "tools/gkey", "private", "node_", "venv"))]
     assert "keep.bak" in world.committed()
 
 

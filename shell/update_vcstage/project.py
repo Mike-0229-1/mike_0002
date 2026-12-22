@@ -14,7 +14,8 @@ from repo import GitError, Stop, git, head, is_root, listed, names, text
 from template import VERSION, Template, Version, read_version, same
 
 GITIGNORE = ".gitignore"   # the one in the folder of the project. It is a 範本檔案
-GENERATED = {"node_modules", ".venv", "__pycache__"}   # programs make the files in these folders, often thousands
+# Programs make the files in these folders, often thousands
+GENERATED = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 FROM_LIST = ("--pathspec-from-file=-", "--pathspec-file-nul")
 HALF_DONE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG")
 # Not a copy with a space in its name: the student can put the secrets into a copy of the example

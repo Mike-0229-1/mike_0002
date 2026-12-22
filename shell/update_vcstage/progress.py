@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import time
 from collections import Counter
 from pathlib import Path
@@ -44,10 +45,26 @@ def exposed_text(exposed: list[str]) -> str:
 
 
 def has_change(side: bytes, old: bytes, other: bytes) -> bool:
-    """Does this side already have what the other side changed in the old version? The place of a line does not count."""
-    side, old, other = (Counter(line for line in unix(content).split(b"\n") if line.strip()) for content in (side, old, other))
-    added, gone = other - old, old.keys() - other.keys()
-    return bool(added or gone) and all(side[line] >= other[line] for line in added) and not gone & side.keys()
+    """Does this side already have what the other side changed in the old version? git knows it when it can combine the
+    two. If not, the lines decide, and the place of a line does not count."""
+    combined = combine(side, old, other)
+    if combined is not None:
+        return combined == unix(side)
+    here, before, there = (Counter(line for line in unix(content).split(b"\n") if line.strip()) for content in (side, old, other))
+    added, gone = there - before, before - there
+    return bool(added or gone) and all(here[line] >= there[line] for line in added) \
+        and all(here[line] <= there[line] for line in gone)
+
+
+def combine(side: bytes, old: bytes, other: bytes) -> bytes | None:
+    """The two sides together as git makes it, or None when both changed the same place."""
+    with tempfile.TemporaryDirectory(prefix="vcstage-combine-", ignore_cleanup_errors=True) as place:
+        for name, content in (("side", side), ("old", old), ("other", other)):
+            (Path(place) / name).write_bytes(unix(content))
+        try:
+            return git(Path(place), "merge-file", "-p", "--quiet", "side", "old", "other")
+        except GitError:   # the exit code is the number of places
+            return None
 
 
 def mark(content: bytes) -> str:

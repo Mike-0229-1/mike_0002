@@ -432,7 +432,13 @@ def test_a_file_that_nobody_combined_is_not_a_result(world):
     world.ok("finish")
 
 
+TWO = "def f():\n    f1\n{}\n# 1\n# 2\n# 3\ndef g():\n    g1\n{}"
+IN_F, IN_G = TWO.format("    return\n", ""), TWO.format("", "    return\n")   # the same new line in two places
+
+
 @pytest.mark.parametrize("old, mine, new, result, missing", [
+    (TWO.format("", ""), IN_F, IN_G, "mine", "新版的修改"), (TWO.format("", ""), IN_F, IN_G, "new", "學生的修改"),
+    ("a\nx\nx\n", "a\nx\nx\nb\n", "a\nx\nb\n", "mine", "新版的修改"),
     ("a\n", "a\nb\nc\n", "a\nb\n", "mine", ""), ("a\n", "a\nb\n\nc", "a\n\nb\n", "mine", ""),
     ("a\n", "a\nb\n", "a\nb\nc\n", "new", ""), ("a\n", "a\nb\nc\n", "a\nb\n", "new", "學生的修改"),
     ("a\n", "a\nb\n", "a\nb\nc\n", "mine", "新版的修改"), ("a\n", "a\nb\n", "a\nb\nb\n", "mine", "新版的修改"),
