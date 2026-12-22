@@ -15,7 +15,7 @@ The student's page must be able to speak a text, to hear the user, and to make a
 
 ### The functions in `stage/ai.js`
 
-- 朗讀: `ai.speak(text)` returns when the sound starts, and the page can stop the sound.
+- 朗讀: `ai.speak(text)` returns when the sound starts. `ai.stopSpeaking()` stops the sound, also while VCStage prepares it. If the stop comes before the sound starts, `ai.speak` returns without a sound and without an error.
 - 語音輸入: `ai.listen()` starts to record, and `stop()` returns the text.
 - 決策: `ai.yesNo`, `ai.choose` and `ai.score`. Each answer also has a 把握 from 0 to 1, so the page can say 不確定.
 

@@ -8,7 +8,7 @@
 // 每一種功能的規則：
 //   - 只在使用者按了以後才呼叫。不可以在打開網頁時或用計時器自動呼叫，因為會用掉額度。
 //   - 同一種一次一個。上一個還沒做完時，code 是 "busy"。
-//   - 等待時讓按鈕不能按，按鈕上顯示「處理中…」。最多等 60 秒，超過時 code 是 "time_limit"。
+//   - 等待時讓開始的按鈕不能按，按鈕上顯示「處理中…」。最多等 60 秒，超過時 code 是 "time_limit"。
 //   - 失敗時不可以自動再試。顯示 message，讓使用者自己決定。
 //   - 只有開這個專案的電腦可以用。別台電腦的 code 是 "not_this_computer"，網頁的其他部分要照常能用。
 //
@@ -23,25 +23,28 @@
 //   - AI 會判斷錯。結果只可以存進使用者剛新增的那一筆，不可以照結果自動刪除、隱藏或改其他資料。
 //
 // 朗讀：
-//   const sound = await ai.speak("歡迎來到九份");   // 聲音開始播就回來
-//   sound.stop();                                   // 中途停止
+//   const sound = await ai.speak("歡迎來到九份");   // 聲音開始播就回來。準備聲音時被停止，也會回來
+//   ai.stopSpeaking();                              // 停止朗讀。準備聲音時和播的時候都可以用
+//   sound.stop();                                   // 只停止這一個
 //   await sound.finished;                           // 等它播完，或等它被停止
 //   await ai.speak("歡迎光臨！", { voice: "Puck", tone: "像海盜一樣大聲又開心" });   // 選聲音和語氣，都可以不寫
 //   - 文字最多 1000 字。語氣用一句話描述。
 //   - 可以用的聲音寫在 shell/ai_speak.py。名字不對時，message 會列出可以用的名字。
 //   - 網頁要寫明這是 AI 的聲音。
-//   - 播新的以前，先停止舊的，不然兩個聲音會一起播。
+//   - 播新的以前，先用 ai.stopSpeaking() 停止舊的，不然兩個聲音會一起播。
+//   - 準備聲音時被停止，不算失敗：ai.speak 不丟出 Error，聲音不會播，finished 已經完成。
+//   - 「停止」按鈕在等待時也要能按。
+//   - 一段接一段念時，網頁要自己記住使用者按了停止，不要再念下一段。
 //
 // 例子：
-//   let sound = null;
-//   stopButton.onclick = () => sound?.stop();
+//   stopButton.onclick = () => ai.stopSpeaking();
 //   speakButton.onclick = async () => {
-//     sound?.stop();
+//     ai.stopSpeaking();
 //     speakButton.disabled = true;
 //     speakButton.textContent = "處理中…";
 //     message.textContent = "";
 //     try {
-//       sound = await ai.speak(intro.textContent);
+//       await ai.speak(intro.textContent);
 //     } catch (e) {
 //       message.textContent = e.message;
 //     } finally {
@@ -87,10 +90,10 @@ const ai = (() => {
   const fail = (message, code) => Object.assign(new Error(message), { code });
 
   // 送到殼層。成功時回傳 Response，失敗時丟出有 code 的 Error。
-  async function send(path, type, body) {
+  async function send(path, type, body, signal) {
     let response;
     try {
-      response = await fetch(path, { method: "POST", headers: { "Content-Type": type }, body });
+      response = await fetch(path, { method: "POST", headers: { "Content-Type": type }, body, signal });
     } catch {   // VCStage does not run, or it stopped during the call
       throw fail("連不到本機程式，請確認終端機裡的程式還在執行。", "network");
     }
@@ -101,7 +104,7 @@ const ai = (() => {
     return response;
   }
 
-  const sendJson = (path, values) => send(path, "application/json", JSON.stringify(values));
+  const sendJson = (path, values, signal) => send(path, "application/json", JSON.stringify(values), signal);
 
   async function decide(kind, text, question, names = {}) {
     const response = await sendJson("/api/ai/decide",
@@ -117,33 +120,77 @@ const ai = (() => {
   const choose = (text, question, options) => decide("choose", text, question, { options: texts(options) });
   const score = (text, question, levels) => decide("score", text, question, { levels: texts(levels) });
 
+  const buttonOf = (event) => event?.target?.closest?.("button") ?? null;
+
+  const LEAVE_TIME = 300;            // ms. The shell looks each 0.1 s if the page left. Until then, the next one is "busy"
+  const speaking = new Set();        // each 朗讀 that prepares its sound or plays: { preparing, startedBy, stop() }
+  let shellIsFree = Promise.resolve();
+  let stopEvent = null;              // the event of the newest stop. A page can start the next part in the same event
+
   async function speak(text, { voice, tone } = {}) {
-    const response = await sendJson("/api/ai/speak", { text: String(text ?? ""), voice, tone });
-    const blob = await response.blob().catch(() => {
-      throw fail("聲音沒有傳完，請再試一次。", "network");
-    });
-    const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
+    const stopped = new AbortController();
+    let audio = null;
     let end;
     const finished = new Promise((resolve) => { end = resolve; });
-    audio.onended = audio.onerror = () => end();
-    finished.then(() => URL.revokeObjectURL(url));
+    const stop = () => {
+      if (speaking.has(current)) stopEvent = window.event;
+      if (current.preparing && !stopped.signal.aborted) {
+        shellIsFree = new Promise((resolve) => { setTimeout(resolve, LEAVE_TIME); });
+      }
+      stopped.abort();   // it also ends the call to the shell
+      audio?.pause();
+      end();
+    };
+    const current = { preparing: true, startedBy: window.event === stopEvent ? null : buttonOf(window.event), stop };
+    speaking.add(current);
+    finished.then(() => speaking.delete(current));
+    try {
+      await shellIsFree;
+      const response = await sendJson("/api/ai/speak", { text: String(text ?? ""), voice, tone }, stopped.signal);
+      const blob = await response.blob().catch(() => {
+        throw fail("聲音沒有傳完，請再試一次。", "network");
+      });
+      if (!stopped.signal.aborted) {
+        audio = new Audio(URL.createObjectURL(blob));
+        audio.onended = audio.onerror = () => end();
+        finished.then(() => URL.revokeObjectURL(audio.src));
+        await start(audio);
+      }
+    } catch (e) {
+      end();
+      if (!stopped.signal.aborted) throw e;   // a stop is not a failure
+    } finally {
+      current.preparing = false;
+    }
+    return { finished, stop };
+  }
+
+  async function start(audio) {
     try {
       await audio.play();   // it returns when the sound starts
     } catch (e) {
-      end();
       throw e.name === "NotAllowedError"
         ? fail("瀏覽器還不讓這個網頁發出聲音。請在網頁上按一下，再試一次。", "sound_blocked")
         : fail("瀏覽器播不出這個聲音，請再試一次。", "failed");
     }
-    return {
-      finished,
-      stop() {
-        audio.pause();
-        end();
-      },
-    };
   }
+
+  const stopSpeaking = () => speaking.forEach(({ stop }) => stop());
+
+  // Pages from before ai.stopSpeaking() have only sound.stop(), and no sound yet while it is prepared. 更新 VCStage does
+  // not change these pages. So a click on their stop button stops here: the id of the old example, or a label such as
+  // 「停止」 or 「停止朗讀」. The label 「停止計時」 is for something else. The button that started the 朗讀 does not count:
+  // its onclick can start a new one. It does count when the same click stopped a 朗讀 first.
+  const STOP_LABEL = /停止(朗讀|播放|聲音|語音(?!輸入)|念|唸|介紹|(?!\p{L}))/u;
+  document.addEventListener("click", (event) => {
+    const button = buttonOf(event);
+    if (!button || listening) return;   // 「停止」 can also be the button of a 語音輸入
+    if (button.id === "stopButton" || STOP_LABEL.test(`${button.textContent} ${button.getAttribute("aria-label") ?? ""}`)) {
+      speaking.forEach(({ preparing, startedBy, stop }) => {
+        if (preparing && startedBy !== button) stop();
+      });
+    }
+  }, true);   // before the page's own onclick, which can start a new one
 
   const RECORDING_LIMIT = 60000;   // ms
   let listening = false;           // from ai.listen() until its text or its error
@@ -214,6 +261,7 @@ const ai = (() => {
     choose,
     score,
     speak,
+    stopSpeaking,
     listen,
   };
 })();

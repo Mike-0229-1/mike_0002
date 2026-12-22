@@ -12,7 +12,7 @@ description: >-
   character or a helper that chats, recommends, writes questions or answers people, or a page that
   reads text aloud, takes spoken input, or sorts, judges or scores a text, or to make, change,
   connect or delete an agent, or to update VCStage, or to repair or restore a broken VCStage.
-version: "1.11.0"
+version: "1.11.1"
 updated: "2026-12-23"
 ---
 
