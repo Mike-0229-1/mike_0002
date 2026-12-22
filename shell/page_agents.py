@@ -20,7 +20,7 @@ from urllib.parse import unquote
 from .agent_list import with_file
 
 LARGEST = 1024 * 1024   # bytes: VCStage does not read a larger file
-OWN_FILES = ("agent.js", "db.js")   # of the template, and stage/db/
+OWN_FILES = ("agent.js", "ai.js", "db.js")   # of the template, and stage/db/
 PROGRAMS = (".js", ".mjs")
 UNCLEAR = object()   # an agent.ask whose agent the file does not say
 EXAMPLE = "海盜店長"

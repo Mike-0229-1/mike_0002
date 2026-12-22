@@ -483,12 +483,13 @@ def failed(tool: MyTool, reason: str, file: str | None = None, line: int | None 
 
 
 def environment(root: Path) -> dict[str, str]:
-    """The environment of this process without the settings of the platform, which VCStage loads from .env."""
+    """The environment of this process without the settings that VCStage loads from .env, and without the 課堂金鑰."""
     file = root / ".env"
     text = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else ""
     secret = {name.upper() for name in dotenv_values(stream=io.StringIO(text), interpolate=False)}
+    loaded = ("MITAC_", "VCR_API_KEY")   # also when they are not in the file any more: .env can change after the load
     return {name: value for name, value in os.environ.items()
-            if name.upper() not in secret and not name.upper().startswith("MITAC_")}   # .env can change after the load
+            if name.upper() not in secret and not name.upper().startswith(loaded)}
 
 
 def describe(tool: MyTool) -> dict:

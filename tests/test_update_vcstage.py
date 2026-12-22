@@ -237,6 +237,21 @@ def test_check_lists_the_versions_and_what_happens_to_each_file(world):
     assert world.state() == before
 
 
+def test_an_old_project_gets_ai_js_and_a_restore_puts_it_back(world):
+    write(world.template, {"stage/ai.js": "ai1\n"})
+    git(world.template, "add", "-A")
+    git(world.template, "commit", "--quiet", "-m", "VCStage")
+    world.get_clone()
+    assert section(world.ok("check"), "新增") == ["shell/新的/檔案.py", "stage/ai.js"]
+    world.ok("start")
+    world.ok("finish")
+    assert world.text("stage/ai.js") == "ai1\n"
+    write(world.project, {"stage/ai.js": None})
+    code = world.ok("restore-list").splitlines()[-1].split()[-1]
+    assert section(world.ok("restore", code), "補回來的檔案") == ["stage/ai.js"]
+    assert world.text("stage/ai.js") == "ai1\n"
+
+
 def test_check_says_that_the_project_has_the_newest_version(world):
     world.make_project()
     write(world.project, {"shell/b.py": "mine\n"})
