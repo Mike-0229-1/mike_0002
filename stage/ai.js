@@ -37,6 +37,37 @@
 //       speakButton.disabled = false;
 //     }
 //   };
+//
+// 語音輸入：
+//   const recording = await ai.listen();    // 麥克風打開，開始錄音就回來
+//   const text = await recording.stop();    // 停止錄音，等文字
+//   await recording.finished;               // 等錄音停止：stop()、到 60 秒自動停，或錄音中斷
+//   - 到 60 秒自動停，並且馬上轉成文字。之後呼叫 stop() 仍然拿得到文字。
+//   - stop() 可以呼叫很多次，都是同一個結果。錄音停止後，麥克風就關掉。
+//   - 網頁要寫明「錄音會送到 AI 服務」。錄音時顯示「正在錄音」，finished 以後就不要再顯示。
+//   - 沒有權限時 code 是 "microphone_blocked"，沒有麥克風時是 "no_microphone"，沒有聽到聲音時是 "no_sound"。
+//
+// 例子（同一個按鈕開始和停止）：
+//   let recording = null;
+//   talkButton.onclick = async () => {
+//     if (recording) { recording.stop(); return; }   // 下面的 stop() 拿文字和錯誤
+//     talkButton.disabled = true;
+//     try {
+//       recording = await ai.listen();
+//       message.textContent = "正在錄音，再按一次就停止";
+//       talkButton.disabled = false;
+//       await recording.finished;
+//       talkButton.disabled = true;
+//       message.textContent = "處理中…";
+//       input.value = await recording.stop();
+//       message.textContent = "";
+//     } catch (e) {
+//       message.textContent = e.message;
+//     } finally {
+//       recording = null;
+//       talkButton.disabled = false;
+//     }
+//   };
 
 const ai = (() => {
   const fail = (message, code) => Object.assign(new Error(message), { code });
@@ -86,7 +117,72 @@ const ai = (() => {
     };
   }
 
+  const RECORDING_LIMIT = 60000;   // ms
+  let listening = false;           // from ai.listen() until its text or its error
+
+  async function openMicrophone() {
+    if (!window.isSecureContext) {   // http from another computer: the browser gives no microphone
+      throw fail("只有開這個專案的電腦可以用語音輸入。如果這就是那台電腦，請改用 127.0.0.1 的網址打開。", "not_this_computer");
+    }
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      if (e.name === "NotAllowedError") {
+        throw fail("沒有麥克風的權限。請按網址列左邊的圖示，允許使用麥克風，再試一次。", "microphone_blocked");
+      }
+      if (e.name === "NotFoundError") {
+        throw fail("找不到麥克風。請接上麥克風，再試一次。", "no_microphone");
+      }
+      throw fail("麥克風打不開，可能有別的程式正在用。請關掉那個程式，再試一次。", "microphone_failed");
+    }
+  }
+
+  async function transcribe(recording) {
+    const response = await send("/api/ai/listen", recording.type, recording);
+    const result = await response.json().catch(() => {
+      throw fail("文字沒有傳完，請再試一次。", "network");
+    });
+    return result.text;
+  }
+
+  async function listen() {
+    if (listening) throw fail("上一個還沒做完，請等一下。", "busy");
+    listening = true;
+    let microphone, timer;
+    const close = () => {
+      clearTimeout(timer);
+      microphone?.getTracks().forEach((track) => track.stop());
+    };
+    try {
+      microphone = await openMicrophone();
+      const recorder = new MediaRecorder(microphone);
+      const parts = [];
+      const recorded = new Promise((resolve, reject) => {
+        recorder.ondataavailable = (e) => parts.push(e.data);
+        recorder.onstop = resolve;   // also when the microphone is unplugged
+        recorder.onerror = () => reject(fail("錄音中斷了，請再試一次。", "recording_failed"));
+      }).finally(close);
+      recorder.start();
+      const text = recorded
+        .then(() => transcribe(new Blob(parts, { type: recorder.mimeType })))
+        .finally(() => { listening = false; });
+      text.catch(() => {});   // after the automatic stop, the page can ask for the error later
+      const stop = () => {
+        if (recorder.state !== "inactive") recorder.stop();
+        return text;
+      };
+      timer = setTimeout(stop, RECORDING_LIMIT);
+      return { finished: recorded.then(() => {}, () => {}), stop };
+    } catch (e) {
+      close();
+      listening = false;
+      throw typeof e.code === "string" ? e   // the code of a browser error is a number
+        : fail("這個瀏覽器不能錄音，請改用 Chrome。", "recording_failed");
+    }
+  }
+
   return {
     speak,
+    listen,
   };
 })();
