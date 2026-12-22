@@ -139,7 +139,7 @@ def test_the_list_uses_the_same_vans_mcp_as_the_making(project, platform):
     platform.mcp_tools, platform.connected_mcps = {8: ["calendar"]}, {8}
     platform.failures["GET", "/mcp_servers/3/tools"] = (428, {})
     made = project.make()
-    assert "還沒有開放" in made["notes"][0]
+    assert "清單裡沒有「我的工具」" in made["notes"][0]
     assert row()["notes"] == made["notes"]
 
 

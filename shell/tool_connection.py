@@ -18,7 +18,9 @@ QUESTION = f"這是連線測試。請執行一次 {LIST_TOOL} 工具，不要執
 CHECKS = [   # after the first one, which has the name of the agent
     "VansPod 有沒有打開，並允許 Agent 使用這台電腦。",
     "VansPod 選的是不是這個資料夾。",
-    "都對的時候，請問老師：這個帳號可能還沒有開放我的工具。",
+    "VansPod 是不是 0.5.17 以上。太舊時，請先更新。",
+    "「連線設定」第 3 步有沒有授權 vans-mcp，登入的帳號是不是和 VansPod 一樣。",
+    "都對，但是還沒接通時，請問老師。",
 ]
 
 
