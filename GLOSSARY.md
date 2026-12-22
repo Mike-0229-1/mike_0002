@@ -105,6 +105,22 @@ _Avoid_: 主要 agent, 目前的 agent, 聊天對象
 One question from the student's page to one Remote Agent. The agent remembers nothing from an earlier 網頁提問, and the question is not in the 對話清單.
 _Avoid_: 網頁聊天, 對話, chat
 
+**朗讀** (speech):
+A text that the page of the student says aloud, with an AI voice.
+_Avoid_: 語音 (it does not tell which direction), TTS on the screen of the student, 錄音
+
+**語音輸入** (speech transcription):
+Words that the user speaks to the page of the student, and that the page gets as text.
+_Avoid_: 語音 (it does not tell which direction), STT on the screen of the student, 語音對話 (nobody answers)
+
+**決策** (decision):
+One question about a text that the page of the student asks a model, with an answer in a fixed form: yes or no, one of several choices, or a score. No Remote Agent takes part.
+_Avoid_: 網頁提問 (that asks a Remote Agent and gets free text), 判斷, 分類 (that is only one use)
+
+**課堂金鑰** (classroom key):
+The key that a student gets with the invite code of the teacher for one class session. The pages of the student use it for 朗讀, 語音輸入 and 決策. It stops when that class session ends, so the student gets a new one for each class session.
+_Avoid_: 密碼 (that is for Agent Builder), 授權 (that is for one tool on the platform), API Key without 課堂
+
 **Coding Agent**:
 The AI coding tool on the student's computer that writes the stage code for the student.
 _Avoid_: AI 寫程式工具, AI ②, Remote Agent
