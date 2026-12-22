@@ -18,7 +18,7 @@ MY_TOOL_NAMES = ["list_my_tools", "use_my_tool"]
 # Why the agent has no tools (section 6.4). It can chat.
 NO_VANS_MCP = "這個 Space 沒有 vans-mcp，所以它只能聊天。請問老師。"
 NOT_AUTHORIZED = "它可以聊天，但是還沒接上工具。請先做第 3 步授權，再按「接上工具」。"
-NOT_OPEN = "你的帳號還沒有開放「我的工具」，所以它只能聊天。請問老師。"
+NO_MY_TOOLS = "vans-mcp 的工具清單裡沒有「我的工具」，所以它只能聊天。請等一下再按「接上工具」。還是不行時，請問老師。"
 NOTHING_OPEN = "你的帳號在 vans-mcp 沒有可以用的工具，所以它只能聊天。請問老師。"
 TOOLS_UNREACHABLE = "它可以聊天，但是現在接不上工具。請等一下再按「接上工具」。"
 TOOLS_NOT_STORED = "它可以聊天，但是平台沒有存下工具。請等一下再按「接上工具」。"
@@ -79,7 +79,7 @@ def find_tools(client: MitacClient, space_id: int, choice: str, used: int | None
         return Found(reason=TOOLS_UNREACHABLE, code="tools_unreachable", details=error.details)
     if choice == ALL_TOOLS:
         return Found(mcp_id, names) if names else Found(reason=NOTHING_OPEN)
-    return Found(mcp_id, tuple(MY_TOOL_NAMES)) if set(MY_TOOL_NAMES) <= set(names) else Found(reason=NOT_OPEN)
+    return Found(mcp_id, tuple(MY_TOOL_NAMES)) if set(MY_TOOL_NAMES) <= set(names) else Found(reason=NO_MY_TOOLS)
 
 
 # --- the tools of an agent: {"mcps": [{"mcp_id": 3, "tool_filter": ["list_my_tools"]}], ...}

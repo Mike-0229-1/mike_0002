@@ -157,7 +157,7 @@ def test_after_the_authorization_the_agent_gets_my_tools(waiting):
 
 @pytest.mark.parametrize("change, reason", [
     (lambda fake: fake.failures.update(DOWN), agent_tools.TOOLS_UNREACHABLE),
-    (lambda fake: fake.mcp_tools.update({3: ["calendar"]}), agent_tools.NOT_OPEN),
+    (lambda fake: fake.mcp_tools.update({3: ["calendar"]}), agent_tools.NO_MY_TOOLS),
     (lambda fake: fake.mcp_servers.clear(), agent_tools.NO_VANS_MCP)])
 def test_when_it_still_does_not_work_the_reason_is_the_new_one(waiting, platform, change, reason):
     change(platform)

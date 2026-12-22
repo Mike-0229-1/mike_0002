@@ -314,7 +314,7 @@ def tools_of(platform):
 @pytest.mark.parametrize("prepare, note", [
     (lambda fake: None, agent_tools.NO_VANS_MCP),
     (lambda fake: fake.failures.update({("GET", "/3/tools"): (428, {})}), agent_tools.NOT_AUTHORIZED),
-    (lambda fake: fake.mcp_tools.update({3: ["use_my_tool", "calendar"]}), agent_tools.NOT_OPEN),
+    (lambda fake: fake.mcp_tools.update({3: ["use_my_tool", "calendar"]}), agent_tools.NO_MY_TOOLS),
     (lambda fake: fake.failures.update({("GET", "/3/tools"): (500, {"detail": "down"})}),
      agent_tools.TOOLS_UNREACHABLE)])
 def test_an_agent_without_tools_can_chat_and_the_student_knows_why(project, platform, prepare, note):
@@ -324,7 +324,7 @@ def test_an_agent_without_tools_can_chat_and_the_student_knows_why(project, plat
     result = project.make()
     assert is_done(project, result)
     assert result["notes"] == [note]
-    assert ("再按「接上工具」" in note) == (note in (agent_tools.NOT_AUTHORIZED, agent_tools.TOOLS_UNREACHABLE))
+    assert ("再按「接上工具」" in note) == (note != agent_tools.NO_VANS_MCP)
     assert result.get("details", {}).get("platform_says") == ("down" if note == agent_tools.TOOLS_UNREACHABLE else None)
     assert not any("tools" in body for _, _, body in platform.sent)
     record = agent_files.read_record(project.root, result["file"])
