@@ -39,7 +39,6 @@ class Project:
         if not (self.folder / "stage").is_dir() and not (self.folder / VERSION).is_file():
             raise Stop(f"{self.folder} 不是 VCStage 專案，請指定裡面有 stage 的專案資料夾，再試一次。")
         if not is_root(self.folder):
-            git(self.folder, "--version")   # without git, this is the reason
             raise Stop("這個專案沒有自己的 git，所以沒有改任何檔案，請先同意 Coding Agent 在專案資料夾建立 git，再試一次。")
 
     def check_closed(self) -> None:
@@ -73,7 +72,7 @@ class Project:
         except GitError as error:
             raise Stop("git 還沒有設定你的名字和 Email，請先設定 git 的 user.name 和 user.email，再試一次。") from error
         kept = self._committed() & self._tracked()
-        env = [path for path in sorted(kept) if ".env" in path.casefold().split("/")]
+        env = [path for path in sorted(kept) if is_env(path)]
         if env:
             raise Stop(f"git 已經在記錄 {'、'.join(env)}，它不可以進 commit，"
                        "請先讓 Coding Agent 執行 git rm --cached 讓 git 不再記錄它（檔案會留著），再試一次。")
@@ -116,24 +115,19 @@ class Project:
     def _tracked(self) -> set[str]:
         return set(names(git(self.folder, "ls-files", "-z")))
 
-    def commit_student_work(self, message: str, also: list[str]) -> list[str]:
-        """Commit all that the student has now. also: files that must be in it, although .gitignore names them.
-        Gives the files that stay out and that .gitignore does not name."""
-        committed, tracked = self._committed(), self._tracked()
-        staged = [path for path in tracked - committed if stays_out(path)]
+    def commit_student_work(self, message: str) -> list[str]:
+        """Commit all that the student has now. Gives the files that stay out and that .gitignore does not name."""
+        staged = [path for path in self._tracked() - self._committed() if stays_out(path)]
         if staged:   # the file stays, only git forgets it
             git(self.folder, "update-index", "-z", "--force-remove", "--stdin", given=listed(staged))
         others = names(git(self.folder, "ls-files", "-z", "--others", "--exclude-standard"))
         # "folder/" is another git repo inside the project. It has its own commits
-        new = {path for path in others if not path.endswith("/")} | (set(also) - tracked)
+        new = [path for path in others if not path.endswith("/") and not stays_out(path)]
         git(self.folder, "add", "-u")
-        wanted = sorted(path for path in new if not stays_out(path))
-        if wanted:
-            git(self.folder, "add", "-f", *FROM_LIST, given=listed(wanted))
-        if any(stays_out(path) for path in self._tracked() - committed):
-            raise Stop(".env 差一點進 commit，所以沒有改任何檔案，請找老師幫忙。")
+        if new:
+            git(self.folder, "add", *FROM_LIST, given=listed(new))
         if head(self.folder) is None or names(git(self.folder, "diff", "--cached", "--name-only", "-z", "HEAD")):
-            git(self.folder, "commit", "--quiet", "--allow-empty", "-F", "-", given=message.encode("utf-8"))
+            git(self.folder, "commit", "--quiet", "--allow-empty", "-m", message)
         return sorted(path for path in others if path.endswith("/") or is_env(path))
 
     def commit_only(self, paths: list[str], message: str) -> None:
@@ -143,13 +137,7 @@ class Project:
         tracked = self._tracked()
         git(self.folder, "add", "-f", "-A", *FROM_LIST,
             given=listed(path for path in there if path in tracked or (self.folder / path).exists()))
-        words = tempfile.NamedTemporaryFile(prefix="vcstage-message-", delete=False)   # stdin has the paths
-        try:
-            with words:
-                words.write(message.encode("utf-8"))
-            git(self.folder, "commit", "--quiet", "--allow-empty", "--only", "-F", words.name, *FROM_LIST, given=listed(there))
-        finally:
-            os.unlink(words.name)
+        git(self.folder, "commit", "--quiet", "--only", "-m", message, *FROM_LIST, given=listed(there))
 
     def unstage(self, paths: list[str]) -> None:
         """git forgets what commit_only() prepared. The files do not change."""

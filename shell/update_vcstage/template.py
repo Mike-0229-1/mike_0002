@@ -149,6 +149,7 @@ def compare(template: Template, old: Version, new: Version, project: Path) -> li
         old_file, new_file = (contents[side[path][1]] if path in side else None for side in (before, after))
         place = project / path
         is_folder = place.is_dir()   # the student uses the name for a folder
+        is_below_file = any(parent.is_file() for parent in place.parents if project in parent.parents)
         student = place.read_bytes() if place.exists() and not is_folder else None
         if same(old_file, new_file):
             what = None if same(student, old_file) and not is_folder else KEPT
@@ -156,7 +157,7 @@ def compare(template: Template, old: Version, new: Version, project: Path) -> li
             what = BOTH if new_file is not None else None
         elif same(student, new_file):
             what = None
-        elif not same(student, old_file):
+        elif not same(student, old_file) or is_below_file:
             what = BOTH
         else:
             what = NEW if old_file is None else DELETED if new_file is None else REPLACED

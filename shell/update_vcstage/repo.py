@@ -67,7 +67,9 @@ def is_root(folder: Path) -> bool:
     try:
         top = text(git(folder, "rev-parse", "--show-toplevel")).rstrip("\n")
         return bool(top) and os.path.samefile(top, folder)
-    except (GitError, OSError):
+    except GitError:
+        if (folder / ".git").exists():   # it has its own git, but git cannot use it
+            raise
         return False
 
 

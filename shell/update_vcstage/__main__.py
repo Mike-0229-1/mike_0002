@@ -6,9 +6,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from progress import CHANGING, COMMITTING, STARTED, Progress, remove, remove_empty, write
+from progress import COMMITTING, STARTED, Progress, remove, remove_empty, write
 from project import Project
-from repo import Stop
+from repo import GitError, Stop
 from template import BOTH, CHANGES, DELETED, KEPT, NEW, REPLACED, VERSION, File, Template, Version, compare
 
 TITLES = {REPLACED: "換成新版", NEW: "新增", DELETED: "刪除", KEPT: "只有你改過，所以留著",
@@ -76,8 +76,7 @@ def start(project: Project, template: Template) -> None:
     if found[BOTH]:
         raise Stop(f"這些檔案你和新版都改過：{'、'.join(found[BOTH])}，所以沒有改任何檔案，請先找老師幫忙。")
     changes = [file for file in files if file.what in CHANGES]
-    left_out = project.commit_student_work("更新 VCStage 以前，先保存現在的樣子",
-                                           [file.path for file in changes if file.ours is not None])
+    left_out = project.commit_student_work("更新 VCStage 以前，先保存現在的樣子")
     print("已經保存你現在的東西。")
     if left_out:
         print(f"這些沒有放進 commit：{'、'.join(left_out)}")
@@ -134,8 +133,9 @@ def finish(project: Project, template: Template) -> None:
     except BaseException as error:
         if progress.is_open():
             progress.undo()
-        if isinstance(error, OSError):
-            raise Stop("更新沒有完成，所以已經全部退回，請關掉正在用專案的程式，再試一次。", str(error)) from error
+        if isinstance(error, (OSError, GitError)):
+            raise Stop("更新沒有完成，所以已經全部退回，請讓 Coding Agent 看下面的原因，再試一次。",
+                       getattr(error, "detail", "") or str(error)) from error
         raise
     progress.close()
     print(f"更新完成，現在的版本：{version}")
@@ -149,7 +149,7 @@ def cancel(project: Project, template: Template) -> None:
     project.check_closed()
     progress = Progress(project)
     if not progress.is_open():
-        raise Stop("沒有正在做的更新，不用退回。")
+        raise Stop("沒有正在做的更新，所以不用退回，要更新時請先執行 check。")
     if progress.data["branch"] != project.branch():
         raise Stop("開始更新以後換過 git 的分支，請先切回原來的分支，再試一次。")
     progress.undo()
