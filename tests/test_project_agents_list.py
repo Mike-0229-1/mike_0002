@@ -269,7 +269,7 @@ VANS = [{"id": 3, "mcp_name": "x", "url": "https://mcp.vanscoding.com/mcp"}]
 NO_TOOLS = {
     "no server": ([], [], {}, "沒有 vans-mcp"),
     "no authorization": (VANS, [], {("GET", "/tools"): (428, {})}, "第 3 步授權"),
-    "not open for this account": (VANS, ["calendar"], {}, "還沒有開放「我的工具」"),
+    "not in the list of vans-mcp": (VANS, ["calendar"], {}, "清單裡沒有「我的工具」"),
     "an error": (VANS, [], {("GET", "/tools"): (500, {})}, "現在接不上工具"),
 }
 
