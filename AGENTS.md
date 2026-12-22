@@ -7,6 +7,9 @@ they make their project from the public repo `vcstage-template`, with "Use this 
 This file, `CLAUDE.md`, `GLOSSARY.md`, `docs/`, `tests/`, `publish/` and `.github/` are for the teacher and the
 teacher's agents only. Students do not get them.
 
+Students have another `AGENTS.md` in the root of their project. Its source is `publish/student-AGENTS.md`, and the publish tool
+writes it. It is a file of the student: 更新 VCStage and 恢復原本的 do not change it.
+
 ## Publish to the students
 
 `publish/student-files.txt` lists the files that students get. A file that is not in the list stays here.
@@ -17,7 +20,8 @@ After a push to `master`, GitHub Actions publishes by itself. So when Vans agree
 1. Before the merge, try the change. Commit it, and run `uv run python -m publish.template --ref HEAD`.
    It lists the files that are new, changed or deleted, and it does not publish. Do not run the command that it prints
    at the end. It makes the copy in a temporary folder and checks it there:
-   - The copy has only listed files.
+   - Apart from `AGENTS.md` and the version file, the copy has only listed files. Its `AGENTS.md` is the same as
+     `publish/student-AGENTS.md`.
    - `SETUP.md` has no section 「給老師」, and no file has the words "Claude Code".
    - `uv run app` opens.
 2. After the merge, the workflow `Tests` runs on `master`. If it passes, the publish workflow starts for the same commit.

@@ -21,6 +21,8 @@ REPO = Path(__file__).resolve().parent.parent
 LIST = "publish/student-files.txt"
 TEMPLATE = "https://github.com/mz038197/vcstage-template.git"
 VERSION = "vcstage-version.json"   # only in the student copy: the date and the full vcstage commit (docs/adr/0011)
+AGENTS = "AGENTS.md"
+STUDENT_AGENTS = "publish/student-AGENTS.md"   # the AGENTS.md of the students. The one in the root here is for us
 MERGED = "origin/master"
 TEACHER = re.compile(r"\n## 給老師\n.*?(?=\n## |\Z)", re.DOTALL)
 CHANGES = {"A": "新增", "M": "修改", "D": "刪除", "T": "修改"}
@@ -73,11 +75,14 @@ def only_other_case(copy: Path, paths: list[str]) -> list[str]:
 
 
 def build(source: Path, commit: str, copy: Path, date: str) -> list[str]:
-    """Make the next commit of the clone `copy` from the listed files and a new version file.
+    """Make the next commit of the clone `copy` from the listed files, the AGENTS.md of the student and a new version file.
 
     Gives the changed files without the version file: a new version file alone makes no commit."""
     rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
     entries = dict(reversed(line.split("\t", 1)) for line in git(source, "ls-tree", "-rz", commit).split("\0") if line)
+    if any(rule.removeprefix("!").rstrip("/").casefold() == AGENTS.casefold() for rule in rules):
+        raise PublishError(f"清單不能寫根目錄的 {AGENTS}：那一份是開發用的。學生的那一份從 {STUDENT_AGENTS} 來，"
+                           f"會自動放進去。請把這一行從 {LIST} 拿掉。")
     unused = [rule for rule in rules if not any(fits(path, rule.removeprefix("!")) for path in entries)]
     if unused:   # after a rename, "!" would let the files through
         raise PublishError(f"清單裡的這幾行找不到檔案，請改 {LIST}：{'、'.join(unused)}")
@@ -85,6 +90,9 @@ def build(source: Path, commit: str, copy: Path, date: str) -> list[str]:
     if "SETUP.md" in listed:
         setup = without_teacher_section(git(source, "show", f"{commit}:SETUP.md"))
         listed["SETUP.md"] = "100644 " + git(copy, "hash-object", "-w", "--stdin", text=setup).strip()
+    if STUDENT_AGENTS not in entries:
+        raise PublishError(f"找不到 {STUDENT_AGENTS}，學生那份沒有 {AGENTS} 的內容。")
+    listed[AGENTS] = entries[STUDENT_AGENTS].replace(" blob ", " ")
     git(copy, "fetch", "--quiet", "--no-tags", str(source), commit)   # the contents of the files
     git(copy, "read-tree", "--empty")
     git(copy, "update-index", "-z", "--index-info", text="".join(f"{entry}\t{path}\0" for path, entry in listed.items()))
@@ -109,7 +117,7 @@ def problems_in(folder: Path, rules: list[str]) -> list[str]:
     found = []
     for path in git(folder, "ls-files", "-z").split("\0")[:-1]:
         content = (folder / path).read_bytes()
-        if path != VERSION and not is_listed(path, rules):
+        if path not in (VERSION, AGENTS) and not is_listed(path, rules):
             found.append(f"{path} 不在清單裡")
         if b"claude code" in content.lower():
             found.append(f"{path} 寫著「Claude Code」")
@@ -118,8 +126,20 @@ def problems_in(folder: Path, rules: list[str]) -> list[str]:
     return found
 
 
-def check(folder: Path, rules: list[str]) -> None:
-    problems = problems_in(folder, rules)
+def problem_with_agents_file(folder: Path, source: Path, commit: str) -> str | None:
+    """The student must get exactly our file for students. Git compares it, so the line ends of Windows do not count."""
+    ours, theirs = (git(place, "ls-tree", at, "--", path).split("\t")[0]
+                    for place, at, path in ((source, commit, STUDENT_AGENTS), (folder, "HEAD", AGENTS)))
+    if not theirs:
+        return f"沒有 {AGENTS}"
+    return None if theirs == ours else f"{AGENTS} 和 {STUDENT_AGENTS} 不一樣"
+
+
+def check(folder: Path, source: Path, commit: str) -> None:
+    """Check the student copy in `folder`, made from this commit of vcstage."""
+    problems = problems_in(folder, rules_in(git(source, "show", f"{commit}:{LIST}")))
+    if wrong_agents := problem_with_agents_file(folder, source, commit):
+        problems.append(wrong_agents)
     problem = None if problems else why_it_does_not_open(folder)
     if problems or problem:
         raise PublishError("\n".join(problems or [problem]))
@@ -128,14 +148,13 @@ def check(folder: Path, rules: list[str]) -> None:
 def check_published(source: Path, ref: str, template: str) -> None:
     """Check what a student gets now, after the publication of `ref`."""
     commit = git(source, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
-    rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
     with tempfile.TemporaryDirectory(prefix="vcstage-published-", ignore_cleanup_errors=True) as place:
         published = Path(place) / "published"
         try:
             git(source, "clone", "--quiet", template, str(published))
             if json.loads(git(published, "show", f"HEAD:{VERSION}"))["commit"] != commit:
                 raise PublishError(f"學生那份不是從 vcstage {commit[:7]} 來的。")
-            check(published, rules)
+            check(published, source, commit)
         except PublishError as error:
             raise PublishError(f"已經發布，但是發布後的檢查沒有通過，請馬上處理：\n{error}") from error
     print("已經發布，發布後的檢查也通過。")
@@ -161,9 +180,8 @@ def publish(source: Path, ref: str, template: str, push: bool, save: Path | None
         if changes:
             print(f"另外，版本檔 {VERSION} 會寫：{date}，{commit}")
         git(source, "clone", "--quiet", str(copy), str(fresh))
-        rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
         try:
-            check(fresh, rules)
+            check(fresh, source, commit)
         except PublishError as error:
             raise PublishError(f"檢查沒有通過，{'沒有發布' if changes else '學生現在拿到的就是這一份'}：\n{error}") from error
         print("\n檢查通過：沒有清單以外的檔案，uv run app 打得開。")

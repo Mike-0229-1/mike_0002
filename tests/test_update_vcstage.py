@@ -15,7 +15,8 @@ import pytest
 
 from shell.tool_port import take_lock
 
-PROGRAM = Path(__file__).resolve().parent.parent / "shell" / "update_vcstage"
+REPO = Path(__file__).resolve().parent.parent
+PROGRAM = REPO / "shell" / "update_vcstage"
 VERSION = "vcstage-version.json"
 SECRET = "MITAC_EMAIL=secret@example.com\n"
 FAKE_OPENS = '''
@@ -277,6 +278,24 @@ def test_an_update_replaces_only_the_files_that_only_we_changed(world):
     assert section(said, "只有你改過") == ["shell/b.py", "shell/same.py"]
     assert section(said, "新增") == ["shell/新的/檔案.py"]
     assert "已經是最新版" in world.ok("check")
+
+
+@pytest.mark.parametrize("mine", ["my rules\n", None])
+@pytest.mark.parametrize("project", ["new", "from before we had the file"])
+def test_an_update_never_touches_the_agents_file(world, project, mine):
+    """It is a file of the student (VC-472)."""
+    if project == "new":
+        world.publish({"AGENTS.md": "published\n"}, "3")
+        world.make_project()
+        write(world.project, {"AGENTS.md": mine})
+    elif mine:
+        write(world.project, {"AGENTS.md": mine})
+    world.publish({"AGENTS.md": "published again\n", "shell/a.py": "a4\n"}, "4")
+    before = world.files().get("AGENTS.md")
+    for command in ("check", "start", "finish"):
+        assert "AGENTS.md" not in world.ok(command)
+    assert world.text("shell/a.py") == "a4\n"
+    assert world.files().get("AGENTS.md") == before == (mine and mine.encode("utf-8"))
 
 
 def test_the_work_of_the_student_is_in_the_first_commit_and_the_update_in_the_second(world):
@@ -663,6 +682,44 @@ def test_choose_works_again_after_the_program_stopped_halfway(world, event, path
     world.ok("choose", "new", name)
     world.ok("cancel")
     assert world.files() == before
+
+
+# --- .mcp.json: the tools of the Coding Agent
+MY_TOOLS = {"command": "uv", "args": ["run", "--no-sync", "python", "-m", "shell.my_tools_stdio"]}
+VANS_MCP = {"type": "http", "url": "https://mcp.vanscoding.com/mcp-oauth", "tools": ["generate_image"]}
+STUDENT_SERVER = {"command": "uvx", "args": ["my-weather"]}
+
+
+def mcp_json(**servers):
+    names = {name.replace("_", "-"): server for name, server in servers.items()}
+    return json.dumps({"mcpServers": names}, indent=2) + "\n"
+
+
+@pytest.fixture
+def world_before_vans_mcp(world):
+    """A project from a publication that has only my-tools. The newest publication has the .mcp.json of this repo."""
+    world.publish({".mcp.json": mcp_json(my_tools=MY_TOOLS)}, "3")
+    world.make_project()
+    world.publish({".mcp.json": (REPO / ".mcp.json").read_text(encoding="utf-8")}, "4")
+    return world
+
+
+def test_an_update_brings_vans_mcp_when_the_student_did_not_change_mcp_json(world_before_vans_mcp):
+    world = world_before_vans_mcp
+    assert section(world.ok("start"), "換成新版") == [".mcp.json"]
+    world.ok("finish")
+    assert json.loads(world.text(".mcp.json")) == {"mcpServers": {"my-tools": MY_TOOLS, "vans-mcp": VANS_MCP}}
+
+
+def test_an_update_keeps_the_own_server_of_the_student_in_mcp_json(world_before_vans_mcp):
+    world = world_before_vans_mcp
+    write(world.project, {".mcp.json": mcp_json(my_tools=MY_TOOLS, weather=STUDENT_SERVER)})
+    assert section(world.ok("start"), "要合併") == [".mcp.json"]
+    write(world.project, {".mcp.json": mcp_json(my_tools=MY_TOOLS, vans_mcp=VANS_MCP, weather=STUDENT_SERVER)})
+    world.ok("choose", "combined", ".mcp.json")
+    assert section(world.ok("finish"), "合併了") == [".mcp.json"]
+    assert json.loads(world.show(".mcp.json")) == {
+        "mcpServers": {"my-tools": MY_TOOLS, "vans-mcp": VANS_MCP, "weather": STUDENT_SERVER}}
 
 
 # --- the vcstage skill

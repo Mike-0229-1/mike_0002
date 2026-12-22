@@ -114,6 +114,14 @@ vcstage skill 告訴兩種 Agent 這個專案的規則：先讀 `README.md`、�
 
 Remote Agent 的 skill 由老師裝在平台上。
 
+## 請 Coding Agent 畫圖
+
+對 Coding Agent 說你想要的圖，例如「幫我畫一張海盜店長，放在首頁」。它會產生圖片，存進專案，再放進網頁。
+
+- 第一次使用時，瀏覽器會打開登入畫面。輸入老師給你的邀請碼。
+- 圖片只在課程進行中可以產生。已經存進專案的圖片，課程結束後還在。
+- VS Code 問你信不信任這個資料夾時，選信任。不信任時，Coding Agent 不能用這個工具。
+
 ## 更新 VCStage，或恢復原本的
 
 對 Coding Agent 說其中一句：
@@ -282,6 +290,7 @@ git 看不出 `app.db` 裡改了什麼，所以不能合併兩邊的資料。`ap
 ```
 README.md       你的專案說明（Agent 先讀這個檔）
 SETUP.md        這個檔案：範本的設定和使用說明
+AGENTS.md       給 Coding Agent 的說明：請它先讀 vcstage skill。可以加你自己的規則，更新和恢復都不會改它
 agents.json     agent 名單：在「連線設定」第 2 步選好 Space 後才有，只由 VCStage 寫
 agents/         這個專案做的 agent：一個 .md 檔案一個，說明在 agents/README.md
 shell/          後端（殼層）：可以改，改完重新執行 uv run app

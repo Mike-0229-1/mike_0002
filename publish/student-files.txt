@@ -2,6 +2,8 @@
 # "folder/" is the whole folder. "!" takes a folder or a file out again.
 # publish/template.py also takes the section 「給老師」 out of SETUP.md.
 # It also writes vcstage-version.json, which is only in the student copy. Do not put that file in this list.
+# It also writes the AGENTS.md of the student, from publish/student-AGENTS.md. The AGENTS.md in the root of vcstage is for us,
+# so do not put AGENTS.md in this list. With it in the list, nothing is published.
 .env.example
 .gitattributes
 .gitignore
