@@ -1,5 +1,5 @@
-// ai.js：網頁朗讀的唯一入口。
-// 它只是一個 fetch：把文字送到殼層的 POST /api/ai/speak。課堂金鑰由殼層處理，網頁裡沒有金鑰。
+// ai.js：網頁朗讀、語音輸入和決策的唯一入口。
+// 它把內容送到殼層的 /api/ai/ 下面，每一種功能有自己的網址。課堂金鑰由殼層處理，網頁裡沒有金鑰。
 // 規則都在殼層（shell/ai.py 和 shell/ai_speak.py）。要改這個檔案，也要一起看那裡。
 //
 // 失敗時都丟出 Error：message 是可以直接給使用者看的中文說明，code 給程式判斷（例如 "busy"）。
@@ -10,6 +10,16 @@
 //   - 等待時讓按鈕不能按，並顯示「處理中…」。最多等 60 秒，超過時 code 是 "time_limit"。
 //   - 失敗時不可以自動再試。顯示 message，讓使用者自己決定。
 //   - 只有開這個專案的電腦可以用。別台電腦的 code 是 "not_this_computer"，網頁的其他部分要照常能用。
+//
+// 決策：對一段文字問一個問題，拿到固定形式的答案和把握。規則在 shell/ai_decide.py。
+//   const { answer, confidence } = await ai.yesNo(留言, "這是在問問題嗎？");               // answer 是 true 或 false
+//   const { answer, confidence } = await ai.choose(留言, "這是哪一種留言？", ["問題", "稱讚", "抱怨"]);
+//   const { answer, confidence } = await ai.score(留言, "有多急？", ["不急", "有點急", "很急"]);   // 從最低排到最高
+//   - choose 和 score 的 answer 是你寫的其中一個文字。
+//   - confidence 是把握，從 0 到 1。太低時（例如小於 0.6），網頁要顯示「不確定」。
+//   - 文字最多 4000 字。問題加上全部選項也最多 4000 字。
+//   - 選項 2 到 255 個，等級 2 到 10 個，不可以空白或重複。
+//   - AI 會判斷錯。結果只可以存進使用者剛新增的那一筆，不可以照結果自動刪除、隱藏或改其他資料。
 //
 // 朗讀：
 //   const sound = await ai.speak("歡迎來到九份");   // 聲音開始播就回來
@@ -58,6 +68,20 @@ const ai = (() => {
 
   const sendJson = (path, values) => send(path, "application/json", JSON.stringify(values));
 
+  async function decide(kind, text, question, names = {}) {
+    const response = await sendJson("/api/ai/decide",
+      { text: String(text ?? ""), kind, question: String(question ?? ""), ...names });
+    return response.json().catch(() => {
+      throw fail("答案沒有傳完，請再試一次。", "network");
+    });
+  }
+
+  const texts = (list) => Array.isArray(list) ? list.map(String) : list;   // the shell refuses what is no list
+
+  const yesNo = (text, question) => decide("yes_no", text, question);
+  const choose = (text, question, options) => decide("choose", text, question, { options: texts(options) });
+  const score = (text, question, levels) => decide("score", text, question, { levels: texts(levels) });
+
   async function speak(text, { voice, tone } = {}) {
     const response = await sendJson("/api/ai/speak", { text: String(text ?? ""), voice, tone });
     const blob = await response.blob().catch(() => {
@@ -87,6 +111,9 @@ const ai = (() => {
   }
 
   return {
+    yesNo,
+    choose,
+    score,
     speak,
   };
 })();
