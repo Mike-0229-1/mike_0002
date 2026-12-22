@@ -1,6 +1,6 @@
 # 讓網頁請 agent 做事
 
-這一份給 Coding Agent。學生的網頁要用 AI 時，只用 `stage/agent.js` 的 `agent.ask` 問 Remote Agent。學生可能只講概念，例如「店長是海盜，會跟客人聊天」，不會說出 `agent.ask`。先做畫面，學生同意後才接 agent：
+這一份給 Coding Agent。學生的網頁要 AI 寫出一段回答時，只用 `stage/agent.js` 的 `agent.ask` 問 Remote Agent。要念出文字、把說的話變成文字，或做固定形式的判斷時，改讀 `references/voice-and-decisions.md`。學生可能只講概念，例如「店長是海盜，會跟客人聊天」，不會說出 `agent.ask`。先做畫面，學生同意後才接 agent：
 
 1. 讀 `stage/agent.js` 開頭的說明、`stage/agent-example.html` 和 `agents.json`。前兩個說明怎麼問，以及哪些事用一般程式就好。`agents.json` 是這個專案的 agent 名單，有每個 agent 的名字和用途。它由 VCStage 寫入，你只讀它。
 2. 照學生的概念做出畫面。可能要接 agent 的地方也做成可以按的，先放固定文字。好幾個 agent 都說得通時，角色先畫成中性的，因為學生還沒選。

@@ -1,13 +1,14 @@
 // ai.js：網頁朗讀、語音輸入和決策的唯一入口。
 // 它把內容送到殼層的 /api/ai/ 下面，每一種功能有自己的網址。課堂金鑰由殼層處理，網頁裡沒有金鑰。
-// 規則都在殼層（shell/ai.py 和 shell/ai_speak.py）。要改這個檔案，也要一起看那裡。
+// 規則都在殼層：共用的在 shell/ai.py，每一種功能的在 shell/ai_speak.py、shell/ai_listen.py 和 shell/ai_decide.py。
+// 要改這個檔案，也要一起看那裡。
 //
 // 失敗時都丟出 Error：message 是可以直接給使用者看的中文說明，code 給程式判斷（例如 "busy"）。
 //
 // 每一種功能的規則：
 //   - 只在使用者按了以後才呼叫。不可以在打開網頁時或用計時器自動呼叫，因為會用掉額度。
 //   - 同一種一次一個。上一個還沒做完時，code 是 "busy"。
-//   - 等待時讓按鈕不能按，並顯示「處理中…」。最多等 60 秒，超過時 code 是 "time_limit"。
+//   - 等待時讓按鈕不能按，按鈕上顯示「處理中…」。最多等 60 秒，超過時 code 是 "time_limit"。
 //   - 失敗時不可以自動再試。顯示 message，讓使用者自己決定。
 //   - 只有開這個專案的電腦可以用。別台電腦的 code 是 "not_this_computer"，網頁的其他部分要照常能用。
 //
@@ -37,13 +38,14 @@
 //   speakButton.onclick = async () => {
 //     sound?.stop();
 //     speakButton.disabled = true;
-//     message.textContent = "處理中…";
+//     speakButton.textContent = "處理中…";
+//     message.textContent = "";
 //     try {
 //       sound = await ai.speak(intro.textContent);
-//       message.textContent = "這是 AI 的聲音";
 //     } catch (e) {
 //       message.textContent = e.message;
 //     } finally {
+//       speakButton.textContent = "念出介紹（AI 語音）";
 //       speakButton.disabled = false;
 //     }
 //   };
@@ -65,16 +67,18 @@
 //     try {
 //       recording = await ai.listen();
 //       message.textContent = "正在錄音，再按一次就停止";
+//       talkButton.textContent = "停止";
 //       talkButton.disabled = false;
 //       await recording.finished;
 //       talkButton.disabled = true;
-//       message.textContent = "處理中…";
-//       input.value = await recording.stop();
+//       talkButton.textContent = "處理中…";
 //       message.textContent = "";
+//       input.value = await recording.stop();
 //     } catch (e) {
 //       message.textContent = e.message;
 //     } finally {
 //       recording = null;
+//       talkButton.textContent = "用說的";
 //       talkButton.disabled = false;
 //     }
 //   };
