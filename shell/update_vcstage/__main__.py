@@ -7,16 +7,23 @@ import argparse
 import sys
 from pathlib import Path
 
+if sys.version_info < (3, 11):   # tomllib is new in 3.11. This comes before the imports that need it
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+    sys.exit(f"這台電腦的 Python 是 {sys.version_info[0]}.{sys.version_info[1]}，更新程式需要 3.11 以上，所以沒有改任何檔案，"
+             "請讓 Coding Agent 把指令開頭的 python 改成 uv run --no-project --python 3.13 python，再試一次。")
+
 from progress import COMBINED, COMMITTING, KEEP_MINE, STARTED, USE_NEW, Progress, put, write
 from project import Project
 from repo import GitError, Stop
-from template import (ASK, CHANGES, COMBINE, DELETED, KEPT, NEW, RENEWED, REPLACED, VERSION, WAITING, File, Template,
-                      Version, compare)
+from template import (ASK, CHANGES, COMBINE, DELETED, KEPT, NEW, PACKAGES, RENEWED, REPLACED, VERSION, WAITING, File,
+                      Template, Version, compare, same)
 
+LOST = "lost"
 TITLES = {REPLACED: "換成新版", NEW: "新增", DELETED: "刪除", KEPT: "只有你改過，所以留著",
           RENEWED: "你改過的 vcstage skill，一律用新版", COMBINE: "要合併，因為你和新版都改過",
           ASK: "要問學生，因為不能兩個都要", COMBINED: "合併了你和新版的修改", USE_NEW: "你選了用新版的",
-          KEEP_MINE: "你選了留著我的"}
+          KEEP_MINE: "你選了留著我的", PACKAGES: "留著你加的 Python 套件",
+          LOST: "你加過，但是更新後沒有的 Python 套件"}
 HALF_WAY = "上一次更新停在一半，請先執行 cancel 退回更新前，再重新開始。"
 OTHER_BRANCH = "開始更新以後換過 git 的分支，請先切回原來的分支，再試一次。"
 
@@ -39,7 +46,8 @@ def look(project: Project, template: Template) -> tuple[Version, Version, list[F
 
 
 def report(files: list[File]) -> dict[str, list[str]]:
-    return {what: [str(file) for file in files if file.what == what] for what in TITLES}
+    found = {what: [str(file) for file in files if file.what == what] for what in TITLES}
+    return found | {PACKAGES: [text for file in files if file.packages for text in file.packages.kept]}
 
 
 def listing(found: dict[str, list[str]]) -> list[str]:
@@ -79,12 +87,14 @@ def start(project: Project, template: Template) -> None:
     found = report(files)
     waiting = {what: found.pop(what) for what in WAITING}
     left_out = project.commit_student_work("更新 VCStage 以前，先保存現在的樣子",
-                                           [file.path for file in files if file.what in (RENEWED, *WAITING)])
+                                           [file.path for file in files if file.what in (*CHANGES, *WAITING)
+                                            and not same(file.ours, file.old)])
     print("已經保存你現在的東西。")
     if left_out:
         print(f"這些沒有放進 commit：{'、'.join(left_out)}")
     try:
-        progress.begin([file for file in files if file.what != KEPT], found, new)
+        progress.begin([file for file in files if file.what in (*CHANGES, *WAITING)], found, new,
+                       next((file.packages for file in files if file.packages), None))
         for file in files:
             if file.what in CHANGES:
                 put(project.folder, file.path, file.new, file.is_program)
@@ -162,8 +172,11 @@ def finish(project: Project, template: Template) -> None:
         raise Stop("還有檔案沒有處理，所以還沒有 commit，請照下面的說明處理，再執行 finish。",
                    waiting_text(left, progress).lstrip("\n"))
     found, version, paths = progress.data["report"] | progress.answered(), progress.data["version"], progress.paths()
-    print("正在確認 VCStage 打得開，可能要幾分鐘。", flush=True)
     try:
+        found[PACKAGES], found[LOST] = progress.packages()
+        if progress.renew_lock():
+            print("uv 依照你的套件重新產生了 uv.lock。")
+        print("正在確認 VCStage 打得開，可能要幾分鐘。", flush=True)
         problem = project.why_it_does_not_open()
         if problem:
             raise Stop("更新後 VCStage 打不開，所以這次更新的檔案已經全部退回，請讓 Coding Agent 看下面的原因。", problem)

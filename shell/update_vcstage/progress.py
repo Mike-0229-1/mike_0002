@@ -12,14 +12,17 @@ import re
 import shutil
 from pathlib import Path
 
-from repo import GitError, Stop, git, head
+from packages import LOCK, PYPROJECT, Merge, find, lock, needs_same_lock, why_not_toml
 from project import Project
+from repo import GitError, Stop, git, head
 from template import ASK, COMBINE, VERSION, WAITING, File, Version, in_the_way, is_text, same, unix, with_line_ends_of
 
 FOLDER = "vcstage-update"
 CHANGING, STARTED, COMMITTING = "changing", "started", "committing"
 COMBINED, USE_NEW, KEEP_MINE = "combined", "new", "mine"   # the answers for a file that waits
 SIDES = {"old": "舊版", "mine": "學生的", "new": "新版"}   # the folders with the three contents of these files
+PUBLISHED = "published.toml"   # our pyproject.toml without the packages of the student
+WITH_MINE = "with-mine"        # the result of KEEP_MINE, when it is not the file from before
 MARKER = re.compile(rb"^(<{7}|\|{7}|={7}|>{7})( .*)?$")
 
 
@@ -47,18 +50,24 @@ class Progress:
     def version_file(self) -> bytes:
         return (self.folder / "version").read_bytes()
 
-    def begin(self, files: list[File], report: dict[str, list[str]], new: Version) -> None:
+    def begin(self, files: list[File], report: dict[str, list[str]], new: Version,
+              packages: Merge | None) -> None:
         """Keep the bytes of these files and of the version file. Nothing in the project changes yet."""
         shutil.rmtree(self.folder, ignore_errors=True)   # from a program that stopped before it changed a file
         self.folder.mkdir(exist_ok=True)
         (self.folder / "version").write_bytes(new.content)
+        if packages:
+            (self.folder / PUBLISHED).write_bytes(packages.published)
         kept = []
         for number, file in enumerate([*files, File(VERSION, "", None, None, None)]):
             place = self.project.folder / file.path
             exists = place.is_file()
             if exists:
                 (self.folder / f"before-{number}").write_bytes(place.read_bytes())
-            if file.what in WAITING:
+            with_mine = file.packages.with_mine if file.what == ASK and file.packages else None
+            if with_mine is not None:
+                write(self.folder / WITH_MINE / file.path, with_line_ends_of(with_mine, file.ours))
+            if file.what in WAITING or file.path == LOCK:
                 old = file.old and with_line_ends_of(file.old, file.ours)   # so a comparison shows only real changes
                 for side, content in zip(SIDES, (old, file.ours, file.new)):
                     if content is not None:
@@ -66,9 +75,11 @@ class Progress:
             # "ours": can the update have changed this file? A question changes it only after the answer
             kept.append({"path": file.path, "existed": exists, "mode": place.stat().st_mode if exists else None,
                          "new_folders": self._missing_folders(place), "what": file.what, "title": str(file),
-                         "is_program": file.is_program, "ours": file.what != ASK, "answer": None})
+                         "is_program": file.is_program, "ours": file.what != ASK, "answer": None,
+                         "with_mine": with_mine is not None})
         self.data = {"phase": CHANGING, "branch": self.project.branch(), "head": head(self.project.folder),
-                     "version": str(new), "files": kept, "report": report}
+                     "version": str(new), "files": kept, "report": report,
+                     "packages": list(packages.added) if packages else []}
         self._write()
 
     def _missing_folders(self, place: Path) -> list[str]:
@@ -89,7 +100,8 @@ class Progress:
 
     def paths(self) -> list[str]:
         """What the update commits. A file that the student keeps is not in it."""
-        return [file["path"] for file in self.data["files"] if file["ours"] and file["answer"] != KEEP_MINE]
+        return [file["path"] for file in self.data["files"] 
+                if file["ours"] and (file["answer"] != KEEP_MINE or file["with_mine"])]
 
     def waiting(self) -> list[dict]:
         """The files that need an answer, also when they have one."""
@@ -126,7 +138,9 @@ class Progress:
             return "不是一般的文字檔"
         known = {line for side in SIDES for line in unix(self._side(side, file["path"])).split(b"\n")}
         left = [line for line in unix(content).split(b"\n") if MARKER.match(line) and line not in known]
-        return f"還有衝突的記號 {left[0].decode('utf-8')}" if left else ""
+        if left:
+            return f"還有衝突的記號 {left[0].decode('utf-8')}"
+        return why_not_toml(content) if file["path"] == PYPROJECT else ""
 
     def why_not(self, answer: str, file: dict) -> str:
         """Why this answer is not possible now, with the next step. "" when it is."""
@@ -136,13 +150,13 @@ class Progress:
                 return f"{path} 不能合併，請讓學生選 new（用新版的）或 mine（留著我的）。"
             why = self._why_not_combined(file)
             return why and f"{path} 還沒有合併好：{why}，請改好專案裡的這個檔案，再試一次。"
-        if answer == USE_NEW:
+        if answer == USE_NEW or file["with_mine"]:
             blocker = in_the_way(self.project.folder, path)
             if blocker and self._side("new", path) is not None:
                 return f"專案裡的 {blocker} 擋住了新版的檔案，請先把它移到別的名字，再試一次。"
             if not file["ours"] and not self._is_as_before(file):
-                return (f"{path} 在開始更新以後又改過，換成新版會讓這次的修改不見，請選 mine（留著我的），"
-                        "或執行 cancel 再重新開始。")
+                other = "" if file["with_mine"] else "選 mine（留著我的），或"
+                return f"{path} 在開始更新以後又改過，換成新版會讓這次的修改不見，請{other}執行 cancel 再重新開始。"
         return ""
 
     def _is_as_before(self, file: dict) -> bool:
@@ -158,11 +172,12 @@ class Progress:
         """Do what why_not() allowed. The note comes first, so cancel also works when the program stops halfway."""
         place = self.project.folder / file["path"]
         file["answer"] = None
-        if answer == USE_NEW:
+        if answer == USE_NEW or answer == KEEP_MINE and file["with_mine"]:
             if not file["ours"]:
                 file["ours"], file["new_folders"] = True, self._missing_folders(place)
             self._write()
-            put(self.project.folder, file["path"], self._side("new", file["path"]), file["is_program"])
+            put(self.project.folder, file["path"], self._side("new" if answer == USE_NEW else WITH_MINE, file["path"]),
+                file["is_program"])
         elif answer == KEEP_MINE:
             self._write()
             if file["ours"]:
@@ -178,6 +193,24 @@ class Progress:
             os.chmod(place, file["mode"] | (0o111 if file["is_program"] else 0))
         file["answer"] = answer
         self._write()
+
+    def renew_lock(self) -> bool:
+        """Make uv.lock fit the pyproject.toml of now. True: uv had to do it."""
+        file = next((file for file in self.data["files"] if file["path"] == LOCK and file["what"] not in WAITING), None)
+        published, place = self.folder / PUBLISHED, self.project.folder / PYPROJECT
+        if not file or not published.is_file():
+            return False
+        ours = self._side("new", LOCK)
+        if not place.is_file() or needs_same_lock(place.read_bytes(), published.read_bytes()):
+            write(self.project.folder / LOCK, ours)
+            return False
+        lock(self.project.folder, ours, self._side("mine", LOCK), self.data["packages"])
+        return True
+
+    def packages(self) -> tuple[list[str], list[str]]:
+        """The packages that the student added: the ones that stay, and the names that are gone."""
+        place = self.project.folder / PYPROJECT
+        return find(place.read_bytes() if place.is_file() else b"", self.data["packages"])
 
     def undo(self) -> None:
         """Each file of this update gets the bytes from before it. No other file changes."""

@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from packages import LOCK, PYPROJECT, Merge, merge
 from repo import GitError, Stop, git, head, is_root, names, text
 
 VERSION = "vcstage-version.json"
@@ -114,6 +115,7 @@ class Template:
 # and it asks the student about ASK, because the two sides cannot both stay.
 NEW, REPLACED, DELETED, RENEWED, KEPT = "added", "replaced", "deleted", "renewed", "kept"
 COMBINE, ASK = "combine", "ask"
+PACKAGES = "packages"   # the student only added packages, and we did not change the file. So it stays
 CHANGES = (NEW, REPLACED, DELETED, RENEWED)
 WAITING = (COMBINE, ASK)
 
@@ -128,6 +130,7 @@ class File:
     new: bytes | None     # what goes into the project, with the line ends of the student
     is_program: bool = False
     why: str = ""         # why the student must choose
+    packages: Merge | None = None   # for a pyproject.toml that the student changed
 
     def __str__(self) -> str:
         return f"{self.path}（{self.why}）" if self.why else self.path
@@ -174,24 +177,42 @@ def with_line_ends_of(content: bytes, other: bytes | None) -> bytes:
     return unix(content).replace(b"\n", b"\r\n")
 
 
+def what_with_packages(what: str, packages: Merge) -> tuple[str, str]:
+    """Added packages alone need no work and no question, only two version limits that cannot both be true."""
+    if what == KEPT:
+        return PACKAGES if packages.is_only_packages and packages.kept else KEPT, ""
+    if what != COMBINE:
+        return what, ""
+    if packages.is_only_packages:
+        return (ASK, f"{packages.conflict}。其他內容都用新版，也留著你的其他套件") if packages.conflict else (REPLACED, "")
+    return COMBINE, "。".join(filter(None, ("新版那一份已經加上你的套件" if packages.kept else "", packages.conflict)))
+
+
 def compare(template: Template, old: Version, new: Version, project: Path) -> list[File]:
     """Each 範本檔案 that the update changes, that the student changed, or both. No file changes here."""
     before, after = template.files(old), template.files(new)
     contents = template.contents({blob for _mode, blob in (*before.values(), *after.values())})
-    found = []
-    for path in sorted(before.keys() | after.keys()):
+    found, student_changed_pyproject, we_changed_pyproject = [], False, False
+    for path in sorted(before.keys() | after.keys()):   # pyproject.toml comes before uv.lock
         old_file, new_file = (contents[side[path][1]] if path in side else None for side in (before, after))
         place = project / path
         is_folder = place.is_dir()   # the student uses the name for a folder
         blocker = in_the_way(project, path)
         student = place.read_bytes() if place.exists() and not is_folder else None
-        why = ""
+        why, packages = "", None
         if path.startswith(SKILL):
             if blocker and new_file is not None:
                 raise Stop(f"專案裡的 {blocker} 擋住了 vcstage skill 的檔案，所以沒有改任何檔案，"
                            "請先讓 Coding Agent 把它移到別的名字，再試一次。")
             what = None if same(student, new_file) else RENEWED if not same(student, old_file) else \
                 NEW if old_file is None else DELETED if new_file is None else REPLACED
+        elif path == LOCK and new_file is not None and not blocker:
+            # Nobody combines this file. finish lets uv make it again when the packages are not only ours
+            if student_changed_pyproject and student is not None and not we_changed_pyproject and same(old_file, new_file):
+                what = None
+            else:
+                what = None if same(student, new_file) and not student_changed_pyproject else \
+                    NEW if student is None else REPLACED
         elif same(old_file, new_file):
             what = None if same(student, old_file) and not is_folder else KEPT
         elif is_folder:
@@ -202,9 +223,16 @@ def compare(template: Template, old: Version, new: Version, project: Path) -> li
             what = ASK if why_not_combine(old_file, student, new_file) else COMBINE
         else:
             what = NEW if old_file is None else DELETED if new_file is None else REPLACED
-        if what == ASK:
+        if path == PYPROJECT and not same(student, old_file) and not same(student, new_file):
+            student_changed_pyproject, we_changed_pyproject = True, not same(old_file, new_file)
+            if None not in (old_file, student, new_file):
+                packages = merge(old_file, student, new_file)
+                what, why = what_with_packages(what, packages)
+                new_file = packages.result
+        if what == ASK and not why:
             why = why_not_combine(old_file, student, new_file)
         if what:
             content = None if new_file is None else with_line_ends_of(new_file, student)
-            found.append(File(path, what, old_file, student, content, path in after and after[path][0] == "100755", why))
+            found.append(File(path, what, old_file, student, content, path in after and after[path][0] == "100755", why,
+                              packages))
     return found
