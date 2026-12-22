@@ -1,7 +1,7 @@
 """殼層（後端）：FastAPI 路由。可以改；改完重新執行 uv run app 才會生效。
 
 啟動：uv run app      （選項：--host 0.0.0.0、--port 8790、--no-browser）
-密碼和 token 只放在記憶體（STATE），不寫檔。.env 只寫 Base URL 和 Email。
+密碼和 token 只放在記憶體（STATE），不寫檔。.env 只寫 Base URL、Email 和空白的 VCR_API_KEY（shell/env_key.py）。
 這個專案的 agent 寫在 agents.json（shell/agent_list.py）。
 """
 
@@ -28,7 +28,8 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import (agent_command, agent_files, agent_list, agents_order, agent_window, ai_speak, chat_partner, db, my_tools,
+from . import (agent_command, agent_files, agent_list, agents_order, agent_window, ai_speak, chat_partner, db,
+               env_key, my_tools,
                my_tools_page, page_hint,
                page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
 from .agent_work import Stop
@@ -1491,6 +1492,8 @@ def main() -> None:
     if MOCK:   # 模擬模式: a copy of the files of the agents, so the project does not change
         from . import mock
         AGENTS_FILE = mock.copy_agents(ROOT) / "agents.json"
+    else:
+        env_key.add_line(ENV_FILE)
     tool_port, problem = start_tool_port()
     connection = ToolConnection(tool_port, problem, why_no_connection_test, ask_for_connection_test,
                                 who_gets_the_connection_test)
