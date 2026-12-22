@@ -40,6 +40,10 @@ The publish workflow never runs for a pull request, so a PR of another person ca
 
 When you add a file or a folder that students need, add it to the list. A new file in a listed folder goes along.
 
+更新 VCStage brings a publication into projects that exist already. It does not change their database, pages or `agents.json`,
+and it adds no Migration (ADR 0011). So a new `shell/`, `stage/db.js` and `stage/agent.js` must work with the old tables,
+the old pages and the old `agents.json` of the students. If a change cannot do this, stop and open a separate ticket for it.
+
 ## Test levels
 
 - Ticket branch: run only the test files that the ticket changed or added, for example `uv run pytest tests/test_db.py`.
