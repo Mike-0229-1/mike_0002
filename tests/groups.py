@@ -19,7 +19,7 @@ SECONDS_PER_TEST = 0.4   # all tests in series: about 14 minutes for 2100 tests
 # Files with some slow tests: the seconds to add. This only balances the groups. A file that is not here also runs.
 SLOW = {"tests/test_publish_template.py": 45, "tests/test_my_tools_use.py": 20, "tests/test_my_tools_stdio.py": 17,
         "tests/test_groups.py": 30, "tests/test_my_tools_port.py": 12, "tests/test_my_tools_stop.py": 10,
-        "tests/test_db.py": 7}
+        "tests/test_db.py": 7, "tests/test_update_vcstage.py": 90}
 
 
 def collect(folder: Path) -> dict[str, int]:
