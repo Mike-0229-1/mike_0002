@@ -144,7 +144,7 @@ def test_with_no_tools_the_answer_says_how_to_make_the_first_one(project, ask):
     shutil.rmtree(project.root / "tools")
     answer = ask("order_snack")
     assert (answer["error"], answer["tools"]) == ("tool_not_found", [])
-    assert "tools/README.md" in answer["message"]
+    assert "vcstage skill" in answer["message"]
 
 
 def test_two_tools_with_one_chinese_name_both_work(project):

@@ -40,7 +40,7 @@ def test_a_coding_agent_lists_the_tools_and_uses_add_note_without_vcstage(projec
 
     instructions, listed, used = anyio.run(talk)
 
-    assert "tools/README.md" in instructions
+    assert ".agents/skills/vcstage/SKILL.md" in instructions
     assert listed.structured_content == {"ok": True, "tools": [{
         "tool_name": "add_note", "title": "新增筆記", "purpose": "在 notes 資料表新增一則筆記。",
         "values": [{"name": "text", "label": "筆記內容", "type": "text", "required": True}], "usable": True}]}

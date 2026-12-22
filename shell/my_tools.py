@@ -37,7 +37,7 @@ NO_PREVIOUS = "還沒有可以還原的上一版。"
 CHANGED_LATER = "這個檔案後來被改過。要改回去，請告訴 Coding Agent。"
 TYPES = {"str": "text", "int": "integer", "float": "decimal", "bool": "yes_no"}
 NO_TOOLS = ("這個專案還沒有「我的工具」。請使用者在自己的電腦上對 Coding Agent 說："
-            "「先讀 tools/README.md，再幫我做一個工具：（想讓工具做的事）」。")
+            "「用 vcstage skill 幫我做一個工具：（想讓工具做的事）」。")
 
 # How the student sees each type in an error text
 TYPE_NAMES = {"text": "文字", "integer": "整數", "decimal": "小數", "yes_no": "是或否（true 或 false）"}

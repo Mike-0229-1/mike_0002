@@ -19,7 +19,7 @@ from .my_tool_calls import MyToolCalls
 CALL_ID = "vcstage/call_id"   # in the _meta of use_my_tool: the call_id that /check gave
 
 INSTRUCTIONS = ("這裡是使用者在這個專案裡的「我的工具」。先用 list_my_tools 看清單，再用 use_my_tool 執行其中一個。\n"
-                "新增或修改工具以前，先讀專案裡的 tools/README.md，照裡面的規則寫。")
+                "新增或修改工具以前，先讀專案裡的 vcstage skill（.agents/skills/vcstage/SKILL.md），照裡面的規則寫。")
 
 LIST_MY_TOOLS = types.Tool(
     name="list_my_tools",
