@@ -8,17 +8,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
-import signal
-import socket
 import subprocess
 import sys
 import tempfile
-import time
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from shell.update_vcstage.app_opens import why_it_does_not_open
 
 REPO = Path(__file__).resolve().parent.parent
 LIST = "publish/student-files.txt"
@@ -26,7 +23,6 @@ TEMPLATE = "https://github.com/mz038197/vcstage-template.git"
 VERSION = "vcstage-version.json"   # only in the student copy: the date and the full vcstage commit (docs/adr/0011)
 MERGED = "origin/master"
 TEACHER = re.compile(r"\n## 給老師\n.*?(?=\n## |\Z)", re.DOTALL)
-START_SECONDS = 180   # the first `uv run app` also downloads the packages
 CHANGES = {"A": "新增", "M": "修改", "D": "刪除", "T": "修改"}
 
 
@@ -107,50 +103,6 @@ def problems_in(folder: Path, rules: list[str]) -> list[str]:
         if path == "SETUP.md" and "給老師".encode() in content:
             found.append("SETUP.md 還有「給老師」")
     return found
-
-
-def stop(process: subprocess.Popen) -> None:
-    """Stop uv and the app that it started."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
-    else:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    process.wait()
-
-
-def student_environment() -> dict[str, str]:
-    """Without the .venv of this repo: its `app` would open in place of the one in the student copy."""
-    env = {name: value for name, value in os.environ.items() if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}
-    ours = Path(sys.prefix).resolve()
-    env["PATH"] = os.pathsep.join(place for place in os.environ.get("PATH", "").split(os.pathsep)
-                                  if place and ours not in Path(place).resolve().parents)
-    return env
-
-
-def why_it_does_not_open(folder: Path, seconds: float = START_SECONDS) -> str | None:
-    """Start `uv run app` as a student does, and open the first page. None: it opens."""
-    with socket.create_server(("127.0.0.1", 0)) as free:
-        port = free.getsockname()[1]
-    with tempfile.TemporaryFile() as output:
-        process = subprocess.Popen(["uv", "run", "app", "--no-browser", "--port", str(port)], cwd=folder,
-                                   env={**student_environment(), "PYTHONIOENCODING": "utf-8"}, stdin=subprocess.DEVNULL,
-                                   stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            end = time.monotonic() + seconds
-            while process.poll() is None and time.monotonic() < end:
-                try:
-                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as page:
-                        if page.status == 200:
-                            return None
-                except OSError:
-                    time.sleep(0.3)
-        finally:
-            stop(process)
-        output.seek(0)
-        return f"uv run app 打不開：\n{output.read().decode('utf-8', 'replace')[-2000:]}"
 
 
 def check(folder: Path, rules: list[str]) -> None:
