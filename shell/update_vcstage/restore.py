@@ -14,14 +14,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from packages import LOCK, PYPROJECT, find, is_readable, lock, merge, needs_same_lock
-from progress import COMMITTING, Progress, put, section, write
-from project import NOT_IN_COPY, Project, stays_out
+from progress import COMMITTING, Progress, exposed_text, put, section, write
+from project import GITIGNORE, NOT_IN_COPY, Project, stays_out
 from repo import GitError, Stop, git
 from template import (NEW, REPLACED, SKILL, VERSION, File, Template, Version, in_the_way, is_text, same, unix,
                       with_line_ends_of)
 
 STILL_BROKEN = 3   # the exit code when the published files are back and committed, but VCStage does not open
 ORIGINALS = "vcstage-original"
+EXPOSED = "exposed"
 OPEN_UPDATE = "有一個更新做到一半，所以還不能恢復，請先執行 finish 完成更新，或執行 cancel 退回更新前，再執行 restore-list。"
 OPEN_RESTORE = "上一次恢復停在一半，請先執行 cancel 退回恢復前，再執行 restore-list。"
 WHERE_TO_LOOK = "請讓 Coding Agent 從留著的東西找原因，例如加過的 Python 套件、shell/ 裡新增的檔案、網頁和工具。學生同意後才改。"
@@ -37,6 +38,7 @@ class Original:
     added: tuple[str, ...]       # the names of the packages of the student
     lost_packages: str      # why nobody can read them, and where to look
     own: list[str]          # the files that the student added in shell/
+    exposed: list[str]      # the files that only the .gitignore of the student kept out of git
 
     def code(self) -> str:
         """Another one when one of the changes that go away is another one."""
@@ -90,7 +92,9 @@ def look_back(project: Project, template: Template) -> Original:
     if version.content and not same(student, version.content):
         files.append(File(VERSION, NEW if student is None else REPLACED, None, student,
                           with_line_ends_of(version.content, student)))
-    return Original(version, files, made_lock, pyproject, added, lost, _own_files_in_shell(project.folder, published))
+    exposed = [line for file in files if file.path == GITIGNORE for line in project.exposed(file.ours, file.new)]
+    return Original(version, files, made_lock, pyproject, added, lost, _own_files_in_shell(project.folder, published),
+                    exposed)
 
 
 def _read(place: Path) -> bytes | None:
@@ -151,6 +155,8 @@ def restore_list(project: Project, template: Template) -> None:
     if original.lock:
         lines += ["", f"{LOCK} 會由 uv 依照你的套件重新產生。"]
     lines += original.what_stays()
+    if original.exposed:
+        lines += [exposed_text(original.exposed)]
     if original.changed():
         place = _write_originals(template, original)
         lines += ["", f"原版在這個資料夾，檔案的路徑和專案裡一樣（只用來讀）：{place}",
@@ -175,11 +181,12 @@ def restore(project: Project, template: Template, code: str | None) -> int:
     """Commit the work of the student, put the published files back, and commit them, also when VCStage does not open."""
     progress = project_ready(project)
     if progress.data:
-        was_restore = progress.is_restore()
+        was_restore, exposed = progress.is_restore(), progress.data["report"].get(EXPOSED, [])
         if progress.is_open():
             raise Stop(OPEN_RESTORE if was_restore else OPEN_UPDATE)
         if was_restore:   # the program stopped directly after the commit
             print("上一次恢復已經完成，也 commit 了。請執行 uv run app 看看打不打得開。")
+            print(exposed_text(exposed))
             return 0
     if not code:
         raise Stop("還沒有列出哪些修改會不見，所以沒有改任何檔案，請先執行 restore-list，學生同意後再恢復。")
@@ -198,7 +205,8 @@ def restore(project: Project, template: Template, code: str | None) -> int:
         print(f"這些沒有放進 commit：{'、'.join(left_out)}")
     restored, lock_words, problem, is_new = original.changed(), "", None, False
     try:
-        progress.begin([file for file in files if file.path != VERSION], {}, original.version, None, is_restore=True)
+        progress.begin([file for file in files if file.path != VERSION], {EXPOSED: original.exposed},
+                       original.version, None, is_restore=True)
         for file in files:
             put(project.folder, file.path, file.new, file.is_program)
         if original.lock:
@@ -221,12 +229,11 @@ def restore(project: Project, template: Template, code: str | None) -> int:
     print("\n".join([*section("換回原版的檔案", restored), *section("補回來的檔案", original.deleted()),
                      *(["", lock_words] if lock_words else []), *original.what_stays(), "",
                      f"換回以前的內容還在 git 裡，要看時執行：git show {before[:7]}:<檔案>",
-                     "已經 commit 在這台電腦，還沒有 push。" if is_new else "檔案和上一個 commit 一樣，所以沒有新的 commit。"]),
-          flush=True)
+                     "已經 commit 在這台電腦，還沒有 push。" if is_new else "檔案和上一個 commit 一樣，所以沒有新的 commit。",
+                     "" if problem else "VCStage 打得開了。", exposed_text(original.exposed)]).rstrip("\n"), flush=True)
     if problem:
         print(f"VCStage 還是打不開。原版的檔案留著，沒有退回。{WHERE_TO_LOOK}\n\n{problem}", file=sys.stderr)
         return STILL_BROKEN
-    print("VCStage 打得開了。")
     return 0
 
 

@@ -823,6 +823,30 @@ def test_env_example_is_a_normal_file(world):
     assert set(examples) <= set(world.committed())
 
 
+# --- .gitignore
+EXPOSED = ".gitignore 換過以後，git 不再擋住這些檔案"
+GKEY = ["gkey.json（這一行：gkey.json）"]
+
+
+@pytest.mark.parametrize("student, answer", [("", None), ("mine/\n", "new"), ("mine/\n", "combined"), ("mine/\n", "mine")])
+def test_an_update_names_the_files_that_gitignore_does_not_keep_out_any_more(world, student, answer):
+    """The new version has no line for gkey.json. The next commit of the student would take the file."""
+    rules = FIRST[".gitignore"]
+    world.publish({".gitignore": rules + "gkey.json\n"}, "3")
+    world.make_project()
+    world.publish({".gitignore": rules + "new.txt\n"}, "4")
+    write(world.project, {".gitignore": rules + "gkey.json\n" + student, "gkey.json": SECRET})
+    assert section(world.ok("check"), EXPOSED) == ([] if answer else GKEY)
+    assert section(world.ok("start"), EXPOSED) == ([] if answer else GKEY)
+    if answer == "combined":
+        write(world.project, {".gitignore": rules + "new.txt\n" + student})
+    expected = [] if answer == "mine" else GKEY
+    if answer:
+        assert section(world.ok("choose", answer, ".gitignore"), EXPOSED) == expected
+    assert section(world.ok("finish"), EXPOSED) == expected
+    assert "gkey.json" not in world.committed() and "gkey.json" not in world.committed("HEAD~1")
+
+
 # --- what stops an update before a file changes
 def test_an_open_app_stops_each_command(world):
     write(world.project, {".vcstage/tools.lock": ""})

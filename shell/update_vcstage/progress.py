@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from packages import LOCK, PYPROJECT, Merge, find, lock, needs_same_lock, why_not_toml
-from project import Project
+from project import GITIGNORE, Project
 from repo import GitError, Stop, git, head
 from template import ASK, COMBINE, VERSION, WAITING, File, Version, in_the_way, is_text, same, unix, with_line_ends_of
 
@@ -38,6 +38,13 @@ def section(title: str, items: list[str]) -> list[str]:
 def saved_text(saved: list[dict]) -> str:
     return "\n".join(section("已經另外保存開始以後改過的內容和合併的結果，不會進 commit",
                              [f"{copy['path']}：{copy['place']}" for copy in saved]))
+
+
+def exposed_text(exposed: list[str]) -> str:
+    """The warning that a later commit can take files that hold a secret."""
+    return "\n".join([*section(".gitignore 換過以後，git 不再擋住這些檔案", exposed),
+                      "以後的 commit 和 push 會帶走它們。裡面有密碼或金鑰時，別人就看得到。",
+                      "請告訴學生是哪些檔案，並在下一次 commit 以前，問他要不要把這些行加回 .gitignore。"] if exposed else [])
 
 
 def mark(content: bytes) -> str:
@@ -237,6 +244,15 @@ class Progress:
             return False
         lock(self.project.folder, ours, self._side("mine", LOCK), self.data["packages"])
         return True
+
+    def exposed(self) -> list[str]:
+        """The files that .gitignore kept out of git before the update and does not keep out now."""
+        file = next((file for file in self.data["files"] if file["path"] == GITIGNORE), None)
+        if not file:
+            return []
+        place = self.project.folder / GITIGNORE
+        return self.project.exposed(self._before(file) if file["existed"] else None,
+                                    place.read_bytes() if place.is_file() else None)
 
     def packages(self) -> tuple[list[str], list[str]]:
         """The packages that the student added: the ones that stay, and the names that are gone."""

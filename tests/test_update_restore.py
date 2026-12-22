@@ -193,6 +193,47 @@ def test_line_ends_are_no_change(world):
     assert world.files()["stage/db.js"] == b"db2\r\n"
 
 
+# --- .gitignore
+RULES = ".env\n.venv/\n.vcstage/\n__pycache__/\n"   # the published ones
+EXPOSED = ".gitignore 換過以後，git 不再擋住這些檔案"
+
+
+def test_files_that_only_the_student_ignored_are_named_and_not_committed(world):
+    write(world.project, {".gitignore": RULES + "gkey.json\n/private/\nnode_modules/\n*.bak\n!keep.bak\n",
+                          "gkey.json": SECRET, "tools/gkey.json": SECRET, "private/a.txt": SECRET, "a.bak": "x\n",
+                          "keep.bak": "x\n", ".env": SECRET, ".venv/x.py": "x\n", "stage/own/.gitignore": "*.txt\n",
+                          "stage/own/safe.txt": SECRET, "shell/a.py": "broken\n"})
+    write(world.project, {f"node_modules/p{number}/x.js": "x\n" for number in range(30)})
+    lines = ["a.bak（這一行：*.bak）", "gkey.json（這一行：gkey.json）", "private/a.txt（這一行：/private/）",
+             "private/repo/（這一行：/private/）",
+             "tools/gkey.json（這一行：gkey.json）"]
+    git(world.project, "init", "--quiet", "private/repo")
+    listed = section(world.ok("restore-list"), EXPOSED)
+    many = [line for line in listed if line.startswith("node_modules/")]
+    assert [line for line in listed if line not in many] == lines
+    assert len(many) == 1 and "30 個檔案" in many[0] and many[0].endswith("（這一行：node_modules/）")
+    said = restore_ok(world)
+    assert section(said, EXPOSED) == listed and "金鑰" in said and "加回 .gitignore" in said
+    for at in ("HEAD", "HEAD~1"):
+        assert not [path for path in world.committed(at) if path.startswith(("gkey", "tools/gkey", "private", "node_"))]
+    assert "keep.bak" in world.committed()
+
+
+def test_a_gitignore_that_ignores_the_same_files_gives_no_warning(world):
+    write(world.project, {".gitignore": "# my words\n" + RULES + "nothing.txt\n", ".env": SECRET, ".venv/x.py": "x\n"})
+    assert not section(world.ok("restore-list"), EXPOSED)
+    assert not section(restore_ok(world), EXPOSED)
+
+
+def test_the_warning_comes_again_when_the_program_stopped_after_the_commit(world):
+    write(world.project, {".gitignore": RULES + "gkey.json\n", "gkey.json": SECRET})
+    code = agree(world)
+    world.goes_off_at("os.remove", "/vcstage-update/update.json")
+    assert world.run("restore", code).returncode == 9
+    world.is_on_again()
+    assert section(world.ok("restore", code), EXPOSED) == ["gkey.json（這一行：gkey.json）"]
+
+
 # --- the app does not open
 def test_when_the_app_still_does_not_open_the_published_files_stay_and_are_committed(world):
     write(world.project, {"shell/a.py": "broken\n", "shell/own.py": "x\n"})

@@ -11,8 +11,10 @@ from typing import Iterable
 
 import app_opens
 from repo import GitError, Stop, git, head, is_root, listed, names, text
-from template import VERSION, Template, Version, read_version
+from template import VERSION, Template, Version, read_version, same
 
+GITIGNORE = ".gitignore"   # the one in the folder of the project. It is a 範本檔案
+MANY = 5
 FROM_LIST = ("--pathspec-from-file=-", "--pathspec-file-nul")
 HALF_DONE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG")
 # Not a copy with a space in its name: the student can put the secrets into a copy of the example
@@ -175,6 +177,50 @@ class Project:
         paths = [path for path in paths if path in known]
         if paths:
             git(self.folder, "reset", "--quiet", *FROM_LIST, given=listed(paths))
+
+    def exposed(self, before: bytes | None, after: bytes | None) -> list[str]:
+        """The files that git ignores with the .gitignore `before` and not with `after`, so the next commit can take them.
+        Many files of one rule, such as node_modules/, are one line."""
+        if same(before, after):
+            return []
+        paths = names(git(self.folder, "ls-files", "-z", "--others"))
+        old, new, found = self._ignored(before, paths), self._ignored(after, paths), {}
+        for path, rule in old.items():
+            if path not in new:
+                found.setdefault(rule, []).append(path)
+        lines = []
+        for rule, inside in found.items():
+            lines += [f"{path}（這一行：{rule}）" for path in inside] if len(inside) <= MANY else \
+                [f"{'、'.join(inside[:3])} 等 {len(inside)} 個檔案（這一行：{rule}）"]
+        return sorted(lines)
+
+    def _ignored(self, gitignore: bytes | None, paths: list[str]) -> dict[str, str]:
+        """The ones of these files that git ignores with this .gitignore, and the rule. git reads the rules in an empty
+        folder with a copy of each .gitignore, so the project does not change."""
+        with tempfile.TemporaryDirectory(prefix="vcstage-rules-", ignore_cleanup_errors=True) as place:
+            root, folders = Path(place), set()
+            for path in paths:
+                if path.endswith("/"):   # another git repo. The rule can be only for folders
+                    (root / path).mkdir(parents=True, exist_ok=True)
+                while (path := path.rpartition("/")[0]) and path not in folders:
+                    folders.add(path)
+            for path in (f"{folder}/{GITIGNORE}" for folder in folders):
+                if (self.folder / path).is_file():
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(self.folder / path, root / path)
+            if gitignore is not None:
+                (root / GITIGNORE).write_bytes(gitignore)
+            try:
+                # check-ignore does not take GIT_LITERAL_PATHSPECS. With ./ no name is a pattern
+                output = git(root, "--no-literal-pathspecs", "--git-dir", str(self.git_folder()), "--work-tree", ".",
+                             "check-ignore", "--no-index", "--verbose", "-z", "--stdin",
+                             given=listed(f"./{path}" for path in paths))
+            except GitError as error:
+                if error.detail:
+                    raise GitError("check-ignore", error.detail) from error
+                return {}   # no file is ignored
+        parts = output.split(b"\0")[:-1]   # source, line, rule, path
+        return {text(path).removeprefix("./"): text(rule) for rule, path in zip(parts[2::4], parts[3::4]) if not rule.startswith(b"!")}
 
     def why_it_does_not_open(self) -> str | None:
         """Try a copy without .env: the app applies Migrations at the start, and the data of the student must not change."""

@@ -12,8 +12,9 @@ if sys.version_info < (3, 11):   # tomllib is new in 3.11. This comes before the
     sys.exit(f"這台電腦的 Python 是 {sys.version_info[0]}.{sys.version_info[1]}，更新程式需要 3.11 以上，所以沒有改任何檔案，"
              "請讓 Coding Agent 把指令開頭的 python 改成 uv run --no-project --python 3.13 python，再試一次。")
 
-from progress import COMBINED, COMMITTING, KEEP_MINE, STARTED, USE_NEW, Progress, put, saved_text, section, write
-from project import Project
+from progress import (COMBINED, COMMITTING, KEEP_MINE, STARTED, USE_NEW, Progress, exposed_text, put, saved_text, section,
+                      write)
+from project import GITIGNORE, Project
 from repo import GitError, Stop
 from restore import OPEN_RESTORE, STILL_BROKEN, restore, restore_list
 from template import (ASK, CHANGES, COMBINE, DELETED, KEPT, NEW, PACKAGES, RENEWED, REPLACED, VERSION, WAITING, File,
@@ -58,6 +59,11 @@ def show(found: dict[str, list[str]]) -> None:
     print("\n".join(listing(found)))
 
 
+def warn(exposed: list[str]) -> None:
+    if exposed:
+        print(exposed_text(exposed))
+
+
 def check(project: Project, template: Template) -> None:
     """List what an update does. No file changes."""
     progress = ready(project)
@@ -70,6 +76,9 @@ def check(project: Project, template: Template) -> None:
         print("已經是最新版，不用更新。")
         return
     show(report(files))
+    for file in files:
+        if file.path == GITIGNORE and file.what in CHANGES:
+            warn(project.exposed(file.ours, file.new))
     print("\n可以更新。沒有改任何檔案。下一步執行 start。")
 
 
@@ -105,6 +114,7 @@ def start(project: Project, template: Template) -> None:
             raise Stop("有檔案不能換成新版，所以已經全部退回，請關掉正在用專案的程式，再試一次。", str(error)) from error
         raise
     show(found)
+    warn(progress.exposed())
     if any(waiting.values()):
         print("\n不用問的檔案已經換好。下面的檔案還要處理。")
         print(waiting_text(waiting, progress))
@@ -154,6 +164,8 @@ def choose(project: Project, template: Template, answer: str, paths: list[str]) 
     show({answer: paths})
     if progress.data["saved"][saved_before:]:
         print(saved_text(progress.data["saved"][saved_before:]))
+    if GITIGNORE in paths:
+        warn(progress.exposed())
     left = progress.not_handled()
     if any(left.values()):
         print("\n還沒處理的檔案：")
@@ -182,6 +194,7 @@ def finish(project: Project, template: Template) -> None:
         problem = project.why_it_does_not_open()
         if problem:
             raise Stop("更新後 VCStage 打不開，所以這次更新的檔案已經全部退回，請讓 Coding Agent 看下面的原因。", problem)
+        exposed = progress.exposed()
         progress.move_to(COMMITTING)
         write(project.folder / VERSION, progress.version_file())
         project.commit_only(paths, f"更新 VCStage 到 {version}")
@@ -195,6 +208,7 @@ def finish(project: Project, template: Template) -> None:
     progress.close()
     print(f"更新完成，現在的版本：{version}")
     show(found)
+    warn(exposed)
     print("\n已經 commit 在這台電腦，還沒有 push。")
 
 
