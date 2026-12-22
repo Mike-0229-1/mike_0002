@@ -92,6 +92,9 @@ class Limit:
             return version >= self.version and starts_with(self.release[:-1])
         if self.sign in ("==", "!="):
             return (starts_with(self.release) if self.is_prefix else version == self.version) == (self.sign == "==")
+        if version[:2] == self.version[:2] and (self.sign == "<" and is_early(version) and not is_early(self.version)
+                                                or self.sign == ">" and is_post(version) and not is_post(self.version)):
+            return False   # <2 does not take 2.0rc1, and >1.0 does not take 1.0.post1
         return {"<": version < self.version, "<=": version <= self.version,
                 ">": version > self.version, ">=": version >= self.version}[self.sign]
 
@@ -114,6 +117,15 @@ def padded(release: tuple[int, ...]) -> tuple[int, ...]:
 
 def final(epoch: int, release: tuple[int, ...]) -> tuple:
     return epoch, release, 0, 0, -1, HUGE
+
+
+def is_early(version: tuple) -> bool:
+    """A pre-release or a development release."""
+    return version[2] < 0 or version[5] != HUGE
+
+
+def is_post(version: tuple) -> bool:
+    return version[4] >= 0
 
 
 def read_limit(text: str) -> Limit:

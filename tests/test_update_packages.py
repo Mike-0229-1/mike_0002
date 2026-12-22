@@ -232,6 +232,19 @@ def test_two_limits_that_cannot_both_be_true_are_a_question(world, mine):
     assert "uv.lock" not in "".join(section(said, "要問學生") + section(said, "要合併"))
 
 
+@pytest.mark.parametrize("ours, mine, is_question", [
+    ("<2", ">=2.0rc1", True), ("<2", "==2.0.dev1", True), ("<2.0.post1", ">2.0", True), ("<2.0.post1", ">=2.0", False),
+    ("<2.0rc2", "==2.0rc1", False), ("<2", ">1.0", False), ("<2.1", ">=2.0rc1", False), ("<=2", ">=2.0rc1", False),
+    (">1.0", "==1.0.post1", True), (">1.0", ">=1.0.post1", False), (">1.0.post1", "==1.0.post2", False),
+    (">1.0", "==1.0+cpu", True), (">1.0", "==1.0.1", False)])
+def test_limits_without_the_early_and_the_late_versions_of_the_limit(world, ours, mine, is_question):
+    """PEP 440: <2 does not take 2.0rc1, and >1.0 does not take 1.0.post1."""
+    write(world.template, {"pyproject.toml": SECOND.replace("tools==1.0", "tools" + ours)})
+    world.publish({}, "5")
+    change(world, '    "web>=1.0",\n', f'    "web>=1.0",\n    "tools{mine}",\n')
+    assert bool(section(world.ok("check"), "要問學生")) == is_question
+
+
 @pytest.mark.parametrize("answer, limit, version", [("new", "tools==1.0", "1.0"), ("mine", "tools==2.0", "2.0")])
 def test_the_student_chooses_the_limit_and_gets_all_the_rest(world, answer, limit, version):
     add(world, "tools==2.0", "graphs==1.0")
