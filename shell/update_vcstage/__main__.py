@@ -12,10 +12,10 @@ if sys.version_info < (3, 11):   # tomllib is new in 3.11. This comes before the
     sys.exit(f"這台電腦的 Python 是 {sys.version_info[0]}.{sys.version_info[1]}，更新程式需要 3.11 以上，所以沒有改任何檔案，"
              "請讓 Coding Agent 把指令開頭的 python 改成 uv run --no-project --python 3.13 python，再試一次。")
 
-from progress import COMBINED, COMMITTING, KEEP_MINE, STARTED, USE_NEW, Progress, put, write
+from progress import COMBINED, COMMITTING, KEEP_MINE, STARTED, USE_NEW, Progress, put, saved_text, section, write
 from project import Project
 from repo import GitError, Stop
-from restore import OPEN_RESTORE, STILL_BROKEN, restore, restore_list, section
+from restore import OPEN_RESTORE, STILL_BROKEN, restore, restore_list
 from template import (ASK, CHANGES, COMBINE, DELETED, KEPT, NEW, PACKAGES, RENEWED, REPLACED, VERSION, WAITING, File,
                       Template, Version, compare, same)
 
@@ -148,9 +148,12 @@ def choose(project: Project, template: Template, answer: str, paths: list[str]) 
     problems = [problem for problem in (progress.why_not(answer, waiting[path]) for path in paths) if problem]
     if problems:
         raise Stop("\n".join(problems))
+    saved_before = len(progress.data["saved"])
     for path in paths:
         progress.answer(answer, waiting[path])
     show({answer: paths})
+    if progress.data["saved"][saved_before:]:
+        print(saved_text(progress.data["saved"][saved_before:]))
     left = progress.not_handled()
     if any(left.values()):
         print("\n還沒處理的檔案：")

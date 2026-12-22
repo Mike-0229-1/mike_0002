@@ -11,7 +11,7 @@ import pytest
 
 from shell.tool_port import take_lock
 from test_update_packages import FIRST, add, built, change, packages, uv, versions  # noqa: F401
-from test_update_vcstage import SECRET, SKILL, VERSION, git, remove_tree, section, world, write  # noqa: F401
+from test_update_vcstage import SECRET, SKILL, VERSION, git, remove_tree, saved, section, world, write  # noqa: F401
 
 GOES, BACK = "這些檔案會換回原版", "這些檔案不見了"
 OWN, PACKAGES = "留著你在 shell/ 新增的檔案", "留著你加的 Python 套件"
@@ -352,6 +352,18 @@ def test_a_file_that_cannot_change_stops_the_restore_and_all_files_go_back(world
     before = world.files()
     code, _said, problem = restore(world)
     assert code == 1 and "全部退回恢復前" in problem
+    assert world.files() == before
+
+
+def test_an_edit_during_the_restore_is_saved_before_the_files_go_back(world):
+    write(world.project, {"shell/a.py": "broken\n", "stage/db.js": "broken\n"})
+    before, code = world.files(), agree(world)
+    world.goes_off_at("open", "學生 專案/stage/db.js")
+    assert world.run("restore", code).returncode == 9
+    world.is_on_again()
+    write(world.project, {"shell/a.py": "a3\nnew work\n"})
+    copies = saved(world.ok("cancel"))
+    assert {path: place.read_bytes() for path, place in copies.items()} == {"shell/a.py": b"a3\nnew work\n"}
     assert world.files() == before
 
 

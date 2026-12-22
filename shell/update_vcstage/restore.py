@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from packages import LOCK, PYPROJECT, find, is_readable, lock, merge, needs_same_lock
-from progress import COMMITTING, Progress, put, write
+from progress import COMMITTING, Progress, put, section, write
 from project import NOT_IN_COPY, Project, stays_out
 from repo import GitError, Stop, git
 from template import (NEW, REPLACED, SKILL, VERSION, File, Template, Version, in_the_way, is_text, same, unix,
@@ -54,10 +54,6 @@ class Original:
         return [*section("留著你加的 Python 套件", kept), *section("你加過，但是不能自動加回去的 Python 套件", gone),
                 *(["", self.lost_packages] if self.lost_packages else []),
                 *section("留著你在 shell/ 新增的檔案", self.own)]
-
-
-def section(title: str, items: list[str]) -> list[str]:
-    return ["", f"{title}（{len(items)} 個）：", *(f"  {item}" for item in items)] if items else []
 
 
 def look_back(project: Project, template: Template) -> Original:

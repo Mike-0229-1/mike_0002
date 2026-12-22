@@ -526,6 +526,77 @@ def test_cancel_takes_back_a_file_that_is_only_half_combined(world):
     assert world.files() == before
 
 
+def saved(said):
+    """The copies that the program made before the files went back."""
+    return {path: Path(place) for path, place in (line.split("：", 1) for line in section(said, "已經另外保存"))}
+
+
+@pytest.mark.parametrize("way", ["cancel", "finish"])
+def test_work_after_start_is_saved_before_the_files_go_back(world, way):
+    """Also a new file of ours, a file that we deleted, and a combined file."""
+    write(world.project, {"shell/b.py": "mine\n", "shell/same.py": "mine\n"})
+    world.publish({"shell/b.py": "b3\n", "shell/same.py": "same3\n"}, "3")
+    before = world.files()
+    world.ok("start")
+    later = {"shell/a.py": "a2\nlater\n", "shell/新的/檔案.py": "later\n", "shell/gone/old.py": "later\n",
+             "shell/b.py": "both\n", "stage/db.js": "db2\r\n"}   # only other line ends are no work
+    write(world.project, later)
+    world.ok("choose", "combined", "shell/b.py")
+    world.ok("choose", "mine", "shell/same.py")
+    if way == "cancel":
+        said = world.ok("cancel")
+    else:
+        world.app_fails()
+        done = world.run("finish")
+        assert done.returncode == 1
+        said = done.stdout.decode("utf-8")
+    copies = saved(said)
+    assert {path: place.read_text(encoding="utf-8") for path, place in copies.items()} == {
+        path: text for path, text in later.items() if path != "stage/db.js"}
+    assert world.files() == before and git(world.project, "status", "--porcelain") == ""
+    if way == "finish":
+        (world.place / "fresh" / "problem.txt").unlink()
+    world.ok("start")   # the next update keeps the copies
+    write(world.project, {"shell/a.py": "again\n", "shell/b.py": "both\n"})
+    assert saved(world.ok("cancel"))["shell/a.py"] != copies["shell/a.py"]
+    assert copies["shell/a.py"].read_text(encoding="utf-8") == "a2\nlater\n"
+    assert not [path for path in world.committed() if "saved" in path]
+
+
+@pytest.mark.parametrize("answer", ["new", "mine"])
+def test_a_choice_that_replaces_later_work_saves_it(world, answer):
+    write(world.project, {"shell/a.py": "mine\n"})
+    world.ok("start")
+    write(world.project, {"shell/a.py": "mine and later\n"})
+    copies = saved(world.ok("choose", answer, "shell/a.py"))
+    assert copies["shell/a.py"].read_text(encoding="utf-8") == "mine and later\n"
+    assert not saved(world.ok("choose", "mine", "shell/a.py"))
+    assert saved(world.ok("cancel")) == copies   # the student hears it again at the end
+
+
+def test_nothing_goes_back_when_nobody_can_save_the_later_work(world):
+    world.ok("start")
+    write(world.project, {"shell/a.py": "later\n"})
+    place = world.project / ".git" / "vcstage-saved"
+    place.write_bytes(b"")   # a file in the place of the folder
+    world.stops("cancel", "還沒有退回")
+    place.unlink()
+    assert "shell/a.py" in saved(world.ok("cancel"))
+
+
+def test_later_work_stays_saved_when_the_program_stops_during_the_undo(world):
+    before = world.files()
+    world.ok("start")
+    write(world.project, {"shell/a.py": "later\n", "stage/db.js": "later too\n"})
+    world.goes_off_at("open", "學生 專案/stage/db.js")
+    assert world.run("cancel").returncode == 9   # shell/a.py is back, stage/db.js is not
+    world.is_on_again()
+    copies = saved(world.ok("cancel"))
+    assert {path: place.read_text(encoding="utf-8") for path, place in copies.items()} == {
+        "shell/a.py": "later\n", "stage/db.js": "later too\n"}
+    assert world.files() == before
+
+
 @pytest.mark.parametrize("event, path", [("open", "學生 專案/stage/db.js"), ("os.remove", "學生 專案/shell/gone/old.py")])
 def test_choose_works_again_after_the_program_stopped_halfway(world, event, path):
     write(world.project, {"stage/db.js": None, "shell/gone/old.py": "mine\n"})

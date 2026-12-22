@@ -2,14 +2,19 @@
 for the Coding Agent or the student.
 
 It is in the git folder of the project, so it never gets into a commit. The old bytes are there before the first file
-changes. So undo() also works when the program stopped halfway."""
+changes. So undo() also works when the program stopped halfway.
+
+The student can change a file after the program replaced it, and the Coding Agent combines files. Before such work goes
+away, a copy goes to another folder in the git folder. Nothing deletes that folder."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 
 from packages import LOCK, PYPROJECT, Merge, find, lock, needs_same_lock, why_not_toml
@@ -17,13 +22,26 @@ from project import Project
 from repo import GitError, Stop, git, head
 from template import ASK, COMBINE, VERSION, WAITING, File, Version, in_the_way, is_text, same, unix, with_line_ends_of
 
-FOLDER = "vcstage-update"
+FOLDER, SAVED = "vcstage-update", "vcstage-saved"
 CHANGING, STARTED, COMMITTING = "changing", "started", "committing"
 COMBINED, USE_NEW, KEEP_MINE = "combined", "new", "mine"   # the answers for a file that waits
 SIDES = {"old": "舊版", "mine": "學生的", "new": "新版"}   # the folders with the three contents of these files
 PUBLISHED = "published.toml"   # our pyproject.toml without the packages of the student
 WITH_MINE = "with-mine"        # the result of KEEP_MINE, when it is not the file from before
 MARKER = re.compile(rb"^(<{7}|\|{7}|={7}|>{7})( .*)?$")
+
+
+def section(title: str, items: list[str]) -> list[str]:
+    return ["", f"{title}（{len(items)} 個）：", *(f"  {item}" for item in items)] if items else []
+
+
+def saved_text(saved: list[dict]) -> str:
+    return "\n".join(section("已經另外保存開始以後改過的內容和合併的結果，不會進 commit",
+                             [f"{copy['path']}：{copy['place']}" for copy in saved]))
+
+
+def mark(content: bytes) -> str:
+    return hashlib.sha256(unix(content)).hexdigest()
 
 
 class Progress:
@@ -69,8 +87,10 @@ class Progress:
             exists = place.is_file()
             if exists:
                 (self.folder / f"before-{number}").write_bytes(place.read_bytes())
+            known = [place.read_bytes() if exists else None, new.content if file.path == VERSION else file.new]
             with_mine = file.packages.with_mine if file.what == ASK and file.packages else None
             if with_mine is not None:
+                known.append(with_mine)
                 write(self.folder / WITH_MINE / file.path, with_line_ends_of(with_mine, file.ours))
             if file.what in WAITING or file.path == LOCK:
                 old = file.old and with_line_ends_of(file.old, file.ours)   # so a comparison shows only real changes
@@ -81,9 +101,11 @@ class Progress:
             kept.append({"path": file.path, "existed": exists, "mode": place.stat().st_mode if exists else None,
                          "new_folders": self._missing_folders(place), "what": file.what, "title": str(file),
                          "is_program": file.is_program, "ours": file.what != ASK, "answer": None,
-                         "with_mine": with_mine is not None})
+                         "with_mine": with_mine is not None,
+                         # what is in the file when nobody worked in it later
+                         "known": [mark(content) for content in known if content is not None]})
         self.data = {"phase": CHANGING, "is_restore": is_restore, "branch": self.project.branch(), "head": head(self.project.folder),
-                     "version": str(new), "files": kept, "report": report,
+                     "version": str(new), "files": kept, "report": report, "saved": [],
                      "packages": list(packages.added) if packages else []}
         self._write()
 
@@ -178,6 +200,8 @@ class Progress:
     def answer(self, answer: str, file: dict) -> None:
         """Do what why_not() allowed. The note comes first, so cancel also works when the program stops halfway."""
         place = self.project.folder / file["path"]
+        if answer != COMBINED and file["ours"]:
+            self._save([file])
         file["answer"] = None
         if answer == USE_NEW or answer == KEEP_MINE and file["with_mine"]:
             if not file["ours"]:
@@ -219,15 +243,52 @@ class Progress:
         place = self.project.folder / PYPROJECT
         return find(place.read_bytes() if place.is_file() else b"", self.data["packages"])
 
+    def _save(self, files: list[dict]) -> None:
+        """Copy the work that somebody did in these files after the program wrote them. The note comes after the copies."""
+        later = {}
+        for file in files:
+            path, place = file["path"], self.project.folder / file["path"]
+            if path == LOCK or not place.is_file():   # uv makes uv.lock, and nobody writes it by hand
+                continue
+            content = place.read_bytes()
+            if content and mark(content) not in file["known"] and not any(
+                    copy["path"] == path and same(Path(copy["place"]).read_bytes(), content) for copy in self.data["saved"]):
+                later[path] = content
+        if later:
+            folder = self._new_folder_for_copies()
+            for path, content in later.items():
+                write(folder / path, content)
+            self.data["saved"] += [{"path": path, "place": str(folder / path)} for path in later]
+            self._write()
+
+    def _new_folder_for_copies(self) -> Path:
+        name, number = time.strftime("%Y%m%d-%H%M%S"), 1
+        while True:
+            folder = self.project.git_folder() / SAVED / (name if number == 1 else f"{name}-{number}")
+            try:
+                folder.mkdir(parents=True)
+                return folder
+            except FileExistsError:
+                if not folder.is_dir():
+                    raise
+                number += 1
+
     def undo(self) -> None:
-        """Each file of this update gets the bytes from before it. No other file changes."""
+        """Each file of this update gets the bytes from before it. No other file changes. Later work is saved first."""
         failed = []
         ours = [file for file in self.data["files"] if file["ours"]]
+        try:
+            self._save(ours)
+        except OSError as error:
+            raise Stop("有檔案在開始以後又改過，但是不能另外保存，所以還沒有退回，請關掉正在用專案的程式，再執行 cancel。",
+                       str(error)) from error
         for file in ours:
             try:
                 self._put_back(file)
             except OSError:
                 failed.append(file["path"])
+        if self.data["saved"]:
+            print(saved_text(self.data["saved"]), flush=True)
         if failed:
             raise Stop(f"這些檔案還沒有退回：{'、'.join(failed)}，請關掉正在用它們的程式，再執行 cancel。")
         try:
