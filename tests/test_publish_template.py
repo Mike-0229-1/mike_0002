@@ -141,6 +141,23 @@ def test_a_wrong_copy_is_not_published(repos, files, why):
     assert git(repos.template, "for-each-ref") == ""
 
 
+def test_a_name_that_only_changes_its_case_is_not_published(repos):
+    """On Windows both names are one file, so an update of a project would delete it (VC-459)."""
+    repos.publish()
+    git(repos.source, "mv", "shell/a.py", "shell/A.py")
+    repos.commit()
+    with pytest.raises(template.PublishError, match=r"shell/A\.py（以前是 shell/a\.py）"):
+        repos.publish()
+    git(repos.source, "mv", "shell/A.py", "shell/b.py")
+    repos.commit()
+    assert repos.publish() == ["刪除  shell/a.py", "新增  shell/b.py"]
+    git(repos.source, "mv", "shell/b.py", "shell/A.py")   # a project can still have the version with a.py
+    repos.commit()
+    with pytest.raises(template.PublishError, match=r"shell/A\.py（以前是 shell/a\.py）"):
+        repos.publish()
+    assert repos.published() == ["SETUP.md", "shell/b.py", "vcstage-version.json"]
+
+
 def test_a_copy_that_does_not_open_is_not_published(repos, monkeypatch):
     monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: "打不開")
     with pytest.raises(template.PublishError, match="打不開"):

@@ -63,6 +63,15 @@ def without_teacher_section(setup: str) -> str:
     return student.rstrip("\n") + "\n"
 
 
+def only_other_case(copy: Path, paths: list[str]) -> list[str]:
+    """The files whose name in an earlier publication had other upper and lower case.
+
+    On Windows both names are one file. So an update of a project from that publication would delete the file."""
+    earlier = git(copy, "log", "--format=", "--name-only", "--no-renames", "-z").split("\0")
+    names = {path.casefold(): path for path in earlier if path}
+    return [f"{path}（以前是 {names[path.casefold()]}）" for path in paths if names.get(path.casefold(), path) != path]
+
+
 def build(source: Path, commit: str, copy: Path, date: str) -> list[str]:
     """Make the next commit of the clone `copy` from the listed files and a new version file.
 
@@ -84,6 +93,10 @@ def build(source: Path, commit: str, copy: Path, date: str) -> list[str]:
                 f":(exclude){VERSION}").split("\0")[:-1]
     changes = [f"{CHANGES[state]}  {path}" for state, path in zip(parts[::2], parts[1::2])]
     if changes:
+        renamed = only_other_case(copy, list(listed)) if before == "HEAD" else []
+        if renamed:
+            raise PublishError("這些檔案和以前發布過的只差大小寫，學生在 Windows 更新時檔案會不見，"
+                               f"請換一個名字：{'、'.join(renamed)}")
         version = json.dumps({"date": date, "commit": commit}, indent=2) + "\n"
         blob = git(copy, "hash-object", "-w", "--stdin", text=version).strip()
         git(copy, "update-index", "--add", "--cacheinfo", f"100644,{blob},{VERSION}")
