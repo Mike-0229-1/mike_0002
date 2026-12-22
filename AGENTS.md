@@ -51,9 +51,9 @@ the old pages and the old `agents.json` of the students. If a change cannot do t
 ## Test levels
 
 - Ticket branch: run only the test files that the ticket changed or added, for example `uv run pytest tests/test_db.py`.
-- Full tests: run `uv run pytest` one time on your machine, on your own branch, before you push it for the PR.
-  The workflow `Tests` is the second run. It runs for each PR.
-  It also runs for each push to `master`, because the publish workflow needs that result. Do not run them again yourself.
+- Full tests: do not run them on your machine. Only the workflow `Tests` runs them. It runs for each PR.
+  It also runs for each push to `master`, because the publish workflow needs that result.
+- If `Tests` fails on your PR, correct the problem and push again. Do not run the full tests on your machine.
 - `Tests` runs the full tests in groups at the same time. Each test must run in one group. A new test file goes into a group
   automatically, and a skipped test makes the workflow fail.
 
