@@ -400,6 +400,27 @@ def test_the_settings_of_another_uv_project_do_not_reach_uv(world, monkeypatch):
     assert versions(world)["graphs"] == "1.0"
 
 
+OTHER = {"UV_PROJECT": "elsewhere", "UV_WORKING_DIR": "elsewhere", "UV_WORKING_DIRECTORY": "elsewhere", "UV_FROZEN": "1",
+         "UV_LOCKED": "1", "UV_NO_SYNC": "1", "UV_NO_PROJECT": "1", "UV_ENV_FILE": "elsewhere/.env",
+         "UV_PROJECT_ENVIRONMENT": "elsewhere/.venv", "VIRTUAL_ENV": "elsewhere/.venv"}
+
+
+@pytest.mark.parametrize("way", ["import app_opens", "import shell.update_vcstage.app_opens as app_opens"])
+def test_the_check_opens_the_project_that_it_gets_and_not_another_one(tmp_path, way):
+    """The update program and publish/template.py import app_opens in two ways."""
+    app = "import http.server, sys\n\ndef main():\n    http.server.HTTPServer(('127.0.0.1', int(sys.argv[-1])), Page)"
+    page = ("class Page(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n"
+            "        self.send_response(200)\n        self.end_headers()\n")
+    settings = ('[project]\nname = "tried"\nversion = "1"\nrequires-python = ">=3.10"\n[project.scripts]\napp = "tried:main"\n'
+                '[build-system]\nrequires = ["uv_build"]\nbuild-backend = "uv_build"\n[tool.uv.build-backend]\nmodule-root = ""\n')
+    write(tmp_path, {"good/pyproject.toml": settings, "good/tried/__init__.py": f"{app}.serve_forever()\n\n{page}",
+                     "elsewhere/pyproject.toml": settings, "elsewhere/tried/__init__.py": "def main():\n    raise SystemExit('elsewhere')\n"})
+    code = (f"import sys; sys.path[:0] = {[str(PROGRAM), str(PROGRAM.parents[1])]!r}; {way}; from pathlib import Path;"
+            "print(app_opens.why_it_does_not_open(Path('good')))")
+    done = subprocess.run([sys._base_executable, "-I", "-c", code], cwd=tmp_path, env={**os.environ, **OTHER}, capture_output=True)
+    assert done.stdout.decode("utf-8", "replace").strip() == "None", done.stderr.decode("utf-8", "replace")
+
+
 # --- the Python that runs the program
 def test_an_old_python_stops_with_one_sentence(world):
     before = world.state()

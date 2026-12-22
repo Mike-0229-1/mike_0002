@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import re
 import subprocess
 import tempfile
@@ -17,12 +16,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from repo import Stop
+from uv_settings import without_other_work
 
 PYPROJECT, LOCK = "pyproject.toml", "uv.lock"
 SECONDS = 300
 SOURCES = ("tool", "uv", "sources")
-# These would give uv another folder, or stop it before it writes uv.lock
-OTHER_WORK = ("VIRTUAL_ENV", "UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY", "UV_FROZEN", "UV_LOCKED")
 
 
 # --- one requirement, such as pandas[excel]>=2; sys_platform == 'win32'
@@ -494,11 +492,11 @@ def _versions(content: bytes | None, names: list[str]) -> list[str]:
 
 def _run_uv_lock(project: Path, words: list[str]) -> str | None:
     """None, or why it did not work."""
-    env = {name: value for name, value in os.environ.items() if name.upper() not in OTHER_WORK}
     with tempfile.TemporaryFile() as output:   # not a pipe: a process that uv started can hold it after the time limit
         try:
-            done = subprocess.run(["uv", "lock", "--no-progress", "--color", "never", *words], cwd=project, env=env,
-                                  stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, timeout=SECONDS)
+            done = subprocess.run(["uv", "lock", "--no-progress", "--color", "never", *words], cwd=project,
+                                  env=without_other_work(), stdin=subprocess.DEVNULL, stdout=output,
+                                  stderr=subprocess.STDOUT, timeout=SECONDS)
         except FileNotFoundError as error:
             raise Stop("這台電腦找不到 uv，所以已經全部退回，請先安裝 uv，再試一次。") from error
         except subprocess.TimeoutExpired:

@@ -12,6 +12,11 @@ import time
 import urllib.request
 from pathlib import Path
 
+if __package__:   # publish/template.py
+    from .uv_settings import without_other_work
+else:             # the update program
+    from uv_settings import without_other_work
+
 START_SECONDS = 180   # the first `uv run app` also downloads the packages
 
 
@@ -29,7 +34,7 @@ def stop(process: subprocess.Popen) -> None:
 
 def student_environment() -> dict[str, str]:
     """Without the .venv that runs this program: its `app` would open in place of the one in the folder."""
-    env = {name: value for name, value in os.environ.items() if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}
+    env = without_other_work()
     if sys.prefix != sys.base_prefix:   # not for a Python of the computer: uv can be next to it
         ours = Path(sys.prefix).resolve()
         env["PATH"] = os.pathsep.join(place for place in os.environ.get("PATH", "").split(os.pathsep)
