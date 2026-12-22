@@ -1,6 +1,6 @@
 # 朗讀, 語音輸入 and 決策 go through VCStage to the router
 
-Status: accepted (VC-476). Vans agreed to the decisions on 2026-12-23. The code is not written yet.
+Status: accepted (VC-476). Vans agreed to the decisions on 2026-12-23.
 
 The student's page must be able to speak a text, to hear the user, and to make a small decision. The classroom router `vans_coding_router` has an entry for each. Each entry needs a key of the router. For a student, that is the 課堂金鑰. A page cannot keep a secret. So the page calls `stage/ai.js`, VCStage sends the request to the router with the 課堂金鑰, and the page gets only the result. The Coding Agent writes only the page, as with `agent.ask` (ADR 0008).
 
@@ -36,7 +36,7 @@ The student's page must be able to speak a text, to hear the user, and to make a
 ### The voice
 
 - **The voices and the sound format are in one place in the back end.** The router does not translate them between models. The list has four voices, and `Kore` is the default. The page can also describe the tone.
-- **For now they fit only `openrouter@google/gemini-3.8-flash-tts`,** with `wav`. Vans has not heard its Chinese voice yet. He decides when he tries the PR.
+- **For now they fit only `openrouter@google/gemini-3.8-flash-tts`,** with `wav`. Vans tried it on 2026-12-23 and decided to use it.
 - **VCStage checks that the answer of a 朗讀 is really sound.** The router can answer with HTTP 200 and put an error text in the place of the sound.
 
 ## Considered options
