@@ -154,4 +154,5 @@ uv run --no-sync db "INSERT INTO notes (text) VALUES (?)" "下午三點交作業
 - 不可以改 `agents/*.record.json` 和 `agents.json`，也不可以改 `.vcstage/`。只有一個例外：`agents/*.record.json` 或 `agents.json` 有 git 合併衝突時，問學生要哪一個版本，再整份用那一個版本，不要混在一起。
 - 不要改 Agent 設定的檔名。
 - 學生說要刪除 agent 時，才執行 `shell.agent` 的 `delete`。它只會打開視窗，由學生決定。只有這個專案做的可以刪除。
+- 刪除 agent 後，`agents/` 裡的 Agent 設定檔會留著。不要因為看到這個檔案，就把 agent 建回來。
 - Agent 設定裡不可以寫密碼、key、token、Email 和別人的個人資料，因為它會進 git，也會送到平台。

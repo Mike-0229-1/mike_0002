@@ -40,7 +40,7 @@
 
 ## 規則
 
-- 結束代碼是 3 時，不要一直重送。`status` 的 `request` 會寫學生選了沒有。`state` 是 `cancelled`（學生按了取消）或 `expired`（等了 10 分鐘）時，先問學生想怎麼做，學生同意才再送一次。
+- 結束代碼是 3 時，不要一直重送。`status` 的 `request` 會寫學生選了沒有。`state` 是 `answered` 時，意思是學生按了，可能還在處理，不代表做完了。看 `request` 的 `message` 和那個 agent 的狀態，才知道有沒有做完。`state` 是 `cancelled`（學生按了取消）或 `expired`（等了 10 分鐘）時，先問學生想怎麼做，學生同意才再送一次。
 - 修改 Agent 設定以前重新讀檔案，因為學生也可以在 VCStage 改它。改完要執行 `send`，平台上的才會變。
 - 這個專案做的 agent 要改名時：改檔案裡的 `名字`，執行 `send`，再把 `message` 列出的網頁一起改。改完執行 `status`，確認每個 agent 的 `rename` 都是 `null`。接上的 agent 要改名時，用新名字再執行一次 `use`，其他步驟相同。
 - 送出、接上或刪除以後，提醒學生把 `agents/` 和 `agents.json` 一起 commit。
