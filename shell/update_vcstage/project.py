@@ -33,6 +33,12 @@ class Project:
     def __init__(self, folder: Path):
         self.folder = folder
 
+    def check_ready(self) -> None:
+        """The stops that each command has."""
+        self.check_place()
+        self.check_closed()
+        self.check_git()
+
     def check_place(self) -> None:
         if not self.folder.is_dir():
             raise Stop(f"找不到資料夾 {self.folder}，請確認專案的位置，再試一次。")
@@ -93,7 +99,7 @@ class Project:
             found = read_version(file.read_bytes())
             if found:
                 return template.find(found["commit"])
-        for at in self._history():
+        for at in self.history(VERSION):
             try:
                 found = read_version(git(self.folder, "show", f"{at}:{VERSION}"))
             except GitError:   # this commit deleted it
@@ -104,10 +110,11 @@ class Project:
             raise Stop(f"看不懂專案的版本檔 {VERSION}，所以沒有改任何檔案，請找老師幫忙。")
         return template.first()
 
-    def _history(self) -> list[str]:
+    def history(self, path: str) -> list[str]:
+        """The commits that changed this file, the newest first."""
         if head(self.folder) is None:
             return []
-        return text(git(self.folder, "log", "--full-history", "--format=%H", "--", VERSION)).split()
+        return text(git(self.folder, "log", "--full-history", "--format=%H", "--", path)).split()
 
     def _committed(self) -> set[str]:
         return set(names(git(self.folder, "ls-tree", "-rz", "--name-only", "HEAD"))) if head(self.folder) else set()
@@ -142,6 +149,14 @@ class Project:
         git(self.folder, "add", "-f", "-A", *FROM_LIST,
             given=listed(path for path in there if path in tracked or (self.folder / path).exists()))
         git(self.folder, "commit", "--quiet", "--only", "-m", message, *FROM_LIST, given=listed(there))
+
+    def last_commit(self) -> str:
+        return head(self.folder)
+
+    def not_committed(self, paths: list[str]) -> list[str]:
+        """The ones of these files that are not in the last commit as they are now."""
+        changed, known = set(names(git(self.folder, "diff", "--name-only", "-z", "HEAD"))), self._committed()
+        return [path for path in paths if path in changed or path not in known and (self.folder / path).exists()]
 
     def unstage(self, paths: list[str]) -> None:
         """git forgets what commit_only() prepared. The files do not change."""

@@ -1,5 +1,5 @@
 """The commands of 更新 VCStage. The Coding Agent runs them in this order: check, start, choose for each
-file that waits, finish. cancel goes back."""
+file that waits, finish. cancel goes back. For 恢復原本的: restore-list, and restore when the student agrees."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ if sys.version_info < (3, 11):   # tomllib is new in 3.11. This comes before the
 from progress import COMBINED, COMMITTING, KEEP_MINE, STARTED, USE_NEW, Progress, put, write
 from project import Project
 from repo import GitError, Stop
+from restore import OPEN_RESTORE, STILL_BROKEN, restore, restore_list, section
 from template import (ASK, CHANGES, COMBINE, DELETED, KEPT, NEW, PACKAGES, RENEWED, REPLACED, VERSION, WAITING, File,
                       Template, Version, compare, same)
 
@@ -25,22 +26,21 @@ TITLES = {REPLACED: "換成新版", NEW: "新增", DELETED: "刪除", KEPT: "只
           KEEP_MINE: "你選了留著我的", PACKAGES: "留著你加的 Python 套件",
           LOST: "你加過，但是更新後沒有的 Python 套件"}
 HALF_WAY = "上一次更新停在一半，請先執行 cancel 退回更新前，再重新開始。"
-OTHER_BRANCH = "開始更新以後換過 git 的分支，請先切回原來的分支，再試一次。"
+OTHER_BRANCH = "開始以後換過 git 的分支，請先切回原來的分支，再試一次。"
 
 
 def ready(project: Project) -> Progress:
-    """The stops that each command has."""
-    project.check_place()
-    project.check_closed()
-    project.check_git()
-    return Progress(project)
+    """The stops that each command of an update has."""
+    project.check_ready()
+    progress = Progress(project)
+    if progress.is_restore() and progress.is_open():
+        raise Stop(OPEN_RESTORE)
+    return progress
 
 
 def look(project: Project, template: Template) -> tuple[Version, Version, list[File]]:
     """The version of the project, the newest one, and the files."""
-    if project.folder == template.folder:
-        raise Stop("這是專案自己的更新程式，請把最新的 vcstage-template clone 到專案外面的暫存資料夾，再從那裡執行。")
-    template.check_ready()
+    template.check_ready(project.folder)
     old, new = project.version(template), template.newest()
     return old, new, [] if old.at == new.at else compare(template, old, new, project.folder)
 
@@ -51,8 +51,7 @@ def report(files: list[File]) -> dict[str, list[str]]:
 
 
 def listing(found: dict[str, list[str]]) -> list[str]:
-    return [line for what, title in TITLES.items() if found.get(what)
-            for line in ("", f"{title}（{len(found[what])} 個）：", *(f"  {path}" for path in found[what]))]
+    return [line for what, title in TITLES.items() for line in section(title, found.get(what, []))]
 
 
 def show(found: dict[str, list[str]]) -> None:
@@ -202,24 +201,29 @@ def cancel(project: Project, template: Template) -> None:
     project.check_closed()
     progress = Progress(project)
     if not progress.is_open():
-        raise Stop("沒有正在做的更新，所以不用退回，要更新時請先執行 check。")
+        raise Stop("沒有正在做的更新，也沒有停在一半的恢復，所以不用退回，要更新時請先執行 check。")
     if progress.data["branch"] != project.branch():
         raise Stop(OTHER_BRANCH)
+    before = "恢復前" if progress.is_restore() else "更新前"
     progress.undo()
-    print("已經退回更新前的樣子。")
+    print(f"已經退回{before}的樣子。")
 
 
 COMMANDS = {"check": (check, "列出這次更新會改什麼，不改檔案"),
             "start": (start, "先 commit 學生現在的東西，再換檔案"),
             "choose": (choose, "交回合併好的檔案，或學生選的「用新版的」和「留著我的」"),
             "finish": (finish, "確認 VCStage 打得開，再 commit。打不開就全部退回"),
-            "cancel": (cancel, "放棄這次更新，全部退回更新前")}
+            "cancel": (cancel, "放棄這次更新，全部退回更新前。恢復停在一半時也用它退回"),
+            "restore-list": (restore_list, "恢復原本的第一步：列出學生的哪些修改會不見，不改檔案，並給一個代碼"),
+            "restore": (restore, "恢復原本的第二步，學生同意後才執行：先 commit 學生現在的東西，再把範本檔案換回原版。"
+                                 f"結束代碼 {STILL_BROKEN}：已經換回並 commit，但是 VCStage 還是打不開")}
 
 
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):   # a pipe on Windows is not UTF-8 by default
         stream.reconfigure(encoding="utf-8", errors="backslashreplace")
-    parser = argparse.ArgumentParser(prog="update_vcstage", description="更新 VCStage：把專案的範本檔案換成最新版")
+    parser = argparse.ArgumentParser(prog="update_vcstage", description="更新 VCStage：把專案的範本檔案換成最新版。"
+                                     "恢復原本的：換回專案這一版的原版")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, (_run, words) in COMMANDS.items():
         command = commands.add_parser(name, help=words, description=words)
@@ -228,18 +232,19 @@ def main() -> int:
             command.add_argument("answer", choices=(COMBINED, USE_NEW, KEEP_MINE),
                                  help="combined：專案裡的檔案已經合併好，new：用新版的，mine：留著我的")
             command.add_argument("paths", nargs="+", metavar="file", help="start 列出來的檔案")
+        if name == "restore":
+            command.add_argument("code", nargs="?", help="restore-list 最後給的代碼")
     given = parser.parse_args()
-    more = (given.answer, given.paths) if given.command == "choose" else ()
+    more = [getattr(given, name) for name in ("answer", "paths", "code") if hasattr(given, name)]
     template = Template(Path(__file__).resolve().parents[2])
     try:
-        COMMANDS[given.command][0](Project(Path(given.project).resolve()), template, *more)
+        return COMMANDS[given.command][0](Project(Path(given.project).resolve()), template, *more) or 0
     except Stop as stop:
         print(f"{stop}\n\n{stop.detail}" if stop.detail else stop, file=sys.stderr)
         return 1
     except OSError as error:
         print(f"讀寫檔案沒有成功，請關掉正在用專案的程式，再試一次。\n\n{error}", file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":

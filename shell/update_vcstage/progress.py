@@ -1,4 +1,4 @@
-"""One update that is not complete: what it changed, the bytes of each file before it, and the files that still wait
+"""One update, or one 恢復原本的, that is not complete: what it changed, the bytes of each file before it, and the files that still wait
 for the Coding Agent or the student.
 
 It is in the git folder of the project, so it never gets into a commit. The old bytes are there before the first file
@@ -42,16 +42,21 @@ class Progress:
     def _is_committed(self) -> bool:
         if head(self.project.folder) == self.data["head"]:
             return False
+        if self.is_restore():   # the version file is the same as before
+            return not self.project.not_committed(self.paths())
         try:
             return same(git(self.project.folder, "show", f"HEAD:{VERSION}"), self.version_file())
         except GitError:
             return False
 
+    def is_restore(self) -> bool:
+        return bool(self.data and self.data["is_restore"])
+
     def version_file(self) -> bytes:
         return (self.folder / "version").read_bytes()
 
     def begin(self, files: list[File], report: dict[str, list[str]], new: Version,
-              packages: Merge | None) -> None:
+              packages: Merge | None, is_restore: bool = False) -> None:
         """Keep the bytes of these files and of the version file. Nothing in the project changes yet."""
         shutil.rmtree(self.folder, ignore_errors=True)   # from a program that stopped before it changed a file
         self.folder.mkdir(exist_ok=True)
@@ -77,7 +82,7 @@ class Progress:
                          "new_folders": self._missing_folders(place), "what": file.what, "title": str(file),
                          "is_program": file.is_program, "ours": file.what != ASK, "answer": None,
                          "with_mine": with_mine is not None})
-        self.data = {"phase": CHANGING, "branch": self.project.branch(), "head": head(self.project.folder),
+        self.data = {"phase": CHANGING, "is_restore": is_restore, "branch": self.project.branch(), "head": head(self.project.folder),
                      "version": str(new), "files": kept, "report": report,
                      "packages": list(packages.added) if packages else []}
         self._write()

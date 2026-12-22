@@ -166,6 +166,8 @@ class Pyproject:
         self.paths, self.lists = {}, {}
         for path, items in lists.items():
             if items is not None:
+                if not isinstance(items, list):   # a text would give one package for each letter
+                    raise ValueError(PYPROJECT)
                 key = (*path[:-1], normal(path[-1]))
                 self.paths[key], self.lists[key] = path, items
         self.needs = {key: [read_need(item) if isinstance(item, str) else item for item in items]
@@ -188,8 +190,16 @@ class Pyproject:
 def read(content: bytes) -> Pyproject:
     try:
         return Pyproject(content)
-    except (AttributeError, TypeError) as error:   # for example dependencies = "pandas"
+    except (AttributeError, TypeError) as error:   # for example dependency-groups = "pandas"
         raise ValueError(str(error)) from error
+
+
+def is_readable(content: bytes) -> bool:
+    try:
+        read(content)
+        return True
+    except ValueError:
+        return False
 
 
 def why_not_toml(content: bytes) -> str:
@@ -218,8 +228,9 @@ class Merge:
     with_mine: bytes | None = None   # the result with the limits of the student for these packages
 
 
-def merge(old: bytes, student: bytes, new: bytes) -> Merge:
-    """Add the packages of the student to `new`. For 恢復原本的, `old` and `new` are the same file."""
+def merge(old: bytes, student: bytes, new: bytes, name_of_new: str = "新版") -> Merge:
+    """Add the packages of the student to `new`. For 恢復原本的, `old` and `new` are the same file.
+    `name_of_new`: what the student reads for `new` in a conflict."""
     try:
         before, mine, ours = read(old), read(student), read(new)
         added = [(key, need, text) for key, needs in mine.needs.items()
@@ -229,7 +240,7 @@ def merge(old: bytes, student: bytes, new: bytes) -> Merge:
     except ValueError:
         return Merge(new, new)
     names = tuple(dict.fromkeys(normal(need.name) for _key, need, _text in added))
-    conflicts = {name: words for name in names if (words := _conflict(name, added, mine, ours))}
+    conflicts = {name: words for name in names if (words := _conflict(name, added, mine, ours, name_of_new))}
     try:
         result = _with_packages(ours, mine, added, conflicts, student_wins=False)
         with_mine = _with_packages(ours, mine, added, conflicts, student_wins=True) if conflicts else None
@@ -264,7 +275,7 @@ def _same_items(one: list, other: list) -> bool:
     return len(one) == len(other) and all(item in other for item in one) and all(item in one for item in other)
 
 
-def _conflict(name: str, added: list, mine: Pyproject, ours: Pyproject) -> str:
+def _conflict(name: str, added: list, mine: Pyproject, ours: Pyproject, name_of_new: str) -> str:
     """"" when both can stay. uv installs one version for all lists, so a package in another list counts too."""
     rivals = [need for needs in ours.needs.values() for need in needs
               if isinstance(need, Need) and normal(need.name) == name]
@@ -272,10 +283,10 @@ def _conflict(name: str, added: list, mine: Pyproject, ours: Pyproject) -> str:
         if normal(need.name) == name:
             for rival in rivals:
                 if not both_possible(rival, need):
-                    return f"套件 {name}：新版要 {rival}，你的是 {need}"
+                    return f"套件 {name}：{name_of_new}要 {rival}，你的是 {need}"
     source, our_source = (side.sources.get(name, ("", None))[1] for side in (mine, ours))
     if rivals and source is not None and source != our_source:
-        return f"套件 {name}：新版和你的來源不同，你的是 {toml(source)}"
+        return f"套件 {name}：{name_of_new}和你的來源不同，你的是 {toml(source)}"
     return ""
 
 

@@ -50,8 +50,10 @@ class Template:
     def __init__(self, folder: Path):
         self.folder = folder
 
-    def check_ready(self) -> None:
-        """Is it the newest and complete vcstage-template?"""
+    def check_ready(self, project: Path) -> None:
+        """Is it the newest and complete vcstage-template, outside the project?"""
+        if project == self.folder:
+            raise Stop("這是專案自己的更新程式，請把最新的 vcstage-template clone 到專案外面的暫存資料夾，再從那裡執行。")
         if not is_root(self.folder) or not head(self.folder) \
                 or text(git(self.folder, "rev-parse", "--is-shallow-repository")).strip() != "false":
             raise Stop(f"這一份 vcstage-template 不完整，{GET_AGAIN}")
