@@ -20,7 +20,8 @@ After a push to `master`, GitHub Actions publishes by itself. So when Vans agree
 1. Before the merge, try the change. Commit it, and run `uv run python -m publish.template --ref HEAD`.
    It lists the files that are new, changed or deleted, and it does not publish. Do not run the command that it prints
    at the end. It makes the copy in a temporary folder and checks it there:
-   - The copy has only listed files, and its `AGENTS.md` is the same as `publish/student-AGENTS.md`.
+   - Apart from `AGENTS.md` and the version file, the copy has only listed files. Its `AGENTS.md` is the same as
+     `publish/student-AGENTS.md`.
    - `SETUP.md` has no section 「給老師」, and no file has the words "Claude Code".
    - `uv run app` opens.
 2. After the merge, the workflow `Tests` runs on `master`. If it passes, the publish workflow starts for the same commit.

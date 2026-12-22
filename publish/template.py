@@ -75,7 +75,7 @@ def only_other_case(copy: Path, paths: list[str]) -> list[str]:
 
 
 def build(source: Path, commit: str, copy: Path, date: str) -> list[str]:
-    """Make the next commit of the clone `copy` from the listed files and a new version file.
+    """Make the next commit of the clone `copy` from the listed files, the AGENTS.md of the student and a new version file.
 
     Gives the changed files without the version file: a new version file alone makes no commit."""
     rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
