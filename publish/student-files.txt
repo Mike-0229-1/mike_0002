@@ -12,6 +12,7 @@ uv.lock
 agents/
 shell/
 stage/
+tests/
 tools/
 .agents/skills/
 # These four skills are for JavaScript projects.
@@ -19,3 +20,5 @@ tools/
 !.agents/skills/scaffold-exercises/
 !.agents/skills/setup-pre-commit/
 !.agents/skills/setup-ts-deep-modules/
+# This test is for publish/, which students do not get.
+!tests/test_publish_template.py

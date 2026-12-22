@@ -55,8 +55,8 @@ def test_the_messages_do_not_say_app(path):
 
 def test_the_documents_of_the_student_do_not_say_app():
     setup = (REPO / "SETUP.md").read_text(encoding="utf-8")
-    assert setup.count("\n## 給老師") == 1
-    for text in (setup.split("\n## 給老師")[0], (REPO / "agents" / "README.md").read_text(encoding="utf-8"),
+    for text in (setup.split("\n## 給老師")[0],   # the SETUP.md of the student does not have this section
+                 (REPO / "agents" / "README.md").read_text(encoding="utf-8"),
                  (REPO / ".env.example").read_text(encoding="utf-8")):
         assert wrong(text.splitlines()) == []
 

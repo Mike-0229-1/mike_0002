@@ -4,8 +4,8 @@ The Agent Builder student project template: the left menu, the stage in the midd
 and the student's agent on the right. We develop it in this repo. Students do not use this repo:
 they make their project from the public repo `vcstage-template`, with "Use this template" on GitHub.
 
-This file, `CLAUDE.md`, `GLOSSARY.md`, `docs/`, `tests/` and `publish/` are for the teacher and the teacher's
-agents only. Students do not get them.
+This file, `CLAUDE.md`, `GLOSSARY.md`, `docs/`, `publish/` and `tests/test_publish_template.py` are for the teacher
+and the teacher's agents only. Students do not get them. They get the other files in `tests/`.
 
 ## Publish to the students
 
