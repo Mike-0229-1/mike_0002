@@ -35,3 +35,14 @@ This repo holds its source code. The skill is not in `vanscoding-skills` any mor
   Then increase `version` and set `updated` in the front matter of both copies.
 - The Agent Builder platform uses the skill for the Remote Agent. To update it there, package
   `.claude/skills/vcstage/` from `origin/master` and upload it again.
+
+## The Matt Pocock skills
+
+The other folders in `.agents/skills/` are skills from `mattpocock/skills` (MIT). The Coding Agent of
+the student uses them to develop the stage. Students get them in the download zip.
+
+- The source is commit `d65391149dbb5fe76478e76fa8d5122b2aa5a70e`. The license is
+  `.agents/skills/LICENSE-mattpocock-skills.txt`.
+- Do not change the text of these skills. Keep them only in `.agents/skills/`, not in `.claude/skills/`.
+- `claude-handoff` and `git-guardrails-claude-code` are not here, because each works with only one tool.
+- To update them, copy each folder again from the Home Repo's `.agents/skills/`. Then change the commit above.
