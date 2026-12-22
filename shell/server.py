@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import (agent_command, agent_files, agent_list, agents_order, agent_window, ai_speak, chat_partner, db,
+from . import (agent_command, agent_files, agent_list, agents_order, agent_window, ai_listen, ai_speak, chat_partner, db,
                env_key, my_tools,
                my_tools_page, page_hint,
                page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents, ai_decide)
@@ -1328,6 +1328,11 @@ async def page_question_error(_req, exc: PageQuestionError):
 @app.post("/api/ai/speak")
 async def ai_speak_text(request: Request):
     return Response(await ai_speak.speak(request, ENV_FILE, MOCK), media_type="audio/wav")
+
+
+@app.post("/api/ai/listen")
+async def ai_listen_text(request: Request):
+    return {"text": await ai_listen.listen(request, ENV_FILE, MOCK)}
 
 
 @app.exception_handler(AiError)
