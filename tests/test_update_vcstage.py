@@ -19,7 +19,7 @@ PROGRAM = Path(__file__).resolve().parent.parent / "shell" / "update_vcstage"
 VERSION = "vcstage-version.json"
 SECRET = "MITAC_EMAIL=secret@example.com\n"
 FAKE_OPENS = '''
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 
 ASIDE = Path(__file__).resolve().parents[3]
@@ -46,6 +46,8 @@ def die(event, given):
 if (ASIDE / "stop.json").exists():
     STOP = json.loads((ASIDE / "stop.json").read_text(encoding="utf-8"))
     sys.addaudithook(die)
+if (ASIDE / "clock.txt").exists():   # all copies get the same time in their name
+    time.strftime = lambda *_given: "20270101-120000"
 '''
 FIRST = {"shell/a.py": "a1\n", "shell/b.py": "b1\n", "shell/gone/old.py": "old\n", "shell/same.py": "same\n",
          "stage/db.js": "db1\n", "stage/index.html": "page1\n", "stage/db/app.db": "data\n", "tools/README.md": "tools1\n",
@@ -606,6 +608,7 @@ def test_a_choice_that_replaces_later_work_saves_it(world, answer):
 @pytest.mark.parametrize("damage", ["renamed", "deleted"])
 @pytest.mark.parametrize("way", ["cancel", "finish"])
 def test_the_files_go_back_when_the_earlier_copies_are_somewhere_else_or_gone(world, way, damage):
+    (world.clone.parent / "clock.txt").touch()   # a deleted copy and the next one can get the same name
     write(world.project, {"shell/a.py": "mine\n"})
     before = world.files()
     world.ok("start")

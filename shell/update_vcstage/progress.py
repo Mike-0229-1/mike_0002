@@ -308,10 +308,10 @@ class Progress:
         return place.read_bytes() if place.is_file() else None
 
     def saved_text(self, first: int = 0) -> str:
-        """Where the copies are, from this number on."""
-        return "\n".join(section("已經另外保存開始以後改過的內容和合併的結果，不會進 commit",
-                                 [f"{copy['path']}：{self.folder.parent / copy['place']}"
-                                  for copy in self.data["saved"][first:] if self._copy(copy) is not None]))
+        """Where the copies are, from this number on. A copy can have the place of an earlier one that somebody deleted."""
+        lines = [f"{copy['path']}：{self.folder.parent / copy['place']}"
+                 for copy in self.data["saved"][first:] if self._copy(copy) is not None]
+        return "\n".join(section("已經另外保存開始以後改過的內容和合併的結果，不會進 commit", list(dict.fromkeys(lines))))
 
     def _new_folder_for_copies(self) -> Path:
         name, number = time.strftime("%Y%m%d-%H%M%S"), 1
