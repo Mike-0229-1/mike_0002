@@ -1,10 +1,25 @@
 # VCStage
 
 The Agent Builder student project template: the left menu, the stage in the middle,
-and the student's agent on the right. Students download this repo.
+and the student's agent on the right. We develop it in this repo. Students do not use this repo:
+they make their project from the public repo `vcstage-template`, with "Use this template" on GitHub.
 
-This file, `CLAUDE.md` and `docs/` are for the teacher and the teacher's agents only.
-`.gitattributes` keeps them out of the download zip.
+This file, `CLAUDE.md`, `GLOSSARY.md`, `docs/`, `tests/` and `publish/` are for the teacher and the teacher's
+agents only. Students do not get them.
+
+## Publish to the students
+
+`publish/student-files.txt` lists the files that students get. A file that is not in the list stays here.
+Do not change files in `vcstage-template`: the next publish writes over them.
+
+1. Merge the change into `master` and try it.
+2. Run `uv run python -m publish.template`. It lists the files that are new, changed or deleted. It also makes the
+   copy in a temporary folder, and checks that it has only listed files and that `uv run app` opens.
+   It does not publish.
+3. Show the list to the user. An agent stops here.
+4. The user runs the command that step 2 printed at the end. It has `--push`, and it publishes the same commit.
+
+When you add a file or a folder that students need, add it to the list. A new file in a listed folder goes along.
 
 ## Agent skills
 
@@ -33,7 +48,7 @@ This repo holds its source code. The skill is not in `vanscoding-skills` any mor
   ask the user first. The other steps are in `references/`. The table in section 2 of `SKILL.md` says when
   to read each file.
 - `tools/README.md` and `agents/README.md` are for the student. Put rules for the Coding Agent in the skill.
-- Students get the skill in the download zip. Do not add this folder to `.gitattributes`.
+- Students get the skill in `vcstage-template`. Keep `.agents/skills/` in `publish/student-files.txt`.
 - When a change in this repo changes a rule in the skill, change the skill in the same PR.
   Then increase `version` and set `updated` in the front matter of `SKILL.md`.
 - The Agent Builder platform uses the skill for the Remote Agent. To update it there, package
@@ -42,7 +57,8 @@ This repo holds its source code. The skill is not in `vanscoding-skills` any mor
 ## The Matt Pocock skills
 
 The other folders in `.agents/skills/` are skills from `mattpocock/skills` (MIT). The Coding Agent of
-the student uses them to develop the stage. Students get them in the download zip. These are the rules:
+the student uses them to develop the stage. Students get them in `vcstage-template`,
+without the four skills for JavaScript projects that `publish/student-files.txt` takes out. These are the rules:
 
 - The source is commit `d65391149dbb5fe76478e76fa8d5122b2aa5a70e`. The license is
   `.agents/skills/LICENSE-mattpocock-skills.txt`.

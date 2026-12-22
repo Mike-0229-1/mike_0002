@@ -1,0 +1,143 @@
+"""python -m publish.template: only the listed files go from vcstage to vcstage-template (VC-448).
+
+The rules run on small git repos. The last tests use the real list with the last commit of this repo."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from publish import template
+
+REPO = Path(__file__).resolve().parent.parent
+SETUP = "# 設定\n\n## 開始\n\n三步\n\n## 給老師\n\n- 秘密\n"
+
+
+def git(folder, *words):
+    done = subprocess.run(["git", "-c", "core.autocrlf=false", *words], cwd=folder, capture_output=True, check=True)
+    return done.stdout.decode("utf-8")
+
+
+class Repos:
+    """vcstage with its origin, and an empty vcstage-template."""
+
+    def __init__(self, place):
+        self.source, self.origin, self.template = place / "vcstage", place / "origin.git", place / "template.git"
+        for bare in (self.origin, self.template):
+            git(place, "init", "--quiet", "--bare", "-b", "main", str(bare))
+        git(place, "init", "--quiet", "-b", "master", str(self.source))
+        git(self.source, "remote", "add", "origin", str(self.origin))
+
+    def write(self, **files):
+        for path, text in files.items():
+            file = self.source / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(text.encode("utf-8"))
+
+    def commit(self, merged=True):
+        git(self.source, "add", "-A")
+        git(self.source, "commit", "--quiet", "-m", "change")
+        if merged:
+            git(self.source, "push", "--quiet", "origin", "master")
+
+    def publish(self, push=True):
+        return template.publish(self.source, "HEAD", str(self.template), push)
+
+    def published(self):
+        return git(self.template, "ls-tree", "-r", "--name-only", "main").split()
+
+
+@pytest.fixture
+def repos(tmp_path, monkeypatch):
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "test@example.com")
+    monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: None)
+    repos = Repos(tmp_path)
+    repos.write(**{template.LIST: "# a comment\nSETUP.md\nshell/\n!shell/old/\n", "SETUP.md": SETUP,
+                   "shell/a.py": "a\n", "shell/old/b.py": "b\n", "AGENTS.md": "teacher\n"})
+    repos.commit()
+    return repos
+
+
+def test_the_first_publish_gives_only_the_listed_files(repos):
+    repos.write(**{"shell/not-committed.py": "x\n"})
+    assert repos.publish() == ["新增  SETUP.md", "新增  shell/a.py"]
+    assert repos.published() == ["SETUP.md", "shell/a.py"]
+    assert git(repos.template, "show", "main:SETUP.md") == "# 設定\n\n## 開始\n\n三步\n"
+
+
+def test_the_next_publish_lists_new_changed_and_deleted_files(repos):
+    repos.write(**{"shell/gone.py": "x\n"})
+    repos.commit()
+    repos.publish()
+    (repos.source / "shell/gone.py").unlink()
+    repos.write(**{"shell/a.py": "a2\n", "shell/new.py": "n\n", "AGENTS.md": "teacher 2\n"})
+    repos.commit()
+    assert repos.publish() == ["修改  shell/a.py", "刪除  shell/gone.py", "新增  shell/new.py"]
+    assert repos.published() == ["SETUP.md", "shell/a.py", "shell/new.py"]
+    assert git(repos.template, "rev-list", "--count", "main").strip() == "2"
+    assert repos.publish() == []
+
+
+def test_without_push_nothing_is_published(repos):
+    assert repos.publish(push=False) == ["新增  SETUP.md", "新增  shell/a.py"]
+    assert git(repos.template, "for-each-ref") == ""
+
+
+def test_a_commit_that_is_not_merged_is_not_published(repos):
+    repos.write(**{"shell/a.py": "a2\n"})
+    repos.commit(merged=False)
+    with pytest.raises(template.PublishError, match="還沒合併"):
+        repos.publish()
+    assert repos.publish(push=False)
+
+
+@pytest.mark.parametrize("files, why", [
+    ({template.LIST: "SETUP.md\nshell/\n!shell/renamed/\n"}, "!shell/renamed/"),
+    ({"SETUP.md": "# 設定\n"}, "給老師"),
+    ({"shell/a.py": "for Claude Code\n"}, "shell/a.py 寫著"),
+])
+def test_a_wrong_copy_is_not_published(repos, files, why):
+    repos.write(**files)
+    repos.commit()
+    with pytest.raises(template.PublishError, match=why):
+        repos.publish()
+    assert git(repos.template, "for-each-ref") == ""
+
+
+def test_a_copy_that_does_not_open_is_not_published(repos, monkeypatch):
+    monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: "打不開")
+    with pytest.raises(template.PublishError, match="打不開"):
+        repos.publish()
+    assert git(repos.template, "for-each-ref") == ""
+
+
+def test_the_section_for_the_teacher_ends_at_the_next_section():
+    assert template.without_teacher_section(SETUP + "\n## 最後\n\n字\n") == "# 設定\n\n## 開始\n\n三步\n\n## 最後\n\n字\n"
+
+
+def test_an_extra_file_in_the_copy_is_a_problem(repos):
+    assert template.problems_in(repos.source, ["SETUP.md", "shell/", "publish/"]) == [
+        "AGENTS.md 不在清單裡", "SETUP.md 還有「給老師」"]
+
+
+def test_an_app_that_stops_at_once_does_not_open(tmp_path):
+    assert "打不開" in template.why_it_does_not_open(tmp_path, seconds=60)
+
+
+# --- the real list
+def test_the_student_gets_a_project_that_opens(tmp_path, monkeypatch):
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "test@example.com")
+    empty = tmp_path / "template.git"
+    git(tmp_path, "init", "--quiet", "--bare", str(empty))
+    files = [line.split("  ")[1] for line in template.publish(REPO, "HEAD", str(empty), push=False)]
+    assert {"README.md", "SETUP.md", "shell/server.py", "stage/db/app.db", "tools/add_note.py", ".mcp.json",
+            ".agents/skills/vcstage/SKILL.md", ".agents/skills/setup-matt-pocock-skills/SKILL.md"} <= set(files)
+    assert {path.split("/")[0] for path in files} == {
+        ".agents", ".env.example", ".gitattributes", ".gitignore", ".mcp.json", "README.md", "SETUP.md", "agents",
+        "pyproject.toml", "shell", "stage", "tools", "uv.lock"}
+    assert not [path for path in files if path.split("/")[2:3] and path.split("/")[2] in (
+        "migrate-to-shoehorn", "scaffold-exercises", "setup-pre-commit", "setup-ts-deep-modules")]
