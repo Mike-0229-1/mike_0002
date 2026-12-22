@@ -125,6 +125,24 @@ def test_all_published_files_go_back_and_the_work_of_the_student_stays(world):
     assert section(world.ok("check"), "換成新版") == ["pyproject.toml", "shell/a.py", "uv.lock"]   # the update still works
 
 
+@pytest.mark.parametrize("mine", ["my rules\n", None])
+@pytest.mark.parametrize("project", ["new", "from before we had the file"])
+def test_a_restore_never_touches_the_agents_file(world, project, mine):
+    """It is a file of the student (VC-472)."""
+    world.publish({"AGENTS.md": "published\n"}, "5")
+    if project == "new":
+        world.make_project()
+        write(world.project, {"AGENTS.md": mine})
+    elif mine:
+        write(world.project, {"AGENTS.md": mine})
+    original = world.text("shell/a.py")
+    write(world.project, {"shell/a.py": "broken\n"})
+    assert "AGENTS.md" not in world.ok("restore-list")
+    assert "AGENTS.md" not in restore_ok(world)
+    assert world.text("shell/a.py") == original
+    assert world.files().get("AGENTS.md") == (mine and mine.encode("utf-8"))
+
+
 def test_a_broken_program_that_is_committed_and_ignored_files_come_back(world):
     write(world.project, {"shell/a.py": "broken\n", "stage/db.js": None, ".gitignore": "shell/\n"})
     world.commit()

@@ -280,6 +280,24 @@ def test_an_update_replaces_only_the_files_that_only_we_changed(world):
     assert "已經是最新版" in world.ok("check")
 
 
+@pytest.mark.parametrize("mine", ["my rules\n", None])
+@pytest.mark.parametrize("project", ["new", "from before we had the file"])
+def test_an_update_never_touches_the_agents_file(world, project, mine):
+    """It is a file of the student (VC-472)."""
+    if project == "new":
+        world.publish({"AGENTS.md": "published\n"}, "3")
+        world.make_project()
+        write(world.project, {"AGENTS.md": mine})
+    elif mine:
+        write(world.project, {"AGENTS.md": mine})
+    world.publish({"AGENTS.md": "published again\n", "shell/a.py": "a4\n"}, "4")
+    before = world.files().get("AGENTS.md")
+    for command in ("check", "start", "finish"):
+        assert "AGENTS.md" not in world.ok(command)
+    assert world.text("shell/a.py") == "a4\n"
+    assert world.files().get("AGENTS.md") == before == (mine and mine.encode("utf-8"))
+
+
 def test_the_work_of_the_student_is_in_the_first_commit_and_the_update_in_the_second(world):
     write(world.project, {"stage/index.html": "my page\n", "stage/我的.html": "me\n"})
     world.ok("start")
