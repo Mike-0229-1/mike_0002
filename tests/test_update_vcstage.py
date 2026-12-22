@@ -238,7 +238,8 @@ def test_check_lists_the_versions_and_what_happens_to_each_file(world):
 
 
 def test_an_old_project_gets_ai_js_and_a_restore_puts_it_back(world):
-    write(world.template, {"stage/ai.js": "ai1\n"})
+    write(world.template, {"stage/ai.js": "ai1\n",
+                           VERSION: json.dumps({"date": "2027-01-03", "commit": "3" * 40}) + "\n"})
     git(world.template, "add", "-A")
     git(world.template, "commit", "--quiet", "-m", "VCStage")
     world.get_clone()
