@@ -12,7 +12,7 @@
 
 只存檔案，Agent Builder 上的 agent 不會變。要在「連線設定」第 2 步，按那個 agent 的「看內容並建立」或「看差別並更新」。也可以請 Coding Agent 送出。
 
-不要改檔名，因為 VCStage 用檔名找建立記錄。要改 agent 的名字時，在「連線設定」第 2 步按「修改」，或告訴 Coding Agent。
+送出以後不要改檔名，因為 VCStage 用檔名找建立記錄。要改 agent 的名字時，改檔案裡的 `名字`，再送出，並把網頁裡的舊名字一起改。也可以請 Coding Agent 做。
 
 ## 寫錯的時候
 

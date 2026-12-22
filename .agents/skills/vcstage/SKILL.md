@@ -133,7 +133,7 @@ uv run --no-sync db "INSERT INTO notes (text) VALUES (?)" "下午三點交作業
 2. 改完以後，請學生停掉 `uv run app`，再執行一次。`shell/` 的改動要重新啟動才會生效。舞台的檔案（`stage/`）和我的工具（`tools/`）不用。
 3. 如果 app 開不起來，或舞台壞了，用 `git diff HEAD -- shell/ stage/db.js` 找出改動。改不好時，可以用 `git checkout HEAD -- shell/ stage/db.js` 還原到上一次 commit。它會丟掉 `git diff HEAD` 列出的修改，也包括學生自己以前改的。這些修改還沒 commit，丟掉就找不回來。還原前，先告訴學生會丟掉哪些修改，等學生同意，再執行。
 
-改了 `shell/db.py` 時，本文件的資料庫規則可能也跟著變了，例如可以執行的 SQL 種類。README 沒有寫到的地方，以程式為準，並照第 1 節在 README 記一句。保護學生的規則不變。
+改了 `shell/db.py` 時，這份 skill 的資料庫規則（第 3 節和 `references/change-tables.md`）可能也跟著變了，例如可以執行的 SQL 種類。README 沒有寫到的地方，以程式為準，並照第 1 節在 README 記一句。保護學生的規則不變。
 
 ## 6. 不可以做的事
 

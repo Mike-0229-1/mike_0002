@@ -29,9 +29,9 @@ The vcstage skill tells the Remote Agent and the Coding Agent the rules of this 
 This repo holds its source code. The skill is not in `vanscoding-skills` any more.
 
 - The skill has one copy: `.agents/skills/vcstage/`. Do not add a copy in `.claude/skills/`.
-- `SKILL.md` has only what an agent needs each time: how to start, how to read and write data, what it must
-  not do, and what it must ask the user first. The other steps are in `references/`. The table in section 2
-  of `SKILL.md` says when to read each file.
+- `SKILL.md` has only what an agent needs each time. Keep in it what the agent must not do, and what it must
+  ask the user first. The other steps are in `references/`. The table in section 2 of `SKILL.md` says when
+  to read each file.
 - `tools/README.md` and `agents/README.md` are for the student. Put rules for the Coding Agent in the skill.
 - Students get the skill in the download zip. Do not add this folder to `.gitattributes`.
 - When a change in this repo changes a rule in the skill, change the skill in the same PR.
