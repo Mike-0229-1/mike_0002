@@ -141,6 +141,8 @@ class Progress:
         content = place.read_bytes()
         if not is_text(content):
             return "不是一般的文字檔"
+        if same(content, self._before(file)):
+            return "內容和學生原來的一樣，沒有新版的修改。學生要這樣時，選 mine（留著我的）"
         known = {line for side in SIDES for line in unix(self._side(side, file["path"])).split(b"\n")}
         left = [line for line in unix(content).split(b"\n") if MARKER.match(line) and line not in known]
         if left:
@@ -192,7 +194,7 @@ class Progress:
             self._write()
             content, before = place.read_bytes(), self._before(file)
             # An editor can write other line ends, and it can make a new file without the executable bit
-            right = before if same(content, before) else with_line_ends_of(unix(content), before)
+            right = with_line_ends_of(unix(content), before)
             if right != content:
                 write(place, right)
             os.chmod(place, file["mode"] | (0o111 if file["is_program"] else 0))

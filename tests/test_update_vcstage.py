@@ -408,10 +408,26 @@ def test_a_result_with_conflict_markers_or_without_a_file_is_not_handled(world, 
 def test_a_line_that_a_side_already_had_is_no_conflict_marker(world):
     write(world.project, {"shell/a.py": "Title\n=======\n"})
     world.ok("start")
-    world.ok("choose", "combined", "shell/a.py")   # the result can also be equal to one side
+    write(world.project, {"shell/a.py": "Title\n=======\na2\n"})
+    world.ok("choose", "combined", "shell/a.py")
     said = world.ok("finish")
     assert section(said, "合併了") == ["shell/a.py"]
-    assert world.text("shell/a.py") == "Title\n=======\n"
+    assert world.text("shell/a.py") == "Title\n=======\na2\n"
+
+
+def test_a_file_that_nobody_combined_is_not_a_result(world):
+    """Else our correction never arrives, and nobody hears it."""
+    write(world.project, {"shell/a.py": "mine\n"})
+    world.ok("start")
+    for same_text in ("mine\n", "mine\r\n"):
+        write(world.project, {"shell/a.py": same_text})
+        assert "留著我的" in world.stops("choose", "mine", "combined", "shell/a.py")
+    write(world.project, {"shell/a.py": "a2\n"})   # the result can be equal to the new version
+    world.ok("choose", "combined", "shell/a.py")
+    write(world.project, {"shell/a.py": "mine\n"})
+    assert "留著我的" in world.stops("finish", "還有檔案沒有處理")
+    world.ok("choose", "mine", "shell/a.py")
+    world.ok("finish")
 
 
 def test_the_student_chooses_the_new_version(world):
