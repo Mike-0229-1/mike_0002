@@ -1,6 +1,7 @@
 # The files that students get in vcstage-template. A file that is not here stays in vcstage.
 # "folder/" is the whole folder. "!" takes a folder or a file out again.
 # publish/template.py also takes the section 「給老師」 out of SETUP.md.
+# It also writes vcstage-version.json, which is only in the student copy. Do not put that file in this list.
 .env.example
 .gitattributes
 .gitignore

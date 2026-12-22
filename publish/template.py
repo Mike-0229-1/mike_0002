@@ -7,6 +7,7 @@ It reads the files from a commit and not from the folder, so .env, agents.json a
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import signal
@@ -16,11 +17,13 @@ import sys
 import tempfile
 import time
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 LIST = "publish/student-files.txt"
 TEMPLATE = "https://github.com/mz038197/vcstage-template.git"
+VERSION = "vcstage-version.json"   # only in the student copy: the date and the full vcstage commit (docs/adr/0011)
 MERGED = "origin/master"
 TEACHER = re.compile(r"\n## 給老師\n.*?(?=\n## |\Z)", re.DOTALL)
 START_SECONDS = 180   # the first `uv run app` also downloads the packages
@@ -37,6 +40,11 @@ def git(folder: Path, *words: str, text: str | None = None) -> str:
     if done.returncode:
         raise PublishError(f"git {words[0]} 失敗：{done.stderr.decode('utf-8', 'replace').strip()}")
     return done.stdout.decode("utf-8")
+
+
+def today() -> str:
+    """The date in Taiwan, also on GitHub, where the clock is UTC."""
+    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
 
 
 def rules_in(text: str) -> list[str]:
@@ -59,8 +67,10 @@ def without_teacher_section(setup: str) -> str:
     return student.rstrip("\n") + "\n"
 
 
-def build(source: Path, commit: str, copy: Path) -> list[str]:
-    """Make the next commit of the clone `copy` from the listed files. Gives the changed files."""
+def build(source: Path, commit: str, copy: Path, date: str) -> list[str]:
+    """Make the next commit of the clone `copy` from the listed files and a new version file.
+
+    Gives the changed files without the version file: a new version file alone makes no commit."""
     rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
     entries = dict(reversed(line.split("\t", 1)) for line in git(source, "ls-tree", "-rz", commit).split("\0") if line)
     unused = [rule for rule in rules if not any(fits(path, rule.removeprefix("!")) for path in entries)]
@@ -74,9 +84,13 @@ def build(source: Path, commit: str, copy: Path) -> list[str]:
     git(copy, "read-tree", "--empty")
     git(copy, "update-index", "-z", "--index-info", text="".join(f"{entry}\t{path}\0" for path, entry in listed.items()))
     before = "HEAD" if git(copy, "for-each-ref", "refs/remotes/origin") else git(copy, "mktree", text="").strip()
-    parts = git(copy, "diff", "--cached", "--name-status", "--no-renames", "-z", before).split("\0")[:-1]
+    parts = git(copy, "diff", "--cached", "--name-status", "--no-renames", "-z", before, "--", ".",
+                f":(exclude){VERSION}").split("\0")[:-1]
     changes = [f"{CHANGES[state]}  {path}" for state, path in zip(parts[::2], parts[1::2])]
     if changes:
+        version = json.dumps({"date": date, "commit": commit}, indent=2) + "\n"
+        blob = git(copy, "hash-object", "-w", "--stdin", text=version).strip()
+        git(copy, "update-index", "--add", "--cacheinfo", f"100644,{blob},{VERSION}")
         git(copy, "commit", "--quiet", "-m", f"VCStage {commit[:7]}")
     return changes
 
@@ -86,7 +100,7 @@ def problems_in(folder: Path, rules: list[str]) -> list[str]:
     found = []
     for path in git(folder, "ls-files", "-z").split("\0")[:-1]:
         content = (folder / path).read_bytes()
-        if not is_listed(path, rules):
+        if path != VERSION and not is_listed(path, rules):
             found.append(f"{path} 不在清單裡")
         if b"claude code" in content.lower():
             found.append(f"{path} 寫著「Claude Code」")
@@ -156,9 +170,12 @@ def publish(source: Path, ref: str, template: str, push: bool) -> list[str]:
         git(source, "clone", "--quiet", "--no-checkout", template, str(copy))
         if not git(copy, "for-each-ref", "refs/remotes/origin"):   # the first time, vcstage-template is empty
             git(copy, "symbolic-ref", "HEAD", "refs/heads/main")
-        changes = build(source, commit, copy)
+        date = today()
+        changes = build(source, commit, copy, date)
         print(f"\n從 vcstage {commit[:7]} 到 {template}，{len(changes)} 個檔案會改變：")
         print("\n".join(f"  {line}" for line in changes))
+        if changes:
+            print(f"另外，版本檔 {VERSION} 會寫：{date}，{commit}")
         git(source, "clone", "--quiet", str(copy), str(fresh))
         rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
         try:
