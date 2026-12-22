@@ -204,7 +204,9 @@ def test_files_that_only_the_student_ignored_are_named_and_not_committed(world):
                           "keep.bak": "x\n", ".env": SECRET, ".venv/x.py": "x\n", "stage/own/.gitignore": "*.txt\n",
                           "stage/own/safe.txt": SECRET, "shell/a.py": "broken\n"})
     write(world.project, {f"node_modules/p{number}/x.js": "x\n" for number in range(30)})
+    write(world.project, {f"private/key-{number}.pem": SECRET for number in range(8)})   # a key file is never only a number
     lines = ["a.bak（這一行：*.bak）", "gkey.json（這一行：gkey.json）", "private/a.txt（這一行：/private/）",
+             *(f"private/key-{number}.pem（這一行：/private/）" for number in range(8)),
              "private/repo/（這一行：/private/）",
              "tools/gkey.json（這一行：gkey.json）"]
     git(world.project, "init", "--quiet", "private/repo")

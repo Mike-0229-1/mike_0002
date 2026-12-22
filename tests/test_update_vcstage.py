@@ -422,11 +422,34 @@ def test_a_file_that_nobody_combined_is_not_a_result(world):
     for same_text in ("mine\n", "mine\r\n"):
         write(world.project, {"shell/a.py": same_text})
         assert "留著我的" in world.stops("choose", "mine", "combined", "shell/a.py")
-    write(world.project, {"shell/a.py": "a2\n"})   # the result can be equal to the new version
+    write(world.project, {"shell/a.py": "a2\n"})
+    assert "用新版的" in world.stops("choose", "學生的修改", "combined", "shell/a.py")
+    write(world.project, {"shell/a.py": "a2\nmine\n"})
     world.ok("choose", "combined", "shell/a.py")
     write(world.project, {"shell/a.py": "mine\n"})
     assert "留著我的" in world.stops("finish", "還有檔案沒有處理")
     world.ok("choose", "mine", "shell/a.py")
+    world.ok("finish")
+
+
+@pytest.mark.parametrize("old, mine, new, result, missing", [
+    ("a\n", "a\nb\nc\n", "a\nb\n", "mine", ""), ("a\n", "a\nb\n\nc", "a\n\nb\n", "mine", ""),
+    ("a\n", "a\nb\n", "a\nb\nc\n", "new", ""), ("a\n", "a\nb\nc\n", "a\nb\n", "new", "學生的修改"),
+    ("a\n", "a\nb\n", "a\nb\nc\n", "mine", "新版的修改"), ("a\n", "a\nb\n", "a\nb\nb\n", "mine", "新版的修改"),
+    ("a\nbad\n", "a\nbad\nc\n", "a\n", "mine", "新版的修改"), ("a\nbad\n", "a\n", "a\nbad\nc\n", "new", "學生的修改"),
+    ("a\nb\n", "a\nb\nc\n", "b\na\n", "mine", "新版的修改")])
+def test_a_result_that_equals_one_side_needs_the_change_of_the_other_side(world, old, mine, new, result, missing):
+    world.publish({"shell/b.py": old}, "3")
+    world.make_project()
+    world.publish({"shell/b.py": new}, "4")
+    write(world.project, {"shell/b.py": mine})
+    world.ok("start")
+    write(world.project, {"shell/b.py": {"mine": mine, "new": new}[result]})
+    if missing:
+        assert f"選 {result}（" in world.stops("choose", missing, "combined", "shell/b.py")
+        world.ok("choose", result, "shell/b.py")
+    else:
+        world.ok("choose", "combined", "shell/b.py")
     world.ok("finish")
 
 
@@ -572,6 +595,28 @@ def test_a_choice_that_replaces_later_work_saves_it(world, answer):
     assert copies["shell/a.py"].read_text(encoding="utf-8") == "mine and later\n"
     assert not saved(world.ok("choose", "mine", "shell/a.py"))
     assert saved(world.ok("cancel")) == copies   # the student hears it again at the end
+
+
+@pytest.mark.parametrize("damage", ["renamed", "deleted"])
+@pytest.mark.parametrize("way", ["cancel", "finish"])
+def test_the_files_go_back_when_the_earlier_copies_are_somewhere_else_or_gone(world, way, damage):
+    write(world.project, {"shell/a.py": "mine\n"})
+    before = world.files()
+    world.ok("start")
+    write(world.project, {"shell/a.py": "a2\nmine\n"})
+    world.ok("choose", "new", "shell/a.py")   # this saves the first copy
+    write(world.project, {"shell/a.py": "a2\nmine\n"})
+    world.ok("choose", "combined", "shell/a.py")
+    if damage == "renamed":
+        world.project = world.project.rename(world.place / "新的名字")
+    else:
+        remove_tree(world.project / ".git" / "vcstage-saved")
+    world.app_fails()
+    done = world.run(way)
+    said = done.stdout.decode("utf-8")
+    assert done.returncode == (way == "finish") and world.files() == before
+    copies = section(said, "已經另外保存")   # only the copy that is there
+    assert [Path(line.split("：", 1)[1]).read_text(encoding="utf-8") for line in copies] == ["a2\nmine\n"]
 
 
 def test_nothing_goes_back_when_nobody_can_save_the_later_work(world):
@@ -817,10 +862,15 @@ def test_env_that_git_already_records_stops(world, path):
 
 
 def test_env_example_is_a_normal_file(world):
-    examples = [".env.example", ".env.local.example", "tools/.env.sample", ".envrc.template"]
+    examples = [".env.example", ".env.local.example", "tools/.env.sample", ".envrc.template", ".env__my_own-1.example"]
     write(world.project, {path: "MITAC_EMAIL=\n" for path in examples})
     assert "沒有放進" not in world.ok("start")
     assert set(examples) <= set(world.committed())
+
+
+def test_a_long_name_that_starts_with_env_takes_no_long_time(world):
+    write(world.project, {".env" + "_" * 60 + "!": SECRET})   # world.run() has a time limit
+    assert "沒有放進" in world.ok("start")
 
 
 # --- .gitignore

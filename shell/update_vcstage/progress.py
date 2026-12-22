@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import time
+from collections import Counter
 from pathlib import Path
 
 from packages import LOCK, PYPROJECT, Merge, find, lock, needs_same_lock, why_not_toml
@@ -35,16 +36,18 @@ def section(title: str, items: list[str]) -> list[str]:
     return ["", f"{title}（{len(items)} 個）：", *(f"  {item}" for item in items)] if items else []
 
 
-def saved_text(saved: list[dict]) -> str:
-    return "\n".join(section("已經另外保存開始以後改過的內容和合併的結果，不會進 commit",
-                             [f"{copy['path']}：{copy['place']}" for copy in saved]))
-
-
 def exposed_text(exposed: list[str]) -> str:
     """The warning that a later commit can take files that hold a secret."""
     return "\n".join([*section(".gitignore 換過以後，git 不再擋住這些檔案", exposed),
                       "以後的 commit 和 push 會帶走它們。裡面有密碼或金鑰時，別人就看得到。",
                       "請告訴學生是哪些檔案，並在下一次 commit 以前，問他要不要把這些行加回 .gitignore。"] if exposed else [])
+
+
+def has_change(side: bytes, old: bytes, other: bytes) -> bool:
+    """Does this side already have what the other side changed in the old version? The place of a line does not count."""
+    side, old, other = (Counter(line for line in unix(content).split(b"\n") if line.strip()) for content in (side, old, other))
+    added, gone = other - old, old.keys() - other.keys()
+    return bool(added or gone) and all(side[line] >= other[line] for line in added) and not gone & side.keys()
 
 
 def mark(content: bytes) -> str:
@@ -170,9 +173,12 @@ class Progress:
         content = place.read_bytes()
         if not is_text(content):
             return "不是一般的文字檔"
-        if same(content, self._before(file)):
-            return "內容和學生原來的一樣，沒有新版的修改。學生要這樣時，選 mine（留著我的）"
-        known = {line for side in SIDES for line in unix(self._side(side, file["path"])).split(b"\n")}
+        old, mine, new = (self._side(side, file["path"]) for side in SIDES)
+        if same(content, mine) and not has_change(mine, old, new):
+            return "內容和學生原來的一樣，少了新版的修改。學生要這樣時，選 mine（留著我的）"
+        if same(content, new) and not has_change(new, old, mine):
+            return "內容和新版的一樣，少了學生的修改。學生要這樣時，選 new（用新版的）"
+        known = {line for side in (old, mine, new) for line in unix(side).split(b"\n")}
         left = [line for line in unix(content).split(b"\n") if MARKER.match(line) and line not in known]
         if left:
             return f"還有衝突的記號 {left[0].decode('utf-8')}"
@@ -268,19 +274,32 @@ class Progress:
                 continue
             content = place.read_bytes()
             if content and mark(content) not in file["known"] and not any(
-                    copy["path"] == path and same(Path(copy["place"]).read_bytes(), content) for copy in self.data["saved"]):
+                    copy["path"] == path and same(self._copy(copy), content) for copy in self.data["saved"]):
                 later[path] = content
         if later:
             folder = self._new_folder_for_copies()
             for path, content in later.items():
                 write(folder / path, content)
-            self.data["saved"] += [{"path": path, "place": str(folder / path)} for path in later]
+            # From the git folder, because the student can rename the project before the update is complete
+            self.data["saved"] += [{"path": path, "place": (folder / path).relative_to(self.folder.parent).as_posix()}
+                                   for path in later]
             self._write()
+
+    def _copy(self, copy: dict) -> bytes | None:
+        """None: somebody moved or deleted it."""
+        place = self.folder.parent / copy["place"]
+        return place.read_bytes() if place.is_file() else None
+
+    def saved_text(self, first: int = 0) -> str:
+        """Where the copies are, from this number on."""
+        return "\n".join(section("已經另外保存開始以後改過的內容和合併的結果，不會進 commit",
+                                 [f"{copy['path']}：{self.folder.parent / copy['place']}"
+                                  for copy in self.data["saved"][first:] if self._copy(copy) is not None]))
 
     def _new_folder_for_copies(self) -> Path:
         name, number = time.strftime("%Y%m%d-%H%M%S"), 1
         while True:
-            folder = self.project.git_folder() / SAVED / (name if number == 1 else f"{name}-{number}")
+            folder = self.folder.parent / SAVED / (name if number == 1 else f"{name}-{number}")
             try:
                 folder.mkdir(parents=True)
                 return folder
@@ -303,8 +322,8 @@ class Progress:
                 self._put_back(file)
             except OSError:
                 failed.append(file["path"])
-        if self.data["saved"]:
-            print(saved_text(self.data["saved"]), flush=True)
+        if saved := self.saved_text():
+            print(saved, flush=True)
         if failed:
             raise Stop(f"這些檔案還沒有退回：{'、'.join(failed)}，請關掉正在用它們的程式，再執行 cancel。")
         try:

@@ -14,11 +14,11 @@ from repo import GitError, Stop, git, head, is_root, listed, names, text
 from template import VERSION, Template, Version, read_version, same
 
 GITIGNORE = ".gitignore"   # the one in the folder of the project. It is a 範本檔案
-MANY = 5
+GENERATED = {"node_modules", ".venv", "__pycache__"}   # programs make the files in these folders, often thousands
 FROM_LIST = ("--pathspec-from-file=-", "--pathspec-file-nul")
 HALF_DONE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG")
 # Not a copy with a space in its name: the student can put the secrets into a copy of the example
-EXAMPLE = re.compile(r"\.env(rc)?([._-]\w+)*[._-](example|sample|template)")
+EXAMPLE = re.compile(r"\.env(rc)?([._-]\w+([.-]\w+)*)?[._-](example|sample|template)")
 ONLY_HERE = (".venv", ".vcstage")   # .vcstage has the secret code of 我的工具
 NOT_IN_COPY = {".git", ".venv", ".vcstage", "__pycache__", "node_modules"}
 
@@ -180,18 +180,18 @@ class Project:
 
     def exposed(self, before: bytes | None, after: bytes | None) -> list[str]:
         """The files that git ignores with the .gitignore `before` and not with `after`, so the next commit can take them.
-        Many files of one rule, such as node_modules/, are one line."""
+        Each file has its own line, because one of them can be a key. Only a generated folder is one line."""
         if same(before, after):
             return []
         paths = names(git(self.folder, "ls-files", "-z", "--others"))
         old, new, found = self._ignored(before, paths), self._ignored(after, paths), {}
         for path, rule in old.items():
             if path not in new:
-                found.setdefault(rule, []).append(path)
+                found.setdefault((_generated_folder(path), rule), []).append(path)
         lines = []
-        for rule, inside in found.items():
-            lines += [f"{path}（這一行：{rule}）" for path in inside] if len(inside) <= MANY else \
-                [f"{'、'.join(inside[:3])} 等 {len(inside)} 個檔案（這一行：{rule}）"]
+        for (folder, rule), inside in found.items():
+            shown = [f"{folder}/ 裡的 {len(inside)} 個檔案"] if folder else inside
+            lines += [f"{what}（這一行：{rule}）" for what in shown]
         return sorted(lines)
 
     def _ignored(self, gitignore: bytes | None, paths: list[str]) -> dict[str, str]:
@@ -234,6 +234,12 @@ class Project:
                 return app_opens.why_it_does_not_open(copy)
             except FileNotFoundError:
                 return "這台電腦找不到 uv。"
+
+
+def _generated_folder(path: str) -> str:
+    """The outer generated folder that holds this file, or ""."""
+    parts = path.split("/")
+    return next(("/".join(parts[:end]) for end in range(1, len(parts)) if parts[end - 1].casefold() in GENERATED), "")
 
 
 def _not_in_copy(folder: str, inside: list[str]) -> set[str]:

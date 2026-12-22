@@ -12,8 +12,7 @@ if sys.version_info < (3, 11):   # tomllib is new in 3.11. This comes before the
     sys.exit(f"這台電腦的 Python 是 {sys.version_info[0]}.{sys.version_info[1]}，更新程式需要 3.11 以上，所以沒有改任何檔案，"
              "請讓 Coding Agent 把指令開頭的 python 改成 uv run --no-project --python 3.13 python，再試一次。")
 
-from progress import (COMBINED, COMMITTING, KEEP_MINE, STARTED, USE_NEW, Progress, exposed_text, put, saved_text, section,
-                      write)
+from progress import (COMBINED, COMMITTING, KEEP_MINE, STARTED, USE_NEW, Progress, exposed_text, put, section, write)
 from project import GITIGNORE, Project
 from repo import GitError, Stop
 from restore import OPEN_RESTORE, STILL_BROKEN, restore, restore_list
@@ -163,7 +162,7 @@ def choose(project: Project, template: Template, answer: str, paths: list[str]) 
         progress.answer(answer, waiting[path])
     show({answer: paths})
     if progress.data["saved"][saved_before:]:
-        print(saved_text(progress.data["saved"][saved_before:]))
+        print(progress.saved_text(saved_before))
     if GITIGNORE in paths:
         warn(progress.exposed())
     left = progress.not_handled()
