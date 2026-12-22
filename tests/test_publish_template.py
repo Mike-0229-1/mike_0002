@@ -160,6 +160,63 @@ def test_the_published_copy_is_checked_again(repos, monkeypatch):
         repos.publish()
 
 
+def test_the_checked_copy_can_be_saved_for_a_push_somewhere_else(repos, tmp_path):
+    repos.publish()
+    repos.write(**{"shell/a.py": "a2\n"})
+    repos.commit()
+    saved = tmp_path / "copy.bundle"
+    assert template.publish(repos.source, "HEAD", str(repos.template), push=False, save=saved) == ["修改  shell/a.py"]
+    assert repos.version()["commit"] != git(repos.source, "rev-parse", "HEAD").strip()   # not published
+    place = tmp_path / "other"   # as the publish workflow does it: only git, and nothing from this repo
+    git(tmp_path, "init", "--quiet", str(place))
+    git(place, "fetch", "--quiet", str(saved), "HEAD")
+    git(place, "push", "--quiet", str(repos.template), "FETCH_HEAD:refs/heads/main")
+    assert git(repos.template, "show", "main:shell/a.py") == "a2\n"
+    assert git(repos.template, "rev-list", "--count", "main").strip() == "2"
+    template.check_published(repos.source, "HEAD", str(repos.template))
+
+
+def test_nothing_is_saved_without_a_change_or_without_a_passed_check(repos, tmp_path, monkeypatch):
+    saved = tmp_path / "copy.bundle"
+    monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: "打不開")
+    with pytest.raises(template.PublishError, match="沒有發布"):
+        template.publish(repos.source, "HEAD", str(repos.template), push=False, save=saved)
+    assert not saved.exists()
+    monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: None)
+    repos.publish()
+    assert template.publish(repos.source, "HEAD", str(repos.template), push=False, save=saved) == []
+    assert not saved.exists()
+
+
+def test_a_commit_that_is_not_merged_is_not_saved(repos, tmp_path):
+    repos.write(**{"shell/a.py": "a2\n"})
+    repos.commit(merged=False)
+    with pytest.raises(template.PublishError, match="還沒合併"):
+        template.publish(repos.source, "HEAD", str(repos.template), push=False, save=tmp_path / "copy.bundle")
+
+
+def test_the_check_of_the_published_copy_fails_for_another_commit_and_for_a_copy_that_does_not_open(repos, monkeypatch):
+    repos.publish()
+    monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: "打不開")
+    with pytest.raises(template.PublishError, match=r"已經發布，但是[\s\S]*打不開"):
+        template.check_published(repos.source, "HEAD", str(repos.template))
+    monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: None)
+    repos.write(**{"shell/a.py": "a2\n"})
+    repos.commit()
+    with pytest.raises(template.PublishError, match="不是從 vcstage"):
+        template.check_published(repos.source, "HEAD", str(repos.template))
+
+
+@pytest.mark.parametrize("words", [["--published"], ["--ref", "HEAD", "--push", "--published"],
+                                   ["--ref", "HEAD", "--push", "--save", "copy.bundle"]])
+def test_options_that_do_not_fit_together_do_nothing(monkeypatch, words):
+    monkeypatch.setattr("sys.argv", ["template", *words])
+    monkeypatch.setattr(template, "publish", lambda *_, **__: pytest.fail("published"))
+    with pytest.raises(SystemExit) as stopped:
+        template.main()
+    assert stopped.value.code == 2
+
+
 def test_the_printed_command_has_the_same_target(repos, capsys):
     repos.publish(push=False)
     assert f'--to "{repos.template}" --push' in capsys.readouterr().out

@@ -160,13 +160,32 @@ def check(folder: Path, rules: list[str]) -> None:
         raise PublishError("\n".join(problems or [problem]))
 
 
-def publish(source: Path, ref: str, template: str, push: bool) -> list[str]:
-    """List, copy and check. With push, also publish. Gives the changed files."""
+def check_published(source: Path, ref: str, template: str) -> None:
+    """Check what a student gets now, after the publication of `ref`."""
     commit = git(source, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
-    if push and git(source, "rev-list", "--max-count=1", commit, f"^{MERGED}"):
+    rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
+    with tempfile.TemporaryDirectory(prefix="vcstage-published-", ignore_cleanup_errors=True) as place:
+        published = Path(place) / "published"
+        try:
+            git(source, "clone", "--quiet", template, str(published))
+            if json.loads(git(published, "show", f"HEAD:{VERSION}"))["commit"] != commit:
+                raise PublishError(f"學生那份不是從 vcstage {commit[:7]} 來的。")
+            check(published, rules)
+        except PublishError as error:
+            raise PublishError(f"已經發布，但是發布後的檢查沒有通過，請馬上處理：\n{error}") from error
+    print("已經發布，發布後的檢查也通過。")
+
+
+def publish(source: Path, ref: str, template: str, push: bool, save: Path | None = None) -> list[str]:
+    """List, copy and check. Gives the changed files.
+
+    With push, also publish. With save, write the checked copy to that file (a git bundle), so that a place
+    that runs no code of this repo can publish it: only that place needs the key."""
+    commit = git(source, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+    if (push or save) and git(source, "rev-list", "--max-count=1", commit, f"^{MERGED}"):
         raise PublishError(f"{commit[:7]} 還沒合併到 {MERGED}，不能發布。")
     with tempfile.TemporaryDirectory(prefix="vcstage-template-", ignore_cleanup_errors=True) as place:
-        copy, fresh, published = (Path(place) / name for name in ("copy", "fresh", "published"))
+        copy, fresh = (Path(place) / name for name in ("copy", "fresh"))
         git(source, "clone", "--quiet", "--no-checkout", template, str(copy))
         if not git(copy, "for-each-ref", "refs/remotes/origin"):   # the first time, vcstage-template is empty
             git(copy, "symbolic-ref", "HEAD", "refs/heads/main")
@@ -187,12 +206,10 @@ def publish(source: Path, ref: str, template: str, push: bool) -> list[str]:
             print("學生那份已經一樣，不用發布。")
         elif push:   # the checked commit itself, so the students get what the check saw
             git(copy, "push", "--quiet", "origin", "HEAD")
-            try:
-                git(source, "clone", "--quiet", template, str(published))   # what a student gets now
-                check(published, rules)
-            except PublishError as error:
-                raise PublishError(f"已經發布，但是發布後的檢查沒有通過，請馬上處理：\n{error}") from error
-            print("已經發布，發布後的檢查也通過。")
+            check_published(source, commit, template)
+        elif save:
+            git(copy, "bundle", "create", "--quiet", str(save.resolve()), "HEAD")
+            print(f"還沒發布。檢查過的那一份在 {save}。")
         else:
             to = "" if template == TEMPLATE else f' --to "{template}"'
             print(f"還沒發布。要發布時執行：uv run python -m publish.template --ref {commit}{to} --push")
@@ -205,13 +222,22 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="把學生需要的檔案從 vcstage 複製到 vcstage-template")
     parser.add_argument("--ref", help=f"要發布的 commit（預設 {MERGED}）")
     parser.add_argument("--to", default=TEMPLATE, help="學生的 repo")
-    parser.add_argument("--push", action="store_true", help="真的發布。沒有這個選項時，只列出改變和檢查")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--push", action="store_true", help="真的發布。沒有這個選項時，只列出改變和檢查")
+    action.add_argument("--save", type=Path, metavar="FILE",
+                        help="給發布的 workflow 用：不發布，把檢查過的那一份存成 git bundle。沒有改變時不存")
+    action.add_argument("--published", action="store_true", help="給發布的 workflow 用：只檢查 --ref 發布後學生拿到的那一份")
     args = parser.parse_args()
     if args.push and not args.ref:   # the newest commit can have changes that nobody saw in the list
         parser.error("--push 要和 --ref 一起用。先不加 --push 執行一次，看完清單，再執行最後印出來的指令。")
+    if args.published and not args.ref:
+        parser.error("--published 要和 --ref 一起用。")
     try:
         git(REPO, "fetch", "--quiet", "origin")
-        publish(REPO, args.ref or MERGED, args.to, args.push)
+        if args.published:
+            check_published(REPO, args.ref, args.to)
+        else:
+            publish(REPO, args.ref or MERGED, args.to, args.push, args.save)
     except (PublishError, FileNotFoundError) as error:   # FileNotFoundError: no git or no uv
         raise SystemExit(f"\n{error}")
 
