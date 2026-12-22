@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Iterable
 
 import app_opens
 from repo import GitError, Stop, git, head, is_root, listed, names, text
@@ -13,15 +15,25 @@ from template import VERSION, Template, Version, read_version
 
 FROM_LIST = ("--pathspec-from-file=-", "--pathspec-file-nul")
 HALF_DONE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG")
-EXAMPLES = (".example", ".sample", ".template")
+# Not a copy with a space in its name: the student can put the secrets into a copy of the example
+EXAMPLE = re.compile(r"\.env(rc)?([._-]\w+)*[._-](example|sample|template)")
 ONLY_HERE = (".venv", ".vcstage")   # .vcstage has the secret code of 我的工具
 NOT_IN_COPY = {".git", ".venv", ".vcstage", "__pycache__", "node_modules"}
 
 
 def is_env(path: str) -> bool:
-    """.env in any folder, and copies such as .env.bak. Not .env.example."""
-    return any(part == ".env" or part.startswith(".env.") and not part.endswith(EXAMPLES)
-               for part in path.casefold().split("/"))
+    """Each name that starts with .env, in any folder, such as .envrc and ".env - Copy". Not .env.example."""
+    return any(part.startswith(".env") and not EXAMPLE.fullmatch(part) for part in path.casefold().split("/"))
+
+
+def env_names(paths: Iterable[str]) -> list[str]:
+    """The ones that is_env() finds. A folder such as .env-old/ is there one time, without its files."""
+    found = set()
+    for path in filter(is_env, paths):
+        parts = path.split("/")
+        end = next(number for number, part in enumerate(parts, 1) if is_env(part))
+        found.add("/".join(parts[:end]) + ("/" if end < len(parts) else ""))
+    return sorted(found)
 
 
 def stays_out(path: str) -> bool:
@@ -77,11 +89,10 @@ class Project:
                 git(self.folder, "var", f"GIT_{who}_IDENT", settings=["user.useConfigOnly=true"])
         except GitError as error:
             raise Stop("git 還沒有設定你的名字和 Email，請先設定 git 的 user.name 和 user.email，再試一次。") from error
-        kept = self._committed() & self._tracked()
-        env = [path for path in sorted(kept) if is_env(path)]
+        env = env_names(self._committed() & self._tracked())
         if env:
             raise Stop(f"git 已經在記錄 {'、'.join(env)}，它不可以進 commit，"
-                       "請先讓 Coding Agent 執行 git rm --cached 讓 git 不再記錄它（檔案會留著），再試一次。")
+                       "請先讓 Coding Agent 執行 git rm --cached -r 讓 git 不再記錄它（檔案會留著），再試一次。")
 
     def git_folder(self) -> Path:
         return Path(text(git(self.folder, "rev-parse", "--absolute-git-dir")).rstrip("\n"))
@@ -139,7 +150,7 @@ class Project:
             git(self.folder, "add", "-f", *FROM_LIST, given=listed(ignored))
         if head(self.folder) is None or names(git(self.folder, "diff", "--cached", "--name-only", "-z", "HEAD")):
             git(self.folder, "commit", "--quiet", "--allow-empty", "-m", message)
-        return sorted(path for path in others if path.endswith("/") or is_env(path))
+        return sorted({*env_names(others), *(path for path in others if path.endswith("/") and not is_env(path))})
 
     def commit_only(self, paths: list[str], message: str) -> None:
         """Commit these files, and nothing else that changed."""

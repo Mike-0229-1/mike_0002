@@ -697,7 +697,24 @@ def test_env_never_gets_into_a_commit(world):
     assert git(world.project, "ls-files", ".env") == ""
 
 
-@pytest.mark.parametrize("path", [".env", "tools/.env", ".env.local"])
+COPIES_OF_ENV = [".env - Copy", ".env - 複製", ".env_old", ".env-backup", ".env copy", ".envrc", "tools/.ENV2",
+                 ".env - Copy.example", ".env.example - Copy"]
+
+
+def test_copies_of_env_never_get_into_a_commit_or_into_the_copy(world):
+    """The student can put the secrets into a copy of the example too. A folder is one line."""
+    write(world.project, {path: SECRET for path in COPIES_OF_ENV})
+    write(world.project, {".env-old/a.txt": SECRET, ".env-old/b/c.txt": SECRET})
+    said = world.ok("start")
+    left_out = next(line for line in said.splitlines() if line.startswith("這些沒有放進")).split("：")[1].split("、")
+    assert sorted(left_out) == sorted([*COPIES_OF_ENV, ".env-old/"])
+    world.ok("finish")
+    assert not [path for path in world.committed() if ".env" in path.lower()]
+    tried = json.loads((world.place / "fresh" / "tried.json").read_text(encoding="utf-8"))[1]
+    assert not [path for path in tried if ".env" in path.lower()]
+
+
+@pytest.mark.parametrize("path", [".env", "tools/.env", ".env.local", ".env - Copy", ".env-old/a.txt"])
 def test_env_that_git_already_records_stops(world, path):
     write(world.project, {path: SECRET})
     git(world.project, "add", "-f", path)
@@ -705,7 +722,7 @@ def test_env_that_git_already_records_stops(world, path):
     write(world.project, {path: SECRET + "more\n"})
     for command in ("check", "start"):
         said = world.stops(command, "git rm --cached")
-        assert path in said and "secret" not in said
+        assert path.replace("a.txt", "") in said and "secret" not in said
     git(world.project, "rm", "--quiet", "--cached", path)
     world.ok("start")
     assert path not in world.committed()
@@ -713,9 +730,10 @@ def test_env_that_git_already_records_stops(world, path):
 
 
 def test_env_example_is_a_normal_file(world):
-    write(world.project, {".env.example": "MITAC_EMAIL=\n"})
-    world.ok("start")
-    assert ".env.example" in world.committed()
+    examples = [".env.example", ".env.local.example", "tools/.env.sample", ".envrc.template"]
+    write(world.project, {path: "MITAC_EMAIL=\n" for path in examples})
+    assert "沒有放進" not in world.ok("start")
+    assert set(examples) <= set(world.committed())
 
 
 # --- what stops an update before a file changes
