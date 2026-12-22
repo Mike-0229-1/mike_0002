@@ -120,6 +120,9 @@ def test_the_published_copy_is_checked_again(repos, monkeypatch):
     with pytest.raises(template.PublishError, match="已經發布，但是"):
         repos.publish()
     assert opened == ["fresh", "published"]
+    monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: "打不開")
+    with pytest.raises(template.PublishError, match="學生現在拿到的就是這一份"):   # the check can run again
+        repos.publish()
 
 
 def test_the_printed_command_has_the_same_target(repos, capsys):

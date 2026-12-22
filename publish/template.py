@@ -159,19 +159,19 @@ def publish(source: Path, ref: str, template: str, push: bool) -> list[str]:
         changes = build(source, commit, copy)
         print(f"\n從 vcstage {commit[:7]} 到 {template}，{len(changes)} 個檔案會改變：")
         print("\n".join(f"  {line}" for line in changes))
-        if not changes:
-            return changes
         git(source, "clone", "--quiet", str(copy), str(fresh))
         rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
         try:
             check(fresh, rules)
         except PublishError as error:
-            raise PublishError(f"檢查沒有通過，沒有發布：\n{error}") from error
+            raise PublishError(f"檢查沒有通過，{'沒有發布' if changes else '學生現在拿到的就是這一份'}：\n{error}") from error
         print("\n檢查通過：沒有清單以外的檔案，uv run app 打得開。")
-        if push:   # the checked commit itself, so the students get what the check saw
+        if not changes:   # the check ran on what the students get now
+            print("學生那份已經一樣，不用發布。")
+        elif push:   # the checked commit itself, so the students get what the check saw
             git(copy, "push", "--quiet", "origin", "HEAD")
-            git(source, "clone", "--quiet", template, str(published))   # what a student gets now
             try:
+                git(source, "clone", "--quiet", template, str(published))   # what a student gets now
                 check(published, rules)
             except PublishError as error:
                 raise PublishError(f"已經發布，但是發布後的檢查沒有通過，請馬上處理：\n{error}") from error
