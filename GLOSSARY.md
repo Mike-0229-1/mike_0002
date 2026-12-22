@@ -112,3 +112,19 @@ _Avoid_: AI 寫程式工具, AI ②, Remote Agent
 **Migration** (資料表改動檔):
 One numbered SQL file that makes one change to the tables of the database, with any rows the project needs from the start. Together, the Migrations in number order make the whole database from nothing.
 _Avoid_: 修改單, 表格改動檔, schema file, seed.sql
+
+**範本檔案** (template file):
+A file of the project that the teacher keeps up to date and that 更新 VCStage and 恢復原本的 can replace. The student can change it, and it is still a 範本檔案. All other files belong to the student, also the example pages and the example tool that came with the project.
+_Avoid_: 程式部分, 系統檔, 我們的檔案
+
+**更新 VCStage** (update):
+Bring the 範本檔案 of one project to the newest VCStage 版本. The files and the data of the student stay as they are.
+_Avoid_: 升級, 同步, sync, 重新安裝, 送到 Agent Builder (that updates an agent on the platform)
+
+**恢復原本的** (restore the original):
+Put the published 範本檔案 back into one project, because a change broke them. The changes of the student in these files go away, except added Python packages. The other files and the data of the student stay.
+_Avoid_: 更新 VCStage (that does not remove the changes of the student without a question, except in the vcstage skill), 重設, reset, 重建資料庫 (that deletes the data), 上一版 (that is one 我的工具)
+
+**VCStage 版本** (VCStage version):
+The publication that the 範本檔案 of one project come from. Two projects of the same class can have different ones.
+_Avoid_: 上一版 (that is the earlier program of one 我的工具), version of the vcstage skill

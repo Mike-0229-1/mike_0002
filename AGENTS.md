@@ -4,25 +4,54 @@ The Agent Builder student project template: the left menu, the stage in the midd
 and the student's agent on the right. We develop it in this repo. Students do not use this repo:
 they make their project from the public repo `vcstage-template`, with "Use this template" on GitHub.
 
-This file, `CLAUDE.md`, `GLOSSARY.md`, `docs/`, `tests/` and `publish/` are for the teacher and the teacher's
-agents only. Students do not get them.
+This file, `CLAUDE.md`, `GLOSSARY.md`, `docs/`, `tests/`, `publish/` and `.github/` are for the teacher and the
+teacher's agents only. Students do not get them.
 
 ## Publish to the students
 
 `publish/student-files.txt` lists the files that students get. A file that is not in the list stays here.
 Do not change files in `vcstage-template`: the next publish writes over them.
 
-1. Merge the change into `master` and try it.
-2. Run `uv run python -m publish.template`. It lists the files that are new, changed or deleted. It does not publish.
-   It makes the copy in a temporary folder and checks it there:
+After a push to `master`, GitHub Actions publishes by itself. So when Vans agrees to merge a PR, Vans also agrees to publish it.
+
+1. Before the merge, try the change. Commit it, and run `uv run python -m publish.template --ref HEAD`.
+   It lists the files that are new, changed or deleted, and it does not publish. Do not run the command that it prints
+   at the end. It makes the copy in a temporary folder and checks it there:
    - The copy has only listed files.
    - `SETUP.md` has no section 「給老師」, and no file has the words "Claude Code".
    - `uv run app` opens.
-3. Show the list to the user. An agent stops here.
-4. The user runs the command that step 2 printed at the end. It has `--push`, and it publishes the same commit.
-   Then it does the checks again on the published copy.
+2. After the merge, the workflow `Tests` runs on `master`. If it passes, the publish workflow starts for the same commit.
+   It does the checks of step 1, publishes, and checks the published copy.
+   - If `Tests` fails, or a check fails before the publication, nothing is published.
+   - A check that fails after the publication does not take it back.
+   - If `master` has a newer commit, the workflow does not publish the older one.
+3. Look at the result of both workflows. If one failed, tell Vans at once which test or check failed.
+
+You can also start the publish workflow on the Actions page, on `master`. The conditions are the same.
+
+If the publish workflow itself does not work, publish by hand:
+
+1. Make sure that `Tests` passed on the newest commit of `master`. Run `uv run python -m publish.template`. Show the list to Vans.
+2. When Vans agrees, run the command that step 1 printed at the end. It has `--push`, and it publishes the same commit.
+
+The publish workflow writes to `vcstage-template` with a deploy key, which can write only to that repo.
+Only Vans makes and sets this key. An agent does not make, read or set it.
+The publish workflow never runs for a pull request, so a PR of another person cannot get the key. `Tests` has no key.
 
 When you add a file or a folder that students need, add it to the list. A new file in a listed folder goes along.
+
+更新 VCStage brings a publication into projects that exist already. It does not change their database, pages or `agents.json`,
+and it adds no Migration (ADR 0011). So a new `shell/`, `stage/db.js` and `stage/agent.js` must work with the old tables,
+the old pages and the old `agents.json` of the students. If a change cannot do this, stop and open a separate ticket for it.
+
+## Test levels
+
+- Ticket branch: run only the test files that the ticket changed or added, for example `uv run pytest tests/test_db.py`.
+- Full tests: run `uv run pytest` one time on your machine, on your own branch, before you push it for the PR.
+  The workflow `Tests` is the second run. It runs for each PR.
+  It also runs for each push to `master`, because the publish workflow needs that result. Do not run them again yourself.
+- `Tests` runs the full tests in groups at the same time. Each test must run in one group. A new test file goes into a group
+  automatically, and a skipped test makes the workflow fail.
 
 ## Agent skills
 

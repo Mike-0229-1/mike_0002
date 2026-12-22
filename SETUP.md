@@ -106,13 +106,28 @@ Space 和 agent 名單會存到 `agents.json`。這個專案做的 agent 寫在 
 
 vcstage skill 告訴兩種 Agent 這個專案的規則：先讀 `README.md`、怎麼讀寫資料庫、怎麼新增 Migration（資料表改動檔）。
 
-這個專案已經有 vcstage skill，不用另外安裝。它在 `.agents/skills/vcstage/`。不要刪掉這個資料夾，也不要改裡面的檔案：以後更新 skill 時，會蓋掉你的修改。
+這個專案已經有 vcstage skill，不用另外安裝。它在 `.agents/skills/vcstage/`。不要刪掉這個資料夾，也不要改裡面的檔案：更新 VCStage 時，它一律換成新版，你的修改會不見。
 
 想用它時，對 Coding Agent 說「用 vcstage skill 幫我做一個工具：…」。Coding Agent 說找不到這個 skill 時，請它讀 `.agents/skills/vcstage/SKILL.md`。
 
 你可以改專案的做法，例如把資料改存 Google 試算表。Agent 會在 `README.md` 的「和範本不一樣的地方」記一句，之後的 Agent 就照 README 做。保護你的規則不會因此取消，例如刪除資料前先問你。
 
 Remote Agent 的 skill 由老師裝在平台上。
+
+## 更新 VCStage，或恢復原本的
+
+對 Coding Agent 說其中一句：
+
+- 「幫我更新 VCStage」：拿到老師修好和新加的東西。你改過的地方會留著，或和新版合起來。不能兩個都要時，Coding Agent 會先問你。只有 vcstage skill 一律換成新版。
+- 「VCStage 壞了，幫我恢復原本的」：把 VCStage 的程式換回你這一版的原版。你在這些檔案裡的修改會不見，所以 Coding Agent 會先告訴你是哪些，你同意才換。
+
+兩種都不會改你的網頁、工具、agent、`.env` 和資料庫。Coding Agent 會先請你關掉 VCStage，再把你現在的東西 commit。做完以後不會自動 push，要自己 push。
+
+Coding Agent 說不知道怎麼做時，貼這一句：
+
+> 幫我更新 VCStage：先把 https://github.com/mz038197/vcstage-template 完整 clone 到專案外面的新暫存資料夾，再讀裡面的 `.agents/skills/vcstage/references/update-vcstage.md`，照它的步驟更新我現在這個專案。
+
+要恢復時，把「幫我更新 VCStage」改成「VCStage 壞了，幫我恢復原本的」，把最後的「更新」改成「恢復」。
 
 ## 讓 Remote Agent 使用你的電腦（VansPod）
 

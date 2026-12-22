@@ -7,23 +7,22 @@ It reads the files from a commit and not from the folder, so .env, agents.json a
 from __future__ import annotations
 
 import argparse
-import os
+import json
 import re
-import signal
-import socket
 import subprocess
 import sys
 import tempfile
-import time
-import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from shell.update_vcstage.app_opens import why_it_does_not_open
 
 REPO = Path(__file__).resolve().parent.parent
 LIST = "publish/student-files.txt"
 TEMPLATE = "https://github.com/mz038197/vcstage-template.git"
+VERSION = "vcstage-version.json"   # only in the student copy: the date and the full vcstage commit (docs/adr/0011)
 MERGED = "origin/master"
 TEACHER = re.compile(r"\n## 給老師\n.*?(?=\n## |\Z)", re.DOTALL)
-START_SECONDS = 180   # the first `uv run app` also downloads the packages
 CHANGES = {"A": "新增", "M": "修改", "D": "刪除", "T": "修改"}
 
 
@@ -37,6 +36,11 @@ def git(folder: Path, *words: str, text: str | None = None) -> str:
     if done.returncode:
         raise PublishError(f"git {words[0]} 失敗：{done.stderr.decode('utf-8', 'replace').strip()}")
     return done.stdout.decode("utf-8")
+
+
+def today() -> str:
+    """The date in Taiwan, also on GitHub, where the clock is UTC."""
+    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
 
 
 def rules_in(text: str) -> list[str]:
@@ -59,8 +63,19 @@ def without_teacher_section(setup: str) -> str:
     return student.rstrip("\n") + "\n"
 
 
-def build(source: Path, commit: str, copy: Path) -> list[str]:
-    """Make the next commit of the clone `copy` from the listed files. Gives the changed files."""
+def only_other_case(copy: Path, paths: list[str]) -> list[str]:
+    """The files whose name in an earlier publication had other upper and lower case.
+
+    On Windows both names are one file. So an update of a project from that publication would delete the file."""
+    earlier = git(copy, "log", "--format=", "--name-only", "--no-renames", "-z").split("\0")
+    names = {path.casefold(): path for path in earlier if path}
+    return [f"{path}（以前是 {names[path.casefold()]}）" for path in paths if names.get(path.casefold(), path) != path]
+
+
+def build(source: Path, commit: str, copy: Path, date: str) -> list[str]:
+    """Make the next commit of the clone `copy` from the listed files and a new version file.
+
+    Gives the changed files without the version file: a new version file alone makes no commit."""
     rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
     entries = dict(reversed(line.split("\t", 1)) for line in git(source, "ls-tree", "-rz", commit).split("\0") if line)
     unused = [rule for rule in rules if not any(fits(path, rule.removeprefix("!")) for path in entries)]
@@ -74,9 +89,17 @@ def build(source: Path, commit: str, copy: Path) -> list[str]:
     git(copy, "read-tree", "--empty")
     git(copy, "update-index", "-z", "--index-info", text="".join(f"{entry}\t{path}\0" for path, entry in listed.items()))
     before = "HEAD" if git(copy, "for-each-ref", "refs/remotes/origin") else git(copy, "mktree", text="").strip()
-    parts = git(copy, "diff", "--cached", "--name-status", "--no-renames", "-z", before).split("\0")[:-1]
+    parts = git(copy, "diff", "--cached", "--name-status", "--no-renames", "-z", before, "--", ".",
+                f":(exclude){VERSION}").split("\0")[:-1]
     changes = [f"{CHANGES[state]}  {path}" for state, path in zip(parts[::2], parts[1::2])]
     if changes:
+        renamed = only_other_case(copy, list(listed)) if before == "HEAD" else []
+        if renamed:
+            raise PublishError("這些檔案和以前發布過的只差大小寫，學生在 Windows 更新時檔案會不見，"
+                               f"請換一個名字：{'、'.join(renamed)}")
+        version = json.dumps({"date": date, "commit": commit}, indent=2) + "\n"
+        blob = git(copy, "hash-object", "-w", "--stdin", text=version).strip()
+        git(copy, "update-index", "--add", "--cacheinfo", f"100644,{blob},{VERSION}")
         git(copy, "commit", "--quiet", "-m", f"VCStage {commit[:7]}")
     return changes
 
@@ -86,57 +109,13 @@ def problems_in(folder: Path, rules: list[str]) -> list[str]:
     found = []
     for path in git(folder, "ls-files", "-z").split("\0")[:-1]:
         content = (folder / path).read_bytes()
-        if not is_listed(path, rules):
+        if path != VERSION and not is_listed(path, rules):
             found.append(f"{path} 不在清單裡")
         if b"claude code" in content.lower():
             found.append(f"{path} 寫著「Claude Code」")
         if path == "SETUP.md" and "給老師".encode() in content:
             found.append("SETUP.md 還有「給老師」")
     return found
-
-
-def stop(process: subprocess.Popen) -> None:
-    """Stop uv and the app that it started."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
-    else:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    process.wait()
-
-
-def student_environment() -> dict[str, str]:
-    """Without the .venv of this repo: its `app` would open in place of the one in the student copy."""
-    env = {name: value for name, value in os.environ.items() if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}
-    ours = Path(sys.prefix).resolve()
-    env["PATH"] = os.pathsep.join(place for place in os.environ.get("PATH", "").split(os.pathsep)
-                                  if place and ours not in Path(place).resolve().parents)
-    return env
-
-
-def why_it_does_not_open(folder: Path, seconds: float = START_SECONDS) -> str | None:
-    """Start `uv run app` as a student does, and open the first page. None: it opens."""
-    with socket.create_server(("127.0.0.1", 0)) as free:
-        port = free.getsockname()[1]
-    with tempfile.TemporaryFile() as output:
-        process = subprocess.Popen(["uv", "run", "app", "--no-browser", "--port", str(port)], cwd=folder,
-                                   env={**student_environment(), "PYTHONIOENCODING": "utf-8"}, stdin=subprocess.DEVNULL,
-                                   stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            end = time.monotonic() + seconds
-            while process.poll() is None and time.monotonic() < end:
-                try:
-                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as page:
-                        if page.status == 200:
-                            return None
-                except OSError:
-                    time.sleep(0.3)
-        finally:
-            stop(process)
-        output.seek(0)
-        return f"uv run app 打不開：\n{output.read().decode('utf-8', 'replace')[-2000:]}"
 
 
 def check(folder: Path, rules: list[str]) -> None:
@@ -146,19 +125,41 @@ def check(folder: Path, rules: list[str]) -> None:
         raise PublishError("\n".join(problems or [problem]))
 
 
-def publish(source: Path, ref: str, template: str, push: bool) -> list[str]:
-    """List, copy and check. With push, also publish. Gives the changed files."""
+def check_published(source: Path, ref: str, template: str) -> None:
+    """Check what a student gets now, after the publication of `ref`."""
     commit = git(source, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
-    if push and git(source, "rev-list", "--max-count=1", commit, f"^{MERGED}"):
+    rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
+    with tempfile.TemporaryDirectory(prefix="vcstage-published-", ignore_cleanup_errors=True) as place:
+        published = Path(place) / "published"
+        try:
+            git(source, "clone", "--quiet", template, str(published))
+            if json.loads(git(published, "show", f"HEAD:{VERSION}"))["commit"] != commit:
+                raise PublishError(f"學生那份不是從 vcstage {commit[:7]} 來的。")
+            check(published, rules)
+        except PublishError as error:
+            raise PublishError(f"已經發布，但是發布後的檢查沒有通過，請馬上處理：\n{error}") from error
+    print("已經發布，發布後的檢查也通過。")
+
+
+def publish(source: Path, ref: str, template: str, push: bool, save: Path | None = None) -> list[str]:
+    """List, copy and check. Gives the changed files.
+
+    With push, also publish. With save, write the checked copy to that file (a git bundle), so that a place
+    that runs no code of this repo can publish it: only that place needs the key."""
+    commit = git(source, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+    if (push or save) and git(source, "rev-list", "--max-count=1", commit, f"^{MERGED}"):
         raise PublishError(f"{commit[:7]} 還沒合併到 {MERGED}，不能發布。")
     with tempfile.TemporaryDirectory(prefix="vcstage-template-", ignore_cleanup_errors=True) as place:
-        copy, fresh, published = (Path(place) / name for name in ("copy", "fresh", "published"))
+        copy, fresh = (Path(place) / name for name in ("copy", "fresh"))
         git(source, "clone", "--quiet", "--no-checkout", template, str(copy))
         if not git(copy, "for-each-ref", "refs/remotes/origin"):   # the first time, vcstage-template is empty
             git(copy, "symbolic-ref", "HEAD", "refs/heads/main")
-        changes = build(source, commit, copy)
+        date = today()
+        changes = build(source, commit, copy, date)
         print(f"\n從 vcstage {commit[:7]} 到 {template}，{len(changes)} 個檔案會改變：")
         print("\n".join(f"  {line}" for line in changes))
+        if changes:
+            print(f"另外，版本檔 {VERSION} 會寫：{date}，{commit}")
         git(source, "clone", "--quiet", str(copy), str(fresh))
         rules = rules_in(git(source, "show", f"{commit}:{LIST}"))
         try:
@@ -170,12 +171,10 @@ def publish(source: Path, ref: str, template: str, push: bool) -> list[str]:
             print("學生那份已經一樣，不用發布。")
         elif push:   # the checked commit itself, so the students get what the check saw
             git(copy, "push", "--quiet", "origin", "HEAD")
-            try:
-                git(source, "clone", "--quiet", template, str(published))   # what a student gets now
-                check(published, rules)
-            except PublishError as error:
-                raise PublishError(f"已經發布，但是發布後的檢查沒有通過，請馬上處理：\n{error}") from error
-            print("已經發布，發布後的檢查也通過。")
+            check_published(source, commit, template)
+        elif save:
+            git(copy, "bundle", "create", "--quiet", str(save.resolve()), "HEAD")
+            print(f"還沒發布。檢查過的那一份在 {save}。")
         else:
             to = "" if template == TEMPLATE else f' --to "{template}"'
             print(f"還沒發布。要發布時執行：uv run python -m publish.template --ref {commit}{to} --push")
@@ -188,13 +187,22 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="把學生需要的檔案從 vcstage 複製到 vcstage-template")
     parser.add_argument("--ref", help=f"要發布的 commit（預設 {MERGED}）")
     parser.add_argument("--to", default=TEMPLATE, help="學生的 repo")
-    parser.add_argument("--push", action="store_true", help="真的發布。沒有這個選項時，只列出改變和檢查")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--push", action="store_true", help="真的發布。沒有這個選項時，只列出改變和檢查")
+    action.add_argument("--save", type=Path, metavar="FILE",
+                        help="給發布的 workflow 用：不發布，把檢查過的那一份存成 git bundle。沒有改變時不存")
+    action.add_argument("--published", action="store_true", help="給發布的 workflow 用：只檢查 --ref 發布後學生拿到的那一份")
     args = parser.parse_args()
     if args.push and not args.ref:   # the newest commit can have changes that nobody saw in the list
         parser.error("--push 要和 --ref 一起用。先不加 --push 執行一次，看完清單，再執行最後印出來的指令。")
+    if args.published and not args.ref:
+        parser.error("--published 要和 --ref 一起用。")
     try:
         git(REPO, "fetch", "--quiet", "origin")
-        publish(REPO, args.ref or MERGED, args.to, args.push)
+        if args.published:
+            check_published(REPO, args.ref, args.to)
+        else:
+            publish(REPO, args.ref or MERGED, args.to, args.push, args.save)
     except (PublishError, FileNotFoundError) as error:   # FileNotFoundError: no git or no uv
         raise SystemExit(f"\n{error}")
 

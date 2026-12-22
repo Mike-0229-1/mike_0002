@@ -2,6 +2,7 @@
 
 The rules run on small git repos. The last tests use the real list with the last commit of this repo."""
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -43,6 +44,9 @@ class Repos:
     def publish(self, push=True):
         return template.publish(self.source, "HEAD", str(self.template), push)
 
+    def version(self):
+        return json.loads(git(self.template, "show", "main:vcstage-version.json"))
+
     def published(self):
         return git(self.template, "ls-tree", "-r", "--name-only", "main").split()
 
@@ -53,6 +57,7 @@ def repos(tmp_path, monkeypatch):
         monkeypatch.setenv(f"GIT_{who}_NAME", "Test")
         monkeypatch.setenv(f"GIT_{who}_EMAIL", "test@example.com")
     monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: None)
+    monkeypatch.setattr(template, "today", lambda: "2026-12-22")
     repos = Repos(tmp_path)
     repos.write(**{template.LIST: "# a comment\nSETUP.md\nshell/\n!shell/old/\n", "SETUP.md": SETUP,
                    "shell/a.py": "a\n", "shell/old/b.py": "b\n", "AGENTS.md": "teacher\n"})
@@ -63,7 +68,7 @@ def repos(tmp_path, monkeypatch):
 def test_the_first_publish_gives_only_the_listed_files(repos):
     repos.write(**{"shell/not-committed.py": "x\n"})
     assert repos.publish() == ["新增  SETUP.md", "新增  shell/a.py"]
-    assert repos.published() == ["SETUP.md", "shell/a.py"]
+    assert repos.published() == ["SETUP.md", "shell/a.py", "vcstage-version.json"]
     assert git(repos.template, "show", "main:SETUP.md") == "# 設定\n\n## 開始\n\n三步\n"
 
 
@@ -75,9 +80,39 @@ def test_the_next_publish_lists_new_changed_and_deleted_files(repos):
     repos.write(**{"shell/a.py": "a2\n", "shell/new.py": "n\n", "AGENTS.md": "teacher 2\n"})
     repos.commit()
     assert repos.publish() == ["修改  shell/a.py", "刪除  shell/gone.py", "新增  shell/new.py"]
-    assert repos.published() == ["SETUP.md", "shell/a.py", "shell/new.py"]
+    assert repos.published() == ["SETUP.md", "shell/a.py", "shell/new.py", "vcstage-version.json"]
     assert git(repos.template, "rev-list", "--count", "main").strip() == "2"
     assert repos.publish() == []
+
+
+def test_each_publication_has_its_date_and_its_full_commit(repos, monkeypatch, capsys):
+    first = git(repos.source, "rev-parse", "HEAD").strip()
+    repos.publish()
+    assert repos.version() == {"date": "2026-12-22", "commit": first}
+    repos.write(**{"shell/a.py": "a2\n"})
+    repos.commit()
+    second = git(repos.source, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(template, "today", lambda: "2027-01-05")
+    capsys.readouterr()
+    assert repos.publish() == ["修改  shell/a.py"]
+    assert repos.version() == {"date": "2027-01-05", "commit": second}
+    printed = capsys.readouterr().out
+    assert "1 個檔案會改變" in printed
+    assert f"版本檔 vcstage-version.json 會寫：2027-01-05，{second}" in printed
+
+
+def test_a_new_version_file_alone_is_not_published(repos, monkeypatch, capsys):
+    repos.publish()
+    before = git(repos.template, "rev-parse", "main")
+    repos.write(**{"AGENTS.md": "teacher 2\n"})
+    repos.commit()
+    monkeypatch.setattr(template, "today", lambda: "2027-01-05")
+    capsys.readouterr()
+    assert repos.publish() == []
+    assert git(repos.template, "rev-parse", "main") == before
+    printed = capsys.readouterr().out
+    assert "學生那份已經一樣" in printed
+    assert "vcstage-version.json" not in printed
 
 
 def test_without_push_nothing_is_published(repos):
@@ -106,6 +141,23 @@ def test_a_wrong_copy_is_not_published(repos, files, why):
     assert git(repos.template, "for-each-ref") == ""
 
 
+def test_a_name_that_only_changes_its_case_is_not_published(repos):
+    """On Windows both names are one file, so an update of a project would delete it (VC-459)."""
+    repos.publish()
+    git(repos.source, "mv", "shell/a.py", "shell/A.py")
+    repos.commit()
+    with pytest.raises(template.PublishError, match=r"shell/A\.py（以前是 shell/a\.py）"):
+        repos.publish()
+    git(repos.source, "mv", "shell/A.py", "shell/b.py")
+    repos.commit()
+    assert repos.publish() == ["刪除  shell/a.py", "新增  shell/b.py"]
+    git(repos.source, "mv", "shell/b.py", "shell/A.py")   # a project can still have the version with a.py
+    repos.commit()
+    with pytest.raises(template.PublishError, match=r"shell/A\.py（以前是 shell/a\.py）"):
+        repos.publish()
+    assert repos.published() == ["SETUP.md", "shell/b.py", "vcstage-version.json"]
+
+
 def test_a_copy_that_does_not_open_is_not_published(repos, monkeypatch):
     monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: "打不開")
     with pytest.raises(template.PublishError, match="打不開"):
@@ -125,6 +177,63 @@ def test_the_published_copy_is_checked_again(repos, monkeypatch):
         repos.publish()
 
 
+def test_the_checked_copy_can_be_saved_for_a_push_somewhere_else(repos, tmp_path):
+    repos.publish()
+    repos.write(**{"shell/a.py": "a2\n"})
+    repos.commit()
+    saved = tmp_path / "copy.bundle"
+    assert template.publish(repos.source, "HEAD", str(repos.template), push=False, save=saved) == ["修改  shell/a.py"]
+    assert repos.version()["commit"] != git(repos.source, "rev-parse", "HEAD").strip()   # not published
+    place = tmp_path / "other"   # as the publish workflow does it: only git, and nothing from this repo
+    git(tmp_path, "init", "--quiet", str(place))
+    git(place, "fetch", "--quiet", str(saved), "HEAD")
+    git(place, "push", "--quiet", str(repos.template), "FETCH_HEAD:refs/heads/main")
+    assert git(repos.template, "show", "main:shell/a.py") == "a2\n"
+    assert git(repos.template, "rev-list", "--count", "main").strip() == "2"
+    template.check_published(repos.source, "HEAD", str(repos.template))
+
+
+def test_nothing_is_saved_without_a_change_or_without_a_passed_check(repos, tmp_path, monkeypatch):
+    saved = tmp_path / "copy.bundle"
+    monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: "打不開")
+    with pytest.raises(template.PublishError, match="沒有發布"):
+        template.publish(repos.source, "HEAD", str(repos.template), push=False, save=saved)
+    assert not saved.exists()
+    monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: None)
+    repos.publish()
+    assert template.publish(repos.source, "HEAD", str(repos.template), push=False, save=saved) == []
+    assert not saved.exists()
+
+
+def test_a_commit_that_is_not_merged_is_not_saved(repos, tmp_path):
+    repos.write(**{"shell/a.py": "a2\n"})
+    repos.commit(merged=False)
+    with pytest.raises(template.PublishError, match="還沒合併"):
+        template.publish(repos.source, "HEAD", str(repos.template), push=False, save=tmp_path / "copy.bundle")
+
+
+def test_the_check_of_the_published_copy_fails_for_another_commit_and_for_a_copy_that_does_not_open(repos, monkeypatch):
+    repos.publish()
+    monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: "打不開")
+    with pytest.raises(template.PublishError, match=r"已經發布，但是[\s\S]*打不開"):
+        template.check_published(repos.source, "HEAD", str(repos.template))
+    monkeypatch.setattr(template, "why_it_does_not_open", lambda folder: None)
+    repos.write(**{"shell/a.py": "a2\n"})
+    repos.commit()
+    with pytest.raises(template.PublishError, match="不是從 vcstage"):
+        template.check_published(repos.source, "HEAD", str(repos.template))
+
+
+@pytest.mark.parametrize("words", [["--published"], ["--ref", "HEAD", "--push", "--published"],
+                                   ["--ref", "HEAD", "--push", "--save", "copy.bundle"]])
+def test_options_that_do_not_fit_together_do_nothing(monkeypatch, words):
+    monkeypatch.setattr("sys.argv", ["template", *words])
+    monkeypatch.setattr(template, "publish", lambda *_, **__: pytest.fail("published"))
+    with pytest.raises(SystemExit) as stopped:
+        template.main()
+    assert stopped.value.code == 2
+
+
 def test_the_printed_command_has_the_same_target(repos, capsys):
     repos.publish(push=False)
     assert f'--to "{repos.template}" --push' in capsys.readouterr().out
@@ -142,8 +251,10 @@ def test_the_section_for_the_teacher_ends_at_the_next_section():
 
 
 def test_an_extra_file_in_the_copy_is_a_problem(repos):
-    assert template.problems_in(repos.source, ["SETUP.md", "shell/", "publish/"]) == [
-        "AGENTS.md 不在清單裡", "SETUP.md 還有「給老師」"]
+    repos.write(**{"vcstage-version.json": "{}\n", "shell/vcstage-version.json": "{}\n"})
+    repos.commit()
+    assert template.problems_in(repos.source, ["SETUP.md", "shell/a.py", "shell/old/", "publish/"]) == [
+        "AGENTS.md 不在清單裡", "SETUP.md 還有「給老師」", "shell/vcstage-version.json 不在清單裡"]
 
 
 def test_an_app_that_stops_at_once_does_not_open(tmp_path):
