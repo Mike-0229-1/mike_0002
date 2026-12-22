@@ -422,6 +422,15 @@ def test_a_tool_does_not_get_the_values_of_env(project, monkeypatch):
     assert "fake" not in json.dumps({name: value for name, value in found.items() if name != "PYTEST_CURRENT_TEST"})
 
 
+def test_a_tool_does_not_get_the_classroom_key_that_is_no_longer_in_env(project, monkeypatch):
+    monkeypatch.setenv("VCR_API_KEY", "fake-classroom-key")   # VCStage read it at the start
+    project.write(t="import os\ndef t(): return os.getenv('VCR_API_KEY')\n")
+    (project.root / ".env").write_text("MITAC_EMAIL=fake@example.com\n", encoding="utf-8")
+    assert project.use("t")["result"] is None
+    (project.root / ".env").unlink()
+    assert project.use("t")["result"] is None
+
+
 def test_an_env_file_that_is_not_utf8_does_not_stop_the_tool(project, monkeypatch):
     (project.root / ".env").write_bytes("# 金鑰\nmy_fake_key=fake-1\n".encode("big5"))
     monkeypatch.setenv("my_fake_key", "fake-1")

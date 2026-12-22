@@ -28,10 +28,12 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import (agent_command, agent_files, agent_list, agents_order, agent_window, chat_partner, db, env_key, my_tools,
+from . import (agent_command, agent_files, agent_list, agents_order, agent_window, ai_speak, chat_partner, db,
+               env_key, my_tools,
                my_tools_page, page_hint,
                page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
 from .agent_work import Stop
+from .ai import AiError
 from .answering import Answering
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
@@ -1319,6 +1321,17 @@ async def page_left(_req, _exc: PageLeft):
 
 @app.exception_handler(PageQuestionError)
 async def page_question_error(_req, exc: PageQuestionError):
+    return JSONResponse({"error": exc.message, "code": exc.code}, status_code=exc.status)
+
+
+# --- 朗讀、語音輸入和決策（docs/adr/0012）：stage/ai.js 呼叫這裡。每一種的流程在自己的檔案，共用的在 ai.py。
+@app.post("/api/ai/speak")
+async def ai_speak_text(request: Request):
+    return Response(await ai_speak.speak(request, ENV_FILE, MOCK), media_type="audio/wav")
+
+
+@app.exception_handler(AiError)
+async def ai_error(_req, exc: AiError):
     return JSONResponse({"error": exc.message, "code": exc.code}, status_code=exc.status)
 
 

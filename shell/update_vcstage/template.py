@@ -12,8 +12,8 @@ from repo import GitError, Stop, git, head, is_root, names, text
 VERSION = "vcstage-version.json"
 FOLDERS = ("shell/", ".agents/skills/")
 SKILL = ".agents/skills/vcstage/"   # the project always gets the new one, because it protects the data of the student
-FILES = {"stage/db.js", "stage/agent.js", "SETUP.md", "tools/README.md", "agents/README.md", "pyproject.toml", "uv.lock",
-         ".mcp.json", ".gitignore", ".gitattributes", ".env.example"}
+FILES = {"stage/db.js", "stage/agent.js", "stage/ai.js", "SETUP.md", "tools/README.md", "agents/README.md", "pyproject.toml",
+         "uv.lock", ".mcp.json", ".gitignore", ".gitattributes", ".env.example"}
 ASK_TEACHER = "所以沒有改任何檔案，請找老師幫忙。"
 GET_AGAIN = "請把 vcstage-template 重新完整 clone 到新的暫存資料夾，再從那裡執行。"
 

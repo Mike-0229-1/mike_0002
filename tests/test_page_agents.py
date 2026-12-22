@@ -191,9 +191,9 @@ def test_a_file_that_no_page_loads_gives_its_file_name(stage):
 
 
 def test_the_files_of_the_template_do_not_count(stage):
-    for name in ("agent.js", "db.js", "db/tool.js", "db/page.html"):
+    for name in ("agent.js", "ai.js", "db.js", "db/tool.js", "db/page.html"):
         stage.file(name, "agent.ask(q)" if name.endswith(".js") else "<script>agent.ask(q)</script>")
-    stage.page("shop.html", head='<script src="agent.js"></script><script src="db.js"></script>')
+    stage.page("shop.html", head='<script src="agent.js"></script><script src="ai.js"></script><script src="db.js"></script>')
     assert stage.found() == ({}, [], [])
 
 
