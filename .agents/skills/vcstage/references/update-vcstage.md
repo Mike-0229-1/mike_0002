@@ -28,7 +28,7 @@
    macOS、Linux 或 Git Bash：
 
    ```bash
-   clone="$(mktemp -d)" && git clone https://github.com/mz038197/vcstage-template.git "$clone" && echo "$clone"
+   clone="$(cd "$(mktemp -d)" && { pwd -W 2>/dev/null || pwd; })" && git clone https://github.com/mz038197/vcstage-template.git "$clone" && echo "$clone"
    ```
 
    最後一行是資料夾的路徑，下面寫成 `<clone>`。記住它，後面的指令都直接寫這個路徑。
