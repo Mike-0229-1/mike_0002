@@ -31,7 +31,7 @@ from pydantic import BaseModel, field_validator
 from . import (agent_command, agent_files, agent_list, agents_order, agent_window, ai_listen, ai_speak, chat_partner, db,
                env_key, my_tools,
                my_tools_page, page_hint,
-               page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
+               page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents, ai_decide)
 from .agent_work import Stop
 from .ai import AiError
 from .answering import Answering
@@ -1338,6 +1338,11 @@ async def ai_listen_text(request: Request):
 @app.exception_handler(AiError)
 async def ai_error(_req, exc: AiError):
     return JSONResponse({"error": exc.message, "code": exc.code}, status_code=exc.status)
+
+
+@app.post("/api/ai/decide")
+async def ai_decide_text(request: Request):
+    return await ai_decide.decide(request, ENV_FILE, MOCK)
 
 
 # --- database: the stage's db.js calls this. All database rules are in shell/db.py (docs/adr/0004).
