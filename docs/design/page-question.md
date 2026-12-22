@@ -7,7 +7,7 @@ VC-369 把右邊畫面的名字從「Agent 設定」改成「連線設定」，�
 - 名單的格式和空的名單：第 2.5 節。
 - 右邊的提示：第 10.4 節。
 - 第 2 步：第 11.2 節。
-- vcstage skill 第 8 節：第 11.3 節。
+- vcstage skill 裡的 agent 規則：第 11.3 節。
 
 第 3.2、10 節寫到「現在」的地方，說的是 commit `29316a2` 的程式，也就是做網頁提問以前。「Ch.」是平台 API 文件 v1.2.2 的章。
 
@@ -192,9 +192,9 @@ agent 的工具可能改了 `stage/` 的檔案。太早重新載入，提問會�
 - 等待時按鈕變灰，顯示「店長正在想…」。錯誤顯示在按鈕下面。回答用 `textContent` 顯示。
 - 它不寫 `agent` 名字，所以用預設 agent。還沒有預設 agent 時，右邊的提示說下一步。註解說明：這是範例，所以沒有寫名字，你的網頁一定要寫名字。
 
-## 9. vcstage skill 第 8 節
+## 9. vcstage skill 的 ask-agent-from-page.md
 
-給 Coding Agent 的步驟在兩份 `vcstage/SKILL.md` 的第 8 節（1.8.0 版）。寫程式的規則在 `stage/agent.js` 開頭的說明，例子在 `stage/agent-example.html`。這裡不再放草稿。skill 的 `description` 有 `agent.ask`、`agents.json` 和會聊天、會推薦的角色，所以學生沒提到 `agent.ask` 時也會讀到。
+給 Coding Agent 的步驟在 `.agents/skills/vcstage/references/ask-agent-from-page.md`（1.9.0 版）。寫程式的規則在 `stage/agent.js` 開頭的說明，例子在 `stage/agent-example.html`。這裡不再放草稿。skill 的 `description` 有 `agent.ask`、`agents.json` 和會聊天、會推薦的角色，所以學生沒提到 `agent.ask` 時也會讀到。
 
 這些規則從這份設計來：
 

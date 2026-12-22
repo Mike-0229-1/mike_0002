@@ -43,7 +43,7 @@ Vans 在 2026-12-21（VC-369）決定的事，列在 ADR 0010 的開頭。這份
 |---|---|---|---|
 | `agents/<檔名>.md` | 是 | Coding Agent，和學生在 VCStage 的修改（第 2.3 節） | Agent 設定 |
 | `agents/<檔名>.record.json` | 是 | 只有 VCStage | 建立記錄 |
-| `agents/README.md` | 是，範本就有 | 範本 | 怎麼寫，附一個完整的例子 |
+| `agents/README.md` | 是，範本就有 | 範本 | 給學生的說明。怎麼寫在 vcstage skill 的 `references/make-agent.md` |
 | `agents.json` | 是 | 只有 VCStage | agent 名單：網頁寫的名字是哪一個 agent（第 2.5 節） |
 | `.vcstage/made-agents.json` | 否 | 只有 VCStage | 這台電腦送過哪些 agent，還有做到一半的工作 |
 | `.vcstage/chat.json` | 否 | 只有 VCStage | 右邊和誰聊（第 2.7 節） |
@@ -1320,9 +1320,9 @@ Vans 在 2026-12-21（VC-369）要求：「Agent 設定」可以收合。展開�
 
 名字、說明都是別人寫的，所以只當成文字顯示。名字最多顯示 40 個字，用途最多 200 個字。
 
-### 11.3 vcstage skill 第 8 節
+### 11.3 vcstage skill 裡的 agent 規則
 
-給 Coding Agent 的規則在兩份 `vcstage/SKILL.md` 的第 8 節（1.8.0 版）。改規則時改 skill，照 `AGENTS.md` 更新兩份和版本。這裡只寫重點和原因：
+給 Coding Agent 的規則在 `.agents/skills/vcstage/`：做法在 `references/ask-agent-from-page.md` 和 `references/make-agent.md`，不可以做的事在 `SKILL.md` 第 6 節（1.9.0 版）。改規則時改 skill，照 `AGENTS.md` 更新版本。這裡只寫重點和原因：
 
 - 先看 `agents.json` 和 Space 裡有沒有合適的，再問學生要用現成的還是做新的。VCStage 看不到對話，所以這一步靠 skill。
 - 一律寫明名字，而且名字直接寫成文字。這樣 VCStage 才知道哪一頁用到誰（第 10.1 節）。
@@ -1344,7 +1344,7 @@ Vans 在 2026-12-21（VC-369）要求：「Agent 設定」可以收合。展開�
   - 學生要能在 Space 裡列出和建立 agent，Space 裡要有 vans-mcp。
   - 老師發範例專案時，學生第一次修改會看到「已經有人建好了」的視窗，要選「建立自己的」。
   - 學生用還不能聊天的 agent 時，VCStage 問過學生以後會建一個 App。它的說明是「VCStage 為 <agent 的平台名字> 準備的」。沒有人用時不會自動刪掉，老師可以在平台刪。
-- `agents/README.md`：格式、限制、一個完整的例子、不可以寫密碼。
+- `agents/README.md`：給學生的說明，和不可以寫密碼。格式、限制和一個完整的例子在 skill 的 `references/make-agent.md`。
 - `.gitattributes` 沒有 `agents/`，因為要給學生。`.vcstage/` 在 `.gitignore` 裡。
 - `docs/design/page-question.md`、`docs/design/my-tools-page.md` 和 `docs/design/this-computer.md` 寫的是新的做法，細節指到這裡。
 
@@ -1598,4 +1598,4 @@ Vans 用真的平台走一次。其他人和 Coding Agent 不登入，也不連�
 
 ### 17.3 一起給學生
 
-改名和新的「Agent 設定」在同一個版本給學生。只改一半時，同一個名字會有兩個意思。兩份 vcstage skill 也在同一個版本改好（1.8.0）。平台上給 Remote Agent 的 skill 也要重新上傳。
+改名和新的「Agent 設定」在同一個版本給學生。只改一半時，同一個名字會有兩個意思。vcstage skill 也在同一個版本改好（1.8.0，當時有兩份）。平台上給 Remote Agent 的 skill 也要重新上傳。

@@ -106,7 +106,7 @@ def test_a_broken_file_says_the_line_and_the_reason_and_its_agent_still_chats(pr
     assert (agent["state"], agent["can_chat"]) == ("broken", True)
     assert "snack.md" in agent["text"] and "第 4 行的「顏色」不能用" in agent["text"]
     assert agent["buttons"] == [DELETE]
-    assert "agents/snack.md" in agent["to_copy"] and "第 4 行的「顏色」不能用" in agent["to_copy"]
+    assert "vcstage skill 修好 agents/snack.md" in agent["to_copy"] and "第 4 行的「顏色」不能用" in agent["to_copy"]
 
 
 def edit(project):

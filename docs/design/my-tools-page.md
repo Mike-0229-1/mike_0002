@@ -17,7 +17,7 @@ VC-369 把右邊畫面的名字從「Agent 設定」改成「連線設定」。�
 
 中間太窄時（小於 640 px），右欄移到左欄下面。
 
-沒有工具時，顯示一句可以複製的話：「先讀 tools/README.md，再幫我做一個工具：（想讓工具做的事）」。新增、刪除工具和改英文名字，都請 Coding Agent 做。
+沒有工具時，顯示一句可以複製的話：「用 vcstage skill 幫我做一個工具：（想讓工具做的事）」。新增、刪除工具和改英文名字，都請 Coding Agent 做。
 
 ## 2. 互相對照
 
@@ -164,6 +164,8 @@ Vans 在 2026-12-21 決定：agent 用兩個共用工具 `list_my_tools` 和 `us
 - `shell/mitac.py`：`tool_item` 多帶參數裡的 `tool_name`。
 
 ## 11. 同時要改的文件
+
+這一節是當時的清單。1.9.0 版以後，寫工具的規則在 `.agents/skills/vcstage/references/write-tool.md`，skill 只有一份。
 
 - `tools/README.md`：加兩條規則，「函式要短」和「重要的地方用中文加註解」。再加一段，說明學生可以在畫面上試用和改小地方。
 - vcstage skill 第 7 節：加一句「學生可能在畫面上改過工具，所以修改前先重新讀檔案」。兩份一起改，版本變成 1.7.0。Vans 同意 diff 後才 commit。

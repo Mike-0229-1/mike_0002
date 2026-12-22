@@ -137,11 +137,12 @@ def test_the_readme_and_the_records_are_no_agent_files_and_the_folder_can_be_mis
     assert agent_files.read_all(tmp_path / "nothing") == {}
 
 
-def test_the_example_in_the_readme_is_a_good_file(root):
-    readme = (Path(__file__).resolve().parent.parent / "agents" / "README.md").read_text(encoding="utf-8")
-    put(root, readme.split("```markdown\n")[1].split("```")[0])
+def test_the_example_in_the_skill_is_a_good_file(root):
+    repo = Path(__file__).resolve().parent.parent
+    guide = (repo / ".agents/skills/vcstage/references/make-agent.md").read_text(encoding="utf-8")
+    put(root, guide.split("```markdown\n")[1].split("```")[0])
     assert read(root).problem is None
-    assert "密碼" in readme
+    assert "密碼" in (repo / "agents" / "README.md").read_text(encoding="utf-8")
 
 
 def test_a_file_that_cannot_be_read_says_so(root, monkeypatch):

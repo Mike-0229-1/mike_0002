@@ -143,7 +143,7 @@ class Row:
                 "unnamed_pages": as_json(self.unnamed_pages), "maybe_pages": as_json(self.maybe_pages),
                 "unloaded_files": list(self.unloaded_files), "rename": self.rename,
                 "buttons": [] if CANNOT_CHANGE in self.notes else buttons,
-                "to_copy": f"請修好 agents/{self.file}.md，寫法在 agents/README.md。VCStage 說：{self.text}" if code == "broken" else None}
+                "to_copy": f"請用 vcstage skill 修好 agents/{self.file}.md。VCStage 說：{self.text}" if code == "broken" else None}
 
 
 def as_json(pages: tuple[Page, ...]) -> list[dict]:

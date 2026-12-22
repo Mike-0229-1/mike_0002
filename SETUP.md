@@ -106,7 +106,9 @@ Space 和 agent 名單會存到 `agents.json`。這個專案做的 agent 寫在 
 
 vcstage skill 告訴兩種 Agent 這個專案的規則：先讀 `README.md`、怎麼讀寫資料庫、怎麼新增 Migration（資料表改動檔）。
 
-這個專案已經有 vcstage skill，不用另外安裝。它在 `.claude/skills/vcstage/` 和 `.agents/skills/vcstage/`，兩份內容一樣。不要刪掉這兩個資料夾，也不要改裡面的檔案：以後更新 skill 時，會蓋掉你的修改。
+這個專案已經有 vcstage skill，不用另外安裝。它在 `.agents/skills/vcstage/`。不要刪掉這個資料夾，也不要改裡面的檔案：以後更新 skill 時，會蓋掉你的修改。
+
+想用它時，對 Coding Agent 說「用 vcstage skill 幫我做一個工具：…」。Coding Agent 說找不到這個 skill 時，請它讀 `.agents/skills/vcstage/SKILL.md`。
 
 你可以改專案的做法，例如把資料改存 Google 試算表。Agent 會在 `README.md` 的「和範本不一樣的地方」記一句，之後的 Agent 就照 README 做。保護你的規則不會因此取消，例如刪除資料前先問你。
 
@@ -135,7 +137,7 @@ Remote Agent 在平台上執行。它透過 VansPod 讀寫這個資料夾，也�
 
 檔案一改，這個畫面會自己更新。工具不能用時，畫面會寫出第幾行和原因。按「複製給 Coding Agent」，再貼給 Coding Agent，請它修好。
 
-想要新工具時，請 Coding Agent 做。寫法在 `tools/README.md`。
+想要新工具時，對 Coding Agent 說：「用 vcstage skill 幫我做一個工具：（想讓工具做的事）」。
 
 只有執行 `uv run app` 的電腦看得到「我的工具」。別台電腦的選單沒有它。
 
@@ -266,7 +268,7 @@ git 看不出 `app.db` 裡改了什麼，所以不能合併兩邊的資料。`ap
 README.md       你的專案說明（Agent 先讀這個檔）
 SETUP.md        這個檔案：範本的設定和使用說明
 agents.json     agent 名單：在「連線設定」第 2 步選好 Space 後才有，只由 VCStage 寫
-agents/         這個專案做的 agent：一個 .md 檔案一個，寫法在 agents/README.md
+agents/         這個專案做的 agent：一個 .md 檔案一個，說明在 agents/README.md
 shell/          後端（殼層）：可以改，改完重新執行 uv run app
   agent_list.py             讀寫和檢查 agent 名單
   agent.py                  Coding Agent 建立、更新和接上 agent 的指令
@@ -274,7 +276,7 @@ shell/          後端（殼層）：可以改，改完重新執行 uv run app
   page_question_cleanup.py  登入後，清掉網頁問 agent 留下來的臨時 Session
   my_tools_page.py          「我的工具」畫面的連接埠
   stage_version.py          網頁問 agent 時，決定舞台什麼時候重新載入
-tools/          我的工具：一個檔案一個工具，寫法在 tools/README.md
+tools/          我的工具：一個檔案一個工具，說明在 tools/README.md
 stage/          你的區域
   index.html    舞台頁面
   agent-example.html  「問 agent 範例」頁
