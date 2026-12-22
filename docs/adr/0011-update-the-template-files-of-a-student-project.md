@@ -16,11 +16,11 @@ Students change the project with AI, and such a change can break the program. Th
   |---|---|
   | The files in `shell/` that we publish | `README.md`, `AGENTS.md`, `.env`, `agents.json`, and files that the student added in `shell/` |
   | The skills in `.agents/skills/` that we publish, and their license file | Skills that the student added |
-  | `stage/db.js` and `stage/agent.js` | All other files in `stage/`, with the example pages and the database |
+  | `stage/db.js`, `stage/agent.js` and `stage/ai.js` (VC-476, ADR 0012) | All other files in `stage/`, with the example pages and the database |
   | `SETUP.md`, `tools/README.md`, `agents/README.md` | All other files in `tools/` and `agents/` |
   | `pyproject.toml`, `uv.lock`, `.mcp.json`, `.gitignore`, `.gitattributes`, `.env.example`, and the version file `vcstage-version.json` | Each file that this table does not name |
 
-- **`stage/db.js` and `stage/agent.js` are 範本檔案, although they are in `stage/`.** They call the web addresses of `shell/`. A new `shell/` with an old `db.js` could stop the pages of the student.
+- **`stage/db.js`, `stage/agent.js` and `stage/ai.js` are 範本檔案, although they are in `stage/`.** They call the web addresses of `shell/`. A new `shell/` with an old `db.js` could stop the pages of the student.
 - **`AGENTS.md` in the student copy belongs to the student (VC-461).** It only tells the Coding Agent to read the vcstage skill, and other skills can add their settings to it. So only a new project gets it. An update does not add it to a project that exists already.
 
 ### Which version
@@ -72,7 +72,7 @@ Students change the project with AI, and such a change can break the program. Th
 - **Restore the program from the git history of the student.** Rejected: the student may have committed the broken program, and nobody knows which commit still works.
 - **Stop for each project without a version file.** Rejected: the first publication has none, so no project from it could get an update.
 - **Restore the newest version.** Rejected: it changes more than the broken files, as above.
-- **Leave all of `stage/` alone.** Rejected because of `db.js` and `agent.js`, as above.
+- **Leave all of `stage/` alone.** Rejected because of `db.js`, `agent.js` and `ai.js`, as above.
 - **Add new Migrations of the template to the project.** Rejected: the student can have Migrations with the same numbers, and two Migrations with one number stop the database (ADR 0004).
 
 ## Consequences

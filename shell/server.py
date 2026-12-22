@@ -1,7 +1,7 @@
 """殼層（後端）：FastAPI 路由。可以改；改完重新執行 uv run app 才會生效。
 
 啟動：uv run app      （選項：--host 0.0.0.0、--port 8790、--no-browser）
-密碼和 token 只放在記憶體（STATE），不寫檔。.env 只寫 Base URL 和 Email。
+密碼和 token 只放在記憶體（STATE），不寫檔。.env 只寫 Base URL、Email 和空白的 VCR_API_KEY（shell/env_key.py）。
 這個專案的 agent 寫在 agents.json（shell/agent_list.py）。
 """
 
@@ -28,10 +28,12 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import (agent_command, agent_files, agent_list, agents_order, agent_window, chat_partner, db, my_tools,
+from . import (agent_command, agent_files, agent_list, agents_order, agent_window, ai_listen, ai_speak, chat_partner, db,
+               env_key, my_tools,
                my_tools_page, page_hint,
-               page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents)
+               page_question, my_tools_elsewhere, page_question_cleanup, project_agents_list, space_agents, ai_decide)
 from .agent_work import Stop
+from .ai import AiError
 from .answering import Answering
 from .mitac import (AUTH_KINDS, AuthError, ForbiddenError, MitacClient, MitacError, NetworkError,
                     NotFoundError, auth_state, connect_links)
@@ -1322,6 +1324,27 @@ async def page_question_error(_req, exc: PageQuestionError):
     return JSONResponse({"error": exc.message, "code": exc.code}, status_code=exc.status)
 
 
+# --- 朗讀、語音輸入和決策（docs/adr/0012）：stage/ai.js 呼叫這裡。每一種的流程在自己的檔案，共用的在 ai.py。
+@app.post("/api/ai/speak")
+async def ai_speak_text(request: Request):
+    return Response(await ai_speak.speak(request, ENV_FILE, MOCK), media_type="audio/wav")
+
+
+@app.post("/api/ai/listen")
+async def ai_listen_text(request: Request):
+    return {"text": await ai_listen.listen(request, ENV_FILE, MOCK)}
+
+
+@app.exception_handler(AiError)
+async def ai_error(_req, exc: AiError):
+    return JSONResponse({"error": exc.message, "code": exc.code}, status_code=exc.status)
+
+
+@app.post("/api/ai/decide")
+async def ai_decide_text(request: Request):
+    return await ai_decide.decide(request, ENV_FILE, MOCK)
+
+
 # --- database: the stage's db.js calls this. All database rules are in shell/db.py (docs/adr/0004).
 # The endpoint is open also with --host 0.0.0.0, so people on the same network can change the rows.
 class SqlBody(BaseModel):
@@ -1479,6 +1502,8 @@ def main() -> None:
     if MOCK:   # 模擬模式: a copy of the files of the agents, so the project does not change
         from . import mock
         AGENTS_FILE = mock.copy_agents(ROOT) / "agents.json"
+    else:
+        env_key.add_line(ENV_FILE)
     tool_port, problem = start_tool_port()
     connection = ToolConnection(tool_port, problem, why_no_connection_test, ask_for_connection_test,
                                 who_gets_the_connection_test)
